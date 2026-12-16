@@ -244,6 +244,12 @@ pub fn encrypt_to_bytes(
 /// untouched: a `binary` payload need not be UTF-8.
 pub fn decrypt_bytes(file: &Path, file_type: FileType) -> Result<Vec<u8>> {
     ensure_encrypted(file, file_type)?;
+    decrypt_checked_bytes(file, file_type)
+}
+
+/// [`decrypt_bytes`] for a caller that has already run [`ensure_encrypted`]
+/// itself (before a prompt, say), so `sops filestatus` runs only once.
+pub(crate) fn decrypt_checked_bytes(file: &Path, file_type: FileType) -> Result<Vec<u8>> {
     let ty = file_type.as_sops_type();
     let mut command = Command::new(sops_bin());
     crate::keystore::configure_sops_env(&mut command);

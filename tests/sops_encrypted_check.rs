@@ -217,3 +217,35 @@ fn an_old_sops_is_never_asked_for_filestatus() {
         .stdout("A=1\n");
     assert!(!marker.exists(), "sops filestatus must not run on sops 3.9");
 }
+
+/// `sopsy decrypt` checks before its YubiKey prompt and decrypts without
+/// asking again: one `sops filestatus` per file.
+#[test]
+fn decrypt_asks_filestatus_once() {
+    let dir = repo_with(".env.encrypted", "ciphertext\n");
+    let fake = dir.path().join("fake-sops");
+    let log = dir.path().join("calls.log");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\n\
+             [ \"$1\" = --version ] && {{ echo 'sops 3.13.2'; exit 0; }}\n\
+             [ \"$1\" = filestatus ] && {{ echo filestatus >> '{}'; echo '{{\"encrypted\":true}}'; exit 0; }}\n\
+             echo A=1\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    sopsy(dir.path())
+        .env("SOPSY_SOPS_BIN", &fake)
+        .args(["decrypt", ".env.encrypted"])
+        .assert()
+        .success()
+        .stdout("A=1\n");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "filestatus\n");
+}
