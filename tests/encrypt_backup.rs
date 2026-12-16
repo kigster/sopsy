@@ -11,6 +11,9 @@ use std::process::Command as StdCommand;
 use assert_cmd::Command;
 use assert_fs::TempDir;
 
+mod support;
+use support::fake_git;
+
 /// A temp dir with a real age key and a `.sops.yaml` for `*.encrypted`.
 fn repo() -> TempDir {
     let dir = TempDir::new().unwrap();
@@ -218,23 +221,6 @@ fn a_fifo_target_is_written_without_a_backup() {
     let text = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
     assert!(text.contains("ENC["), "{text}");
     assert!(backups(dir.path()).is_empty(), "{:?}", backups(dir.path()));
-}
-
-/// A fake git that fails every command with `message` on stderr and exit 128,
-/// as git does both outside a repository and when it cannot read one.
-fn fake_git(dir: &Path, message: &str) -> PathBuf {
-    let fake = dir.join("fake-git");
-    std::fs::write(
-        &fake,
-        format!("#!/bin/sh\necho '{message}' >&2\nexit 128\n"),
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    fake
 }
 
 /// Encrypt over a plaintext target with git faked; returns stdout and stderr.

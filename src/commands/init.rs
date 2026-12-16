@@ -45,10 +45,11 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
 
     // 1. Resolve the repository root from the current directory.
     let cwd = std::env::current_dir()?;
-    let root = git::repo_root(&cwd).map_err(|_| {
-        Error::Validation(
+    let root = git::repo_root(&cwd).map_err(|err| match err {
+        Error::NotAGitRepo => Error::Validation(
             "sopsy init must run inside a git repository (run `git init` first)".to_string(),
-        )
+        ),
+        other => other,
     })?;
     guard_repo_root(ui, &cwd, &root, args)?;
     ui.success(format!("Git repository: {}", root.display()));
