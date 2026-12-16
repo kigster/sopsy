@@ -1236,7 +1236,7 @@ Run a command with the decrypted values in its environment. Nothing is written t
 | `-f, --file <FILE>` | Encrypted file to load; repeat for several, later ones win. Default `.env.encrypted`. |
 | `--pristine` | Pass only the decrypted values: no inherited environment, not even `PATH`. sopsy prints, on stderr, which common variables (`PATH`, `HOME`, `LANG`, …) it dropped. |
 
-Values reach the command exactly as stored, including backslashes and newlines. Only top-level names are loaded; a nested value is an error. A dotenv line `export TOKEN=…` sets `TOKEN`, as it does when a shell sources the file. A name no environment variable can have (empty, or containing `=` or whitespace) is an error.
+Values reach the command exactly as stored, including backslashes and newlines. Only top-level names are loaded; a nested value is an error. A dotenv line `export TOKEN=…` sets `TOKEN`, as it does when a shell sources the file. A name assigned more than once takes its last value, within one file as across `-f` files. A name no environment variable can have (empty, or containing `=` or whitespace) is an error.
 
 sopsy finds the command with your own `PATH`, before any decrypted value applies, and searches only absolute directories: an empty or `.` entry never starts a program from the repository. `run` refuses a file that sets a variable which changes the code a program loads, since anyone who can edit the file would otherwise run code on every member's machine:
 
