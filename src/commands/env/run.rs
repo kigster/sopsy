@@ -37,8 +37,9 @@ pub fn run(ui: &Ui, args: &RunArgs) -> Result<()> {
 
     let mut vars: Vec<(String, String)> = Vec::new();
     for file in &args.files {
-        let file_type = encrypted_file_type(file, None)?;
-        let json = sops::decrypt_as_json(file, file_type)?;
+        let file_type = encrypted_file_type(file, args.file_type)?;
+        let json = sops::decrypt_as_json(file, file_type)
+            .map_err(|e| with_type_hint(e, file, args.file_type, file_type))?;
         for (key, value) in parse_variables(&json, &file.display().to_string())? {
             vars.retain(|(k, _)| *k != key);
             vars.push((key, value));
@@ -58,6 +59,24 @@ pub fn run(ui: &Ui, args: &RunArgs) -> Result<()> {
     let command = build_command(path, name, rest, args.pristine, vars);
     ui.flush();
     exec(command, name, args.pristine)
+}
+
+/// A failed decrypt of a file read as binary only because its name says no
+/// type (`app.encrypted`) most likely needs `--type`; say so.
+fn with_type_hint(
+    err: Error,
+    file: &std::path::Path,
+    explicit: Option<sops::FileType>,
+    detected: sops::FileType,
+) -> Error {
+    if explicit.is_some() || detected != sops::FileType::Binary {
+        return err;
+    }
+    Error::Validation(format!(
+        "{err}\n{} was read as binary because its name does not say its type; \
+         pass --type dotenv, yaml, json or ini",
+        file.display()
+    ))
 }
 
 /// The command to start: the resolved `path`, shown to itself as `name`, with
@@ -273,6 +292,7 @@ mod tests {
         let args = RunArgs {
             files: vec![],
             pristine: false,
+            file_type: None,
             command: vec![],
         };
         let ui = Ui::new(false, false, false);
@@ -318,5 +338,21 @@ mod tests {
             pristine_notice("env", 1, &[]),
             "--pristine: starting env with only the 1 decrypted value"
         );
+    }
+
+    #[test]
+    fn only_a_guessed_binary_type_gets_the_type_hint() {
+        use sops::FileType::{Binary, Dotenv};
+        let file = std::path::Path::new("app.encrypted");
+        let fail = || Error::Validation("sops failed".into());
+        let hinted = with_type_hint(fail(), file, None, Binary).to_string();
+        assert!(
+            hinted.contains("sops failed") && hinted.contains("pass --type dotenv"),
+            "{hinted}"
+        );
+        for (explicit, detected) in [(Some(Binary), Binary), (None, Dotenv)] {
+            let plain = with_type_hint(fail(), file, explicit, detected).to_string();
+            assert!(!plain.contains("--type"), "{plain}");
+        }
     }
 }
