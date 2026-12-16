@@ -4,7 +4,15 @@
 //! `sops`, which rewrites it in place, so this module decides which files sopsy
 //! is allowed to touch.
 //!
-//! The rule, under the default [`LinkPolicy::RepoOnly`]:
+//! A file is a candidate when one of `.sopsy.yml`'s `encrypted_globs` selects
+//! it in the working tree, or when git lists it (tracked, or untracked and not
+//! ignored) and a `.sops.yaml` creation rule's `path_regex` covers it. The
+//! second source finds nested files, which single-level globs miss (#40). When
+//! git cannot list the files, discovery falls back to the globs and says so.
+//! Only candidates carrying sops ciphertext are selected.
+//!
+//! The link rules, under the default [`LinkPolicy::RepoOnly`], hold for both
+//! sources:
 //!
 //! - A glob with a `..` or `.` segment, or an absolute one, selects nothing.
 //!   [`crate::config::Config::load`] refuses such a config outright.
@@ -22,6 +30,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::encrypted_glob_problem;
 use crate::error::{Error, Result};
+use crate::sops::rules::CreationRules;
 use crate::ui::Ui;
 
 /// Which links discovery may follow.
@@ -110,7 +119,9 @@ fn relative(repo: &Path, path: &Path) -> String {
 /// has to be re-keyed when membership changes, or the new member can't decrypt
 /// it. Expansion is bounded (see [`expand_glob_into`]): `*` never crosses `/`,
 /// so a glob like `*.encrypted` lists one directory, never a recursive walk of
-/// (say) `$HOME`. Each match must also carry the `ENC[` marker to count.
+/// (say) `$HOME`. The files git lists that a `.sops.yaml` creation rule covers
+/// are added at any depth. Each match must also carry the `ENC[` marker to
+/// count.
 ///
 /// Links are handled as the module documentation describes; see
 /// [`discover_encrypted_files`].
@@ -125,8 +136,14 @@ pub(crate) fn collect_encrypted_files(
 /// [`discover_encrypted_files`], warning about every skipped path on `ui`.
 /// For the commands that are about to rewrite the files it returns.
 pub(crate) fn discover_and_warn(ui: &Ui, repo: &Path, globs: &[String]) -> Vec<PathBuf> {
-    let Discovery { files, skipped } =
-        discover_encrypted_files(repo, globs, LinkPolicy::from_ui(ui));
+    let Discovery {
+        files,
+        skipped,
+        warnings,
+    } = discover_encrypted_files(repo, globs, LinkPolicy::from_ui(ui));
+    for warning in &warnings {
+        ui.warn(warning);
+    }
     for skip in &skipped {
         ui.warn(skip.describe(repo));
     }
@@ -142,6 +159,8 @@ pub(crate) struct Discovery {
     pub(crate) files: Vec<PathBuf>,
     /// Paths that were refused, and why.
     pub(crate) skipped: Vec<Skipped>,
+    /// Why the creation rules could not be followed, when they could not.
+    pub(crate) warnings: Vec<String>,
 }
 
 /// A path reached while expanding a glob, and whether a symlink was crossed to
@@ -168,15 +187,35 @@ pub(crate) fn discover_encrypted_files(
 ) -> Discovery {
     let canonical_repo = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
     let mut skipped = Vec::new();
-    let mut files = BTreeSet::new();
+    let mut candidates = Vec::new();
     for pattern in globs {
         if encrypted_glob_problem(pattern).is_some() {
             continue;
         }
-        for candidate in expand_glob_into(repo, &canonical_repo, pattern, policy, &mut skipped) {
-            if let Some(file) = admit(repo, &canonical_repo, candidate, policy, &mut skipped) {
-                files.insert(file);
-            }
+        candidates.extend(expand_glob_into(
+            repo,
+            &canonical_repo,
+            pattern,
+            policy,
+            &mut skipped,
+        ));
+    }
+    let mut warnings = Vec::new();
+    match rule_covered_paths(repo) {
+        Ok(paths) => candidates.extend(
+            paths
+                .iter()
+                .filter_map(|rel| walk_literal(repo, &canonical_repo, rel, policy, &mut skipped)),
+        ),
+        Err(reason) => warnings.push(format!(
+            "{reason}; re-keying only the files `encrypted_globs` select, \
+             so nested files may be missed"
+        )),
+    }
+    let mut files = BTreeSet::new();
+    for candidate in candidates {
+        if let Some(file) = admit(repo, &canonical_repo, candidate, policy, &mut skipped) {
+            files.insert(file);
         }
     }
     // A link to a file that was also selected under its own name costs nothing:
@@ -190,7 +229,84 @@ pub(crate) fn discover_encrypted_files(
     Discovery {
         files: files.into_iter().collect(),
         skipped,
+        warnings,
     }
+}
+
+/// The repository-relative paths git lists that a `.sops.yaml` creation rule
+/// covers. Empty without a `.sops.yaml`; an error, explaining why the rules
+/// cannot be followed, when it is unreadable or git cannot list the files.
+fn rule_covered_paths(repo: &Path) -> std::result::Result<Vec<PathBuf>, String> {
+    let rules = match CreationRules::load(repo) {
+        Ok(Some(rules)) => rules,
+        Ok(None) => return Ok(Vec::new()),
+        Err(err) => {
+            return Err(format!(
+                "cannot follow the .sops.yaml creation rules ({err})"
+            ));
+        }
+    };
+    let listed = crate::git::candidate_files(repo)
+        .map_err(|err| format!("cannot list the repository's files with git ({err})"))?;
+    Ok(listed
+        .into_iter()
+        .filter(|rel| rules.covers(&rel.to_string_lossy()))
+        .collect())
+}
+
+/// Walk the repository-relative path `rel` one segment at a time, crossing a
+/// symlinked segment only as [`follow_link`] allows, like a glob made only of
+/// literal segments. `None` when a segment is missing or refused (a refusal is
+/// recorded in `skipped`), or when `rel` is not a plain relative path.
+fn walk_literal(
+    repo: &Path,
+    canonical_repo: &Path,
+    rel: &Path,
+    policy: LinkPolicy,
+    skipped: &mut Vec<Skipped>,
+) -> Option<Candidate> {
+    let mut current = Candidate {
+        path: repo.to_path_buf(),
+        via_link: false,
+    };
+    for component in rel.components() {
+        let std::path::Component::Normal(segment) = component else {
+            return None;
+        };
+        let path = current.path.join(segment);
+        let is_link = std::fs::symlink_metadata(&path)
+            .ok()?
+            .file_type()
+            .is_symlink();
+        current = step(canonical_repo, policy, skipped, &current, path, is_link)?;
+    }
+    Some(current)
+}
+
+/// Move from `parent` to its entry `path`: kept as is when it is not a link,
+/// crossed when [`follow_link`] allows, otherwise recorded in `skipped`.
+fn step(
+    canonical_repo: &Path,
+    policy: LinkPolicy,
+    skipped: &mut Vec<Skipped>,
+    parent: &Candidate,
+    path: PathBuf,
+    is_link: bool,
+) -> Option<Candidate> {
+    if !is_link {
+        return Some(Candidate {
+            path,
+            via_link: parent.via_link,
+        });
+    }
+    if let Some(reason) = follow_link(canonical_repo, &path, policy) {
+        skipped.push(Skipped { path, reason });
+        return None;
+    }
+    Some(Candidate {
+        path,
+        via_link: true,
+    })
 }
 
 /// Decide whether a glob match is a managed encrypted file, returning the path
@@ -330,19 +446,7 @@ fn expand_glob_into(
     for segment in pattern.split('/').filter(|s| !s.is_empty()) {
         let mut next = Vec::new();
         let mut keep = |parent: &Candidate, path: PathBuf, is_link: bool| {
-            if !is_link {
-                next.push(Candidate {
-                    path,
-                    via_link: parent.via_link,
-                });
-            } else if let Some(reason) = follow_link(canonical_repo, &path, policy) {
-                skipped.push(Skipped { path, reason });
-            } else {
-                next.push(Candidate {
-                    path,
-                    via_link: true,
-                });
-            }
+            next.extend(step(canonical_repo, policy, skipped, parent, path, is_link));
         };
         if segment.contains(['*', '?']) {
             for dir in &current {
@@ -877,6 +981,50 @@ mod tests {
         assert_eq!(
             skips(&repo, &patterns, LinkPolicy::RepoOnly),
             vec![(link, SkipReason::ExternalSymlink)]
+        );
+    }
+
+    /// Issue #40: without git the rules cannot be followed; discovery keeps
+    /// the glob matches and says why it may have missed nested files.
+    #[test]
+    fn without_git_discovery_falls_back_to_the_globs_and_warns() {
+        let dir = TempDir::new().unwrap();
+        let repo = dir.path();
+        write_rules(repo, &[r"\.encrypted$"]);
+        write_ciphertext(repo, ".env.encrypted");
+        write_ciphertext(repo, "secrets/prod.env.encrypted");
+
+        let discovery =
+            discover_encrypted_files(repo, &globs(&["*.encrypted"]), LinkPolicy::RepoOnly);
+        assert_eq!(discovery.files, vec![repo.join(".env.encrypted")]);
+        assert_eq!(discovery.warnings.len(), 1, "{:?}", discovery.warnings);
+        assert!(
+            discovery.warnings[0].contains("git"),
+            "{:?}",
+            discovery.warnings
+        );
+    }
+
+    /// `.sops.yaml` itself is never selected, even by a catch-all rule, and a
+    /// repository without `.sops.yaml` raises no warning.
+    #[test]
+    fn the_rules_never_select_sops_yaml_and_need_a_sops_yaml() {
+        let dir = TempDir::new().unwrap();
+        let repo = dir.path();
+        git(repo, &["init", "-q"]);
+        write_ciphertext(repo, "nested/a.env.encrypted");
+        let discovery = discover_encrypted_files(repo, &[], LinkPolicy::RepoOnly);
+        assert!(discovery.files.is_empty());
+        assert!(discovery.warnings.is_empty(), "{:?}", discovery.warnings);
+
+        std::fs::write(
+            repo.join(".sops.yaml"),
+            "creation_rules:\n  - path_regex: '.*'\n    age: age1test # ENC[\n",
+        )
+        .unwrap();
+        assert_eq!(
+            found(repo, &[], LinkPolicy::RepoOnly),
+            vec![repo.join("nested/a.env.encrypted")]
         );
     }
 

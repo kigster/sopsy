@@ -1,0 +1,34 @@
+# Decisions on encrypted file naming and discovery
+
+Issues #35 and #40.
+
+## One suffix rule
+
+- Every encrypted artifact ends in `.encrypted`: `<name>.<ext>.encrypted`, at any depth (`.env.encrypted`, `config/app.yaml.encrypted`).
+- The `config/*.encrypted.yaml` layout is gone: no default glob, no docs. Init's creation rule (`\.encrypted$`) never covered it.
+- Default `encrypted_globs`: `*.encrypted`, `.env.encrypted`.
+- `encrypt -o` writes any name. A name outside the rule picks recipients by the `<file>.encrypted` rule and draws a warning: membership changes will not re-key it, and `decrypt` may need `--type`.
+
+## Discovery follows the sops rules
+
+Membership changes (`recipient add/remove/rotate`, `approve`, break-glass and CI ceremonies) and `rotate-data-key` re-key the union of:
+
+- files the `encrypted_globs` select in the working tree (single level, gitignored files included);
+- files git lists (`ls-files --cached --others --exclude-standard`), at any depth, that a `.sops.yaml` creation rule's `path_regex` covers.
+
+Only files carrying sops ciphertext count. `.sops.yaml` never does.
+
+```mermaid
+flowchart LR
+  G[encrypted_globs<br/>working tree] --> U((union))
+  L[git ls-files<br/>tracked + unignored] --> R{path_regex<br/>covers it?}
+  R -- yes --> U
+  U --> P[link rules<br/>repo containment]
+  P --> C{ENC ciphertext?}
+  C -- yes --> S[sops updatekeys / rotate]
+```
+
+- Both sources go through the same link rules: no symlink out of the repository, no untracked symlink target, no hard links, canonical path inside the repository, and the re-check right before each rewrite.
+- No `.sops.yaml`: globs only, silently. Unreadable `.sops.yaml` or git failure: globs only, with a warning.
+- Regex matching is sopsy's small matcher (`^ $ . * \`), shared with `sopsy check` in `src/sops/rules.rs`. A rule without `path_regex` is not followed.
+- `sopsy check` still selects files by glob.

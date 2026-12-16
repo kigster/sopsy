@@ -14,7 +14,8 @@ use crate::sops;
 use crate::ui::Ui;
 
 /// Re-encrypt files under a new data key. With no files given, every
-/// encrypted file the repository's `encrypted_globs` match.
+/// encrypted file discovery selects: the `encrypted_globs` matches and the
+/// files a `.sops.yaml` creation rule covers.
 ///
 /// A failing file does not stop the others: each is a separate, complete
 /// rotation, so sopsy rotates what it can and then names what failed.

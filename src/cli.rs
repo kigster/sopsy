@@ -264,8 +264,9 @@ pub struct UnsetArgs {
 /// Arguments for `sopsy rotate-data-key`.
 #[derive(Debug, Args)]
 pub struct RotateDataKeyArgs {
-    /// Files to rotate. Defaults to every encrypted file in the repository
-    /// (`encrypted_globs` in `.sopsy.yml`).
+    /// Files to rotate. Defaults to every encrypted file in the repository:
+    /// those `encrypted_globs` in `.sopsy.yml` select, and those a `.sops.yaml`
+    /// creation rule covers.
     pub files: Vec<PathBuf>,
 }
 

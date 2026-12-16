@@ -8,7 +8,7 @@ sopsy remains a security-conscious wrapper: it drives `sops`/`age`/`age-plugin-s
 
 | #   | Issue                                                                      | Severity                     | Status                         |
 | --- | -------------------------------------------------------------------------- | ---------------------------- | ------------------------------ |
-| 1   | Nested `*.encrypted` files skipped by re-key globs                         | Medium                       | Confirmed                      |
+| 1   | Nested `*.encrypted` files skipped by re-key globs                         | Medium                       | **Resolved** for re-keying (#40); `check` still glob-only |
 | 2   | `recipient remove` re-wraps but never rotates the data key                 | Medium                       | Confirmed (partly by design)   |
 | 3   | Mid-mutation failures (before `updatekeys`) bypass rollback                | Medium                       | Confirmed                      |
 | 4   | Approver is never checked to be an active member                           | Medium                       | Confirmed                      |
@@ -44,7 +44,7 @@ ______________________________________________________________________
 
 `sops` matches by regex, so `.sops.yaml`'s `\.encrypted$` (`init.rs:367`) matches an artifact at **any** depth. sopsy re-keys by single-level globs (`expand_glob_into` in `recipient/discovery.rs`; defaults in `config.rs::default_encrypted_globs`): `*` never crosses `/` and there is no `**`. So a `secrets/prod.env.encrypted` that `sops` will happily create is never re-wrapped by `add`/`remove`/`approve`. `check` uses the same glob semantics, so CI passes vacuously.
 
-**Verified:** still present. Defaults cover top-level files only (`*.encrypted`, `.env.encrypted`); nesting is missed. `encrypt -o <path>` accepts any path and warns when it does not end in `.encrypted`.
+**Resolved for re-keying (#40):** membership and rotation discovery also select every file git lists (tracked, or untracked and not ignored) that a `.sops.yaml` creation rule covers, at any depth, under the same link rules. Without git it falls back to the globs and warns. `check` still selects by glob. `encrypt -o <path>` accepts any path and warns when it does not end in `.encrypted`. See `docs/decisions/decisions-on-encrypted-file-discovery.md`.
 
 **Impact (calibrated):** A newly approved member can't decrypt nested files (confusing but visible); a *removed* member keeps a live key stanza in nested files (invisible — a revocation gap). Only bites repos that place encrypted files below the repository root without a glob for them.
 
