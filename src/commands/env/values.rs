@@ -14,6 +14,7 @@ use crate::ui::Ui;
 /// Set one value. Asks for it (hidden) when omitted at a terminal, and reads
 /// stdin without one, so secrets need not appear on the command line.
 pub fn set(ui: &Ui, args: &SetArgs) -> Result<()> {
+    let path = tree_path(&args.key)?;
     sops::ensure_available()?;
     let file_type = editable_file_type(&args.file, args.file_type)?;
     let value = match &args.value {
@@ -30,22 +31,18 @@ pub fn set(ui: &Ui, args: &SetArgs) -> Result<()> {
         },
     };
     prompt_for_yubikey_if_needed(ui)?;
-    sops::set_value(
-        &args.file,
-        file_type,
-        &tree_path(&args.key),
-        &json_string(&value),
-    )?;
+    sops::set_value(&args.file, file_type, &path, &json_string(&value))?;
     ui.success(format!("set `{}` in {}", args.key, args.file.display()));
     Ok(())
 }
 
 /// Remove one value.
 pub fn unset(ui: &Ui, args: &UnsetArgs) -> Result<()> {
+    let path = tree_path(&args.key)?;
     sops::ensure_available()?;
     let file_type = editable_file_type(&args.file, args.file_type)?;
     prompt_for_yubikey_if_needed(ui)?;
-    sops::unset_value(&args.file, file_type, &tree_path(&args.key))?;
+    sops::unset_value(&args.file, file_type, &path)?;
     ui.success(format!(
         "removed `{}` from {}",
         args.key,
@@ -104,12 +101,18 @@ fn without_line_ending(value: &str) -> &str {
 
 /// A top-level key as a sops tree path (`API_KEY` → `["API_KEY"]`). A key that
 /// starts with `[` is taken as a full sops path and passed through as given.
-fn tree_path(key: &str) -> String {
+/// An empty or blank key is an error: it would write a nameless entry.
+fn tree_path(key: &str) -> Result<String> {
     let key = key.trim();
+    if key.is_empty() {
+        return Err(Error::Validation(
+            "the key is empty; give a name such as API_KEY".into(),
+        ));
+    }
     if key.starts_with('[') {
-        key.to_string()
+        Ok(key.to_string())
     } else {
-        format!("[{}]", json_string(key))
+        Ok(format!("[{}]", json_string(key)))
     }
 }
 
@@ -138,8 +141,19 @@ mod tests {
 
     #[test]
     fn keys_become_sops_tree_paths() {
-        assert_eq!(tree_path("API_KEY"), r#"["API_KEY"]"#);
-        assert_eq!(tree_path(r#"["db"]["password"]"#), r#"["db"]["password"]"#);
+        assert_eq!(tree_path("API_KEY").unwrap(), r#"["API_KEY"]"#);
+        assert_eq!(
+            tree_path(r#"["db"]["password"]"#).unwrap(),
+            r#"["db"]["password"]"#
+        );
+    }
+
+    #[test]
+    fn empty_and_blank_keys_are_errors() {
+        for key in ["", "   ", "\t\n"] {
+            let err = tree_path(key).unwrap_err().to_string();
+            assert!(err.contains("the key is empty"), "{key:?}: {err}");
+        }
     }
 
     #[test]
