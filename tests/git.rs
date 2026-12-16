@@ -69,6 +69,31 @@ fn tracked_files_lists_added_files() {
 }
 
 #[test]
+fn candidate_files_lists_tracked_and_unignored_untracked_files() {
+    let dir = init_repo();
+    std::fs::create_dir_all(dir.path().join("nested/deep")).unwrap();
+    std::fs::create_dir(dir.path().join("ignored")).unwrap();
+    std::fs::write(dir.path().join(".gitignore"), "ignored/\n").unwrap();
+    std::fs::write(dir.path().join("tracked.txt"), "x").unwrap();
+    std::fs::write(dir.path().join("nested/deep/with space.txt"), "y").unwrap();
+    std::fs::write(dir.path().join("ignored/hidden.txt"), "z").unwrap();
+    run_git(dir.path(), &["add", "tracked.txt"]);
+
+    let files = git::candidate_files(dir.path()).unwrap();
+    assert_eq!(
+        files,
+        vec![
+            Path::new(".gitignore").to_path_buf(),
+            Path::new("nested/deep/with space.txt").to_path_buf(),
+            Path::new("tracked.txt").to_path_buf(),
+        ]
+    );
+
+    let outside = TempDir::new().unwrap();
+    assert!(git::candidate_files(outside.path()).is_err());
+}
+
+#[test]
 fn is_tracked_distinguishes_tracked_and_untracked() {
     let dir = init_repo();
     std::fs::write(dir.path().join("tracked.txt"), "x").unwrap();

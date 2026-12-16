@@ -63,6 +63,41 @@ pub fn tracked_files(repo: &Path) -> Result<Vec<PathBuf>> {
         .collect())
 }
 
+/// List the files git would consider part of the repository: tracked files plus
+/// untracked ones that no ignore rule excludes, relative to `repo`.
+///
+/// Runs `git -C <repo> ls-files --cached --others --exclude-standard -z`. NUL
+/// separation keeps unusual names (spaces, newlines, non-UTF-8 quoting) intact.
+/// A tracked file deleted from the working tree is still listed.
+pub fn candidate_files(repo: &Path) -> Result<Vec<PathBuf>> {
+    let output = git(
+        repo,
+        &[
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ],
+    )?;
+    if !output.status.success() {
+        return Err(Error::ProcessFailed {
+            tool: GIT_BIN.to_string(),
+            code: output.status.code().unwrap_or(-1),
+            message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        });
+    }
+    let mut files: Vec<PathBuf> = output
+        .stdout
+        .split(|&byte| byte == 0)
+        .filter(|name| !name.is_empty())
+        .map(|name| PathBuf::from(String::from_utf8_lossy(name).into_owned()))
+        .collect();
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
 /// Report whether `path` is tracked by git.
 ///
 /// Runs `git -C <repo> ls-files --error-unmatch <path>`: exit 0 means tracked,
