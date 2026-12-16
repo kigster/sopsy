@@ -72,6 +72,11 @@ pub fn ensure_encrypted(file: &Path, file_type: FileType) -> Result<()> {
 
 /// Whether the installed sops has `filestatus --input-type`; asked once per
 /// process. An unreadable version counts as too old, so the check is skipped.
+///
+/// The cache ignores later changes to `SOPSY_SOPS_BIN`: in one test binary,
+/// the first fake asked decides for every later test. Integration tests run a
+/// fresh `sopsy` process per command, so only in-process library tests that
+/// swap fakes would see it.
 fn filestatus_supported() -> bool {
     static SUPPORTED: OnceLock<bool> = OnceLock::new();
     *SUPPORTED.get_or_init(|| super::version().is_ok_and(|v| v >= FILESTATUS_SINCE))
@@ -82,6 +87,9 @@ fn filestatus_supported() -> bool {
 /// is plaintext, unless it is a SOPS file of another type.
 fn filestatus_error(file: &Path, file_type: FileType, message: &str) -> Error {
     let ty = file_type.as_sops_type();
+    // Wording taken from sops 3.13 ("Could not unmarshal input data", "Error
+    // parsing …"). If a later sops rewords it, this falls back to the neutral
+    // "could not check" message rather than a wrong one.
     let unparsable = message.contains("unmarshal") || message.contains("parse");
     Error::Validation(match (unparsable, file_type) {
         (true, FileType::Binary) => format!(
