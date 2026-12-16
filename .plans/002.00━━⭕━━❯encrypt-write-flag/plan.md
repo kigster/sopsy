@@ -15,16 +15,16 @@ Keep the extension last, so editors and globs still find the file. The spec's `F
 
 ### B2 (answered) — Does encrypt create backups?
 
-`spec.md` backs up on both directions. This plan backs up only on decrypt.
+`spec.md` backs up on both directions. This plan backs up whatever target is not confirmed ciphertext.
 
-### D2 (decision) — Only decrypt creates backups
+### D2 (decision) — Back up any target that is not ciphertext
 
 Answered:
 
 - 2026-11-03
 - By kig
 
-The encrypted file is not plaintext, and a backup of it adds clutter. Encrypt overwrites without a backup, as the Existing target table below already states.
+A plaintext target can hold secrets, so it is backed up before it is replaced, in either direction. A target that `sops filestatus` confirms as ciphertext is not plaintext, and a backup of it adds clutter, so encrypt replaces it without one. When sops cannot tell (older than 3.10, missing, or `filestatus` fails), the target is backed up and sopsy says why (#70).
 
 ### B3 (answered) — Is `-O` a short flag for `--overwrite`?
 
@@ -67,7 +67,7 @@ Answered:
 - 2026-11-03
 - By kig
 
-On "No" at the interactive overwrite prompt, back up the existing target as `FILE.YYYY-MM-DD.HHMMSS.bak`, then write the new file. This matches the Existing target table row for an interactive TTY. Only the decrypt direction backs up on "Yes" under `--overwrite` or `--yes`, as D2 states.
+On "No" at the interactive overwrite prompt, back up the existing target as `FILE.YYYY-MM-DD.HHMMSS.bak`, then write the new file. This matches the Existing target table row for an interactive TTY. Under `--overwrite` or `--yes`, decrypt always backs up, and encrypt backs up unless the target is confirmed ciphertext (D2).
 
 ## Design
 
@@ -75,7 +75,7 @@ On "No" at the interactive overwrite prompt, back up the existing target as `FIL
 
 - `-w / --write`, conflicts with `-o`.
 - `--overwrite / -O`, which requires `--write` (see Q1). It replaces an existing target without asking. 
-- During decryption, with either `--overwrite / -O` or with `--yes | -y` should the destination file already exist, before we overwrite it we create a backup, with the name `FILE.YYYY-MM-DD.HHMMSS.backup` assuming that `FILE` was the decrypted name. When encrypting files, overwriting the encrypted file happens without creating a backup, the file is simply overwritten if one of `--overwrite / -O` or `-y / --yes` is passed. Otherwise, initeractive mode question.
+- During decryption, with either `--overwrite / -O` or with `--yes | -y` should the destination file already exist, before we overwrite it we create a backup, with the name `FILE.YYYY-MM-DD.HHMMSS.backup` assuming that `FILE` was the decrypted name. When encrypting with `--overwrite / -O` or `-y / --yes`, an existing target is backed up the same way unless sops confirms it is ciphertext, which is overwritten without a backup (D2). Otherwise, initeractive mode question.
 
 ### Target path
 
@@ -87,7 +87,7 @@ On "No" at the interactive overwrite prompt, back up the existing target as `FIL
 | Situation | Behaviour |
 | --- | --- |
 | Target absent | Write it |
-| Target exists + `--overwrite / -O`  | Overwrite. When decrypting, automatically create the backup of the previous file, named `FILE.YYYY-MM-DD.HHMMSS.bak` | 
+| Target exists + `--overwrite / -O`  | Overwrite, after backing up the previous file as `FILE.YYYY-MM-DD.HHMMSS.bak`; encrypt skips the backup only for a confirmed-ciphertext target (D2) | 
 | Target exists + interactive TTY | `ui.confirm("<target> exists. Overwrite?")`, default **No**; on No, create backup, on yes, overwrite without a backup |
 | Target exists + no TTY, no `--overwrite / -O` | Error: "`<target>` exists; pass `--overwrite`". Never overwrites silently |
 
@@ -135,7 +135,7 @@ None: CLI only. `frontend-coder` is not started.
 
 ## Implementation decisions (round 1)
 
-- **Encrypt + interactive "No"** leaves the existing `.encrypted` file untouched and writes nothing (D2: no ciphertext backups; D5 only covers the plaintext direction). A warning says so.
+- **Encrypt + interactive "No"** leaves the existing target untouched and writes nothing (D5 only covers the decrypt direction). A warning says so.
 - **`-y`/`--yes`** is the existing global alias of `--non-interactive`; an explicit flag (or `SOPSY_ASSUME_YES`) counts as "yes" for overwrite. A missing TTY alone does not, so a pipe without a flag errors.
 - **Backup is a copy**, made before the write, so a failed write still leaves the original in place. Timestamp is UTC (no local-time dependency in the crate).
 - **"A prompt answered No leaves it untouched"** in Tests is superseded by D5 for decrypt (backup, then write).
