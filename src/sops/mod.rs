@@ -27,10 +27,12 @@ use std::process::Command;
 
 use crate::error::{Error, Result};
 
+mod probe;
 mod status;
 pub(crate) mod suffix;
 
-pub use status::{ensure_encrypted, is_known_ciphertext};
+pub use probe::{Ciphertext, probe_ciphertext};
+pub use status::ensure_encrypted;
 
 /// The default name of the external binary this module drives.
 pub const SOPS_BIN: &str = "sops";

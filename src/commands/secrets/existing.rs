@@ -8,10 +8,11 @@
 //! | interactive, answered No | leave it, write nothing | back up, replace |
 //! | not interactive, no flag | error | error |
 //!
-//! Only plaintext is backed up: a ciphertext backup is clutter (decision D2).
-//! An `encrypt` target counts as ciphertext only when `sops filestatus` says
-//! so ([`sops::is_known_ciphertext`]); anything else may be someone's only
-//! plaintext copy, so it is backed up before an unprompted replace.
+//! A backup is for plaintext; a ciphertext backup is clutter (decision D2).
+//! An `encrypt` target is replaced without one only when `sops filestatus`
+//! confirms it is ciphertext ([`sops::probe_ciphertext`]). A regular file it
+//! does not confirm may be someone's only plaintext copy, so it is backed up
+//! before an unprompted replace, and when sops cannot tell, sopsy says why.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -20,7 +21,7 @@ use super::plaintext;
 use super::target::Direction;
 use crate::error::{Error, Result};
 use crate::git;
-use crate::sops::{self, FileType};
+use crate::sops::{self, Ciphertext, FileType};
 use crate::ui::Ui;
 
 /// The suffix every plaintext backup ends in.
@@ -52,7 +53,7 @@ pub(super) fn decide(
         return Ok(Disposition::Write);
     }
     if overwrite || ui.consents_to_overwrite() {
-        return Ok(if may_hold_plaintext(direction, target) {
+        return Ok(if may_hold_plaintext(ui, direction, target) {
             Disposition::BackupThenWrite
         } else {
             Disposition::Write
@@ -71,12 +72,25 @@ pub(super) fn decide(
 }
 
 /// Whether replacing `target` without being asked could lose plaintext: always
-/// for `decrypt`, and for `encrypt` unless `sops filestatus` confirms the
-/// target is already ciphertext.
-fn may_hold_plaintext(direction: Direction, target: &Path) -> bool {
-    match direction {
-        Direction::Decrypt => true,
-        Direction::Encrypt => !sops::is_known_ciphertext(target, FileType::from_path(target)),
+/// for `decrypt`; for `encrypt`, a regular file unless `sops filestatus`
+/// confirms it is ciphertext. A pipe or directory is written as before.
+fn may_hold_plaintext(ui: &Ui, direction: Direction, target: &Path) -> bool {
+    if direction == Direction::Decrypt {
+        return true;
+    }
+    if !std::fs::metadata(target).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    match sops::probe_ciphertext(target, FileType::from_path(target)) {
+        Ciphertext::Confirmed => false,
+        Ciphertext::Absent => true,
+        Ciphertext::Unknown(why) => {
+            ui.info(format!(
+                "cannot tell whether {} is SOPS ciphertext ({why}); backing it up",
+                target.display()
+            ));
+            true
+        }
     }
 }
 
@@ -133,7 +147,13 @@ pub(super) fn back_up(target: &Path, now: SystemTime) -> Result<PathBuf> {
         let candidate = backup_path(target, now, n);
         match plaintext::create_new(&candidate) {
             Ok(mut backup) => {
-                std::io::copy(&mut source, &mut backup)?;
+                let copied =
+                    std::io::copy(&mut source, &mut backup).and_then(|_| backup.sync_all());
+                if let Err(err) = copied {
+                    // The candidate was created just now; a partial copy is no backup.
+                    let _ = std::fs::remove_file(&candidate);
+                    return Err(err.into());
+                }
                 return Ok(candidate);
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,

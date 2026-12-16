@@ -1156,7 +1156,7 @@ sopsy encrypt .env -o .env.encrypted        # the committed artifact
 sopsy encrypt config.json > config.json.encrypted
 ```
 
-When `-O` or `-y` replaces an output file that `sops filestatus` does not confirm is SOPS ciphertext (say, plaintext saved under the `.encrypted` name), encrypt keeps it as `FILE.YYYY-MM-DD.HHMMSS.bak` (mode `0600`, gitignored) first, as decrypt does. An existing ciphertext output is replaced without a backup.
+When `-O`, `-y` or `SOPSY_ASSUME_YES` replaces an output file that `sops filestatus` does not confirm is SOPS ciphertext (say, plaintext saved under the `.encrypted` name), encrypt first keeps it as `FILE.YYYY-MM-DD.HHMMSS.bak`, as decrypt does: mode `0600`, and inside a git repository `*.bak` is added to `.gitignore`. An output that sops 3.10+ confirms is ciphertext, of any type, is replaced without a backup. When sops cannot tell (an older sops, or a file it cannot read), sopsy backs the file up and says why.
 
 #### `decrypt`
 

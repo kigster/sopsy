@@ -66,20 +66,11 @@ pub fn ensure_encrypted(file: &Path, file_type: FileType) -> Result<()> {
     }
 }
 
-/// Whether `sops filestatus` confirms `file` is SOPS ciphertext of
-/// `file_type`. Anything it cannot confirm (not a regular file, a missing or
-/// old sops, a file sops cannot parse) counts as no, so a caller deciding
-/// whether to keep a backup errs toward keeping one.
-pub fn is_known_ciphertext(file: &Path, file_type: FileType) -> bool {
-    std::fs::metadata(file).is_ok_and(|m| m.is_file())
-        && super::ensure_available().is_ok()
-        && filestatus_supported()
-        && filestatus(file, file_type)
-            .is_ok_and(|o| o.status.success() && parse_status(&o.stdout) == Some(true))
-}
-
 /// Run `sops filestatus --input-type T <file>`; it needs no key.
-fn filestatus(file: &Path, file_type: FileType) -> std::io::Result<std::process::Output> {
+pub(super) fn filestatus(
+    file: &Path,
+    file_type: FileType,
+) -> std::io::Result<std::process::Output> {
     Command::new(sops_bin())
         .args(["filestatus", "--input-type", file_type.as_sops_type()])
         .arg(file)
@@ -93,7 +84,7 @@ fn filestatus(file: &Path, file_type: FileType) -> std::io::Result<std::process:
 /// the first fake asked decides for every later test. Integration tests run a
 /// fresh `sopsy` process per command, so only in-process library tests that
 /// swap fakes would see it.
-fn filestatus_supported() -> bool {
+pub(super) fn filestatus_supported() -> bool {
     static SUPPORTED: OnceLock<bool> = OnceLock::new();
     *SUPPORTED.get_or_init(|| super::version().is_ok_and(|v| v >= FILESTATUS_SINCE))
 }
@@ -147,7 +138,7 @@ struct Status {
 
 /// `{"encrypted":true}` → `Some(true)`, `{"encrypted":false}` → `Some(false)`;
 /// whitespace and extra fields are ignored; anything else → `None`.
-fn parse_status(stdout: &[u8]) -> Option<bool> {
+pub(super) fn parse_status(stdout: &[u8]) -> Option<bool> {
     // JSON is YAML, so the YAML parser already in the tree reads it.
     serde_yaml_ng::from_slice::<Status>(stdout)
         .ok()
@@ -156,7 +147,7 @@ fn parse_status(stdout: &[u8]) -> Option<bool> {
 
 /// The `msg="…"` of sops's last `fatal`/`error` log line (else its last
 /// `msg=` line), unescaped; or the trimmed stderr when it has none.
-fn sops_message(stderr: &[u8]) -> String {
+pub(super) fn sops_message(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);
     let text = text.trim();
     let lines: Vec<&str> = text.lines().filter(|l| l.contains("msg=\"")).collect();
