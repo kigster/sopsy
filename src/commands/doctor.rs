@@ -20,7 +20,7 @@
 use std::path::Path;
 
 use crate::config::{CHECKSUM_FILE_NAME, CONFIG_FILE_NAME, Config};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::git;
 use crate::ui::Ui;
 
@@ -267,8 +267,12 @@ fn repo_checks(ui: &Ui) {
             ui.success(format!("inside a git repository ({})", root.display()));
             root
         }
-        Err(_) => {
+        Err(Error::NotAGitRepo) => {
             ui.failure("not inside a git repository");
+            return;
+        }
+        Err(err) => {
+            ui.failure(format!("git cannot read the repository: {err}"));
             return;
         }
     };

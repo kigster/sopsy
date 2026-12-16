@@ -24,7 +24,7 @@ mod plaintext;
 mod sink;
 mod target;
 
-pub(crate) use self::existing::BACKUP_GITIGNORE_PATTERN;
+pub(crate) use self::existing::{BACKUP_GITIGNORE_PATTERN, is_backup_name};
 
 use self::sink::Sink;
 use self::target::Direction;

@@ -17,9 +17,12 @@
 //!    `.env.example`/`*.encrypted`, or any `*.key`/`*.pem`/`*.private`).
 //! 6. Every encrypted file carries sops metadata (`sops` section + `ENC[`).
 //! 7. A break-glass recipient exists in `.sopsy.yml`.
+//! 8. No plaintext backup `encrypt`/`decrypt` made
+//!    (`FILE.YYYY-MM-DD.HHMMSS[-N].bak`) is tracked by git.
 
 use std::path::{Path, PathBuf};
 
+use crate::commands::secrets::is_backup_name;
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::git;
@@ -145,6 +148,9 @@ pub fn run(ui: &Ui) -> Result<()> {
         "no-break-glass",
         &mut failures,
     );
+
+    // 8. No plaintext backup is tracked.
+    check_tracked_backups(ui, &tracked, &mut failures);
 
     if failures.is_empty() {
         ui.banner_success("all checks passed");
@@ -282,6 +288,48 @@ fn check_plaintext_secrets(ui: &Ui, tracked: &[PathBuf], failures: &mut Vec<Stri
     }
 }
 
+/// Invariant 8: flag tracked files named like the plaintext backups
+/// `encrypt` and `decrypt` make before replacing a file. They are gitignored
+/// when sopsy can manage it, so a tracked one was committed by force or
+/// before the rule existed.
+fn check_tracked_backups(ui: &Ui, tracked: &[PathBuf], failures: &mut Vec<String>) {
+    let backups: Vec<&PathBuf> = tracked
+        .iter()
+        .filter(|file| {
+            file.file_name()
+                .is_some_and(|name| is_backup_name(&name.to_string_lossy()))
+        })
+        .collect();
+
+    if backups.is_empty() {
+        ui.success("no plaintext backups are tracked by git");
+        return;
+    }
+    for backup in backups {
+        let shown = backup.to_string_lossy();
+        ui.failure(format!(
+            "tracked file `{shown}` is a plaintext backup; untrack it with \
+             `git rm --cached -- {}` (its contents stay in git history)",
+            shell_quoted(&shown)
+        ));
+    }
+    failures.push("tracked-backup".to_string());
+}
+
+/// `text` as one shell word: bare when it holds only characters the shell
+/// leaves alone, otherwise single-quoted.
+fn shell_quoted(text: &str) -> String {
+    let plain = !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-/+:@%,=".contains(c));
+    if plain {
+        text.to_string()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
+}
+
 /// Match `text` against an anchored shell-style `glob`.
 ///
 /// Supports `*` (any run of non-`/` characters) and `?` (a single non-`/`
@@ -321,6 +369,16 @@ fn glob_match(pat: &[char], txt: &[char]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_quoted_leaves_plain_paths_bare_and_quotes_the_rest() {
+        assert_eq!(
+            shell_quoted("config/app.yaml.2026-11-03.235007-1.bak"),
+            "config/app.yaml.2026-11-03.235007-1.bak"
+        );
+        assert_eq!(shell_quoted("my app.bak"), "'my app.bak'");
+        assert_eq!(shell_quoted("it's.bak"), "'it'\\''s.bak'");
+    }
 
     #[test]
     fn glob_matches_basenames_and_paths() {

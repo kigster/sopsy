@@ -68,6 +68,25 @@ fn tracked_files_lists_added_files() {
     assert_eq!(tracked.len(), 2);
 }
 
+/// Issue #91: non-ASCII names come back as written, not C-quoted.
+#[test]
+fn tracked_files_keeps_non_ascii_names_verbatim() {
+    let dir = init_repo();
+    run_git(dir.path(), &["config", "core.quotePath", "true"]);
+    std::fs::write(dir.path().join("données.key"), "x").unwrap();
+    std::fs::write(dir.path().join("with space.txt"), "x").unwrap();
+    run_git(dir.path(), &["add", "données.key", "with space.txt"]);
+
+    let tracked = git::tracked_files(dir.path()).unwrap();
+    assert_eq!(
+        tracked,
+        vec![
+            std::path::PathBuf::from("données.key"),
+            std::path::PathBuf::from("with space.txt"),
+        ]
+    );
+}
+
 #[test]
 fn candidate_files_lists_tracked_and_unignored_untracked_files() {
     let dir = init_repo();
