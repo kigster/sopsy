@@ -134,6 +134,32 @@ fn run_refuses_every_blocked_variable_from_the_file() {
     }
 }
 
+/// `export NAME=…` names the same variable as `NAME=…`, so the `export`
+/// prefix is dropped before the blocked-name check: an export-prefixed
+/// blocked name is refused like the bare one, and the command never runs.
+#[test]
+fn run_refuses_export_prefixed_blocked_variables() {
+    for line in [
+        "export LD_PRELOAD=/tmp/sopsy-test-x.so",
+        "export\tBASH_ENV=/tmp/sopsy-test-rc",
+    ] {
+        let name = line["export".len()..]
+            .trim_start()
+            .split('=')
+            .next()
+            .unwrap();
+        let dir = fixture_with(&format!("FOO=bar\n{line}\n"));
+        sopsy(dir.path())
+            .args(["run", "--", "sh", "-c", "touch ran"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(format!(
+                "the encrypted file sets `{name}`, which changes the code a program loads"
+            )));
+        assert!(!dir.path().join("ran").exists(), "{line}: the command ran");
+    }
+}
+
 /// A program planted in the repository is not found through an empty or `.`
 /// PATH entry: `run` searches absolute directories only.
 #[cfg(unix)]
