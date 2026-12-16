@@ -62,9 +62,10 @@ pub fn ensure_encrypted(file: &Path, file_type: FileType) -> Result<()> {
             file.display()
         ))),
         None => Err(Error::Validation(format!(
-            "unexpected `sops filestatus` output for {}: {}",
+            "unexpected `sops filestatus` output for {}: stdout {:?}, stderr {:?}",
             file.display(),
-            String::from_utf8_lossy(&output.stdout).trim()
+            String::from_utf8_lossy(&output.stdout).trim(),
+            sops_message(&output.stderr)
         ))),
     }
 }
@@ -99,43 +100,70 @@ fn filestatus_error(file: &Path, file_type: FileType, message: &str) -> Error {
     })
 }
 
-/// Whether `file` starts with an age header. A file that cannot be read is
-/// left to `sops filestatus`, which reports why.
+/// Whether the first line of `file` is exactly an age header (so a YAML file
+/// whose first key is `age-encryption.org/v1:` is not one). A file that cannot
+/// be read is left to `sops filestatus`, which reports why.
 fn is_age_file(file: &Path) -> bool {
     let mut head = [0u8; 64];
     let Ok(read) = std::fs::File::open(file).and_then(|mut f| f.read(&mut head)) else {
         return false;
     };
-    AGE_HEADERS.iter().any(|h| head[..read].starts_with(h))
+    let head = &head[..read];
+    AGE_HEADERS.iter().any(|h| {
+        head.strip_prefix(*h)
+            .is_some_and(|rest| matches!(rest.first(), None | Some(b'\n' | b'\r')))
+    })
 }
 
-/// `{"encrypted":true}` → `Some(true)`, `{"encrypted":false}` → `Some(false)`,
-/// ignoring whitespace; any other output → `None`, reported verbatim.
+/// What `sops filestatus` prints; other fields a later sops adds are ignored.
+#[derive(serde::Deserialize)]
+struct Status {
+    encrypted: bool,
+}
+
+/// `{"encrypted":true}` → `Some(true)`, `{"encrypted":false}` → `Some(false)`;
+/// whitespace and extra fields are ignored; anything else → `None`.
 fn parse_status(stdout: &[u8]) -> Option<bool> {
-    let compact: String = String::from_utf8_lossy(stdout)
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    match compact.as_str() {
-        r#"{"encrypted":true}"# => Some(true),
-        r#"{"encrypted":false}"# => Some(false),
-        _ => None,
-    }
+    // JSON is YAML, so the YAML parser already in the tree reads it.
+    serde_yaml_ng::from_slice::<Status>(stdout)
+        .ok()
+        .map(|s| s.encrypted)
 }
 
-/// The `msg="…"` part of sops's last log line, or the trimmed stderr.
+/// The `msg="…"` of sops's last `fatal`/`error` log line (else its last
+/// `msg=` line), unescaped; or the trimmed stderr when it has none.
 fn sops_message(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);
     let text = text.trim();
-    let line = text
-        .lines()
+    let lines: Vec<&str> = text.lines().filter(|l| l.contains("msg=\"")).collect();
+    let line = lines
+        .iter()
         .rev()
-        .find(|l| l.contains("msg=\""))
-        .unwrap_or(text);
-    line.split_once("msg=\"")
+        .find(|l| l.contains("level=fatal") || l.contains("level=error"))
+        .or(lines.last());
+    line.and_then(|l| l.split_once("msg=\""))
         .and_then(|(_, rest)| rest.rsplit_once('"'))
-        .map(|(msg, _)| msg.replace("\\\"", "\""))
+        .map(|(msg, _)| unescape(msg))
         .unwrap_or_else(|| text.to_string())
+}
+
+/// Undo logfmt's quoting of a `msg` value: `\\`, `\"`, `\n` and `\t`.
+fn unescape(msg: &str) -> String {
+    let mut out = String::with_capacity(msg.len());
+    let mut chars = msg.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -147,6 +175,19 @@ mod tests {
         assert_eq!(parse_status(b"{\"encrypted\":true}\n"), Some(true));
         assert_eq!(parse_status(b"{ \"encrypted\": false }"), Some(false));
         assert_eq!(parse_status(b"KEYFILE=x"), None);
+        assert_eq!(parse_status(b""), None);
+        assert_eq!(
+            parse_status(b"{\"encrypted\":true,\"version\":\"9\"}"),
+            Some(true),
+            "a field added by a later sops is ignored"
+        );
+    }
+
+    #[test]
+    fn the_fatal_line_wins_and_is_unescaped() {
+        let stderr = b"[CMD] time=\"t\" level=warning msg=\"careful\"\n\
+            [CMD] time=\"t\" level=fatal msg=\"bad '\\\\x00'\\nnext\"\n";
+        assert_eq!(sops_message(stderr), "bad '\\x00'\nnext");
     }
 
     #[test]
@@ -163,8 +204,11 @@ mod tests {
         std::fs::write(&age, "age-encryption.org/v1\n-> X25519 x\n").unwrap();
         let plain = dir.path().join("b");
         std::fs::write(&plain, "A=1\n").unwrap();
+        let yaml = dir.path().join("c");
+        std::fs::write(&yaml, "age-encryption.org/v1: value\n").unwrap();
         assert!(is_age_file(&age));
         assert!(!is_age_file(&plain));
+        assert!(!is_age_file(&yaml), "a YAML key is not an age header");
         assert!(!is_age_file(&dir.path().join("missing")));
     }
 }
