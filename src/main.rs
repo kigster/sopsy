@@ -6,8 +6,6 @@
 
 use std::process::ExitCode;
 
-use owo_colors::OwoColorize;
-
 fn main() -> ExitCode {
     // Pretty backtraces; ignore failure to install (e.g. if already installed).
     let _ = color_eyre::install();
@@ -15,7 +13,7 @@ fn main() -> ExitCode {
     match sopsy::run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("{} {err}", "✗".red().bold());
+            sopsy::ui::print_fatal(&err);
             ExitCode::FAILURE
         }
     }
