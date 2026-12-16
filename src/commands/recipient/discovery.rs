@@ -6,11 +6,12 @@
 //!
 //! A file is a candidate when one of `.sopsy.yml`'s `encrypted_globs` selects
 //! it in the working tree, or when it is named `*.encrypted`, git lists it
-//! (tracked, or untracked and not ignored) and a `.sops.yaml` creation rule's
-//! `path_regex` covers it. The second source finds nested files, which
-//! single-level globs miss (#40). When the rules cannot be followed (git fails,
-//! `.sops.yaml` is unreadable or has no `path_regex`), discovery falls back to
-//! the globs and says so.
+//! (tracked, or untracked and not ignored) and a `.sops.yaml` creation rule
+//! covers it (a rule without a `path_regex` covers everything, as in sops).
+//! The second source finds nested files, which single-level globs miss (#40).
+//! When the rules cannot be followed (git fails, `.sops.yaml` is unreadable,
+//! has no rule, or uses regex syntax sopsy cannot read), discovery falls back
+//! to the globs and says so.
 //! Only candidates carrying sops ciphertext are selected.
 //!
 //! The link rules, under the default [`LinkPolicy::RepoOnly`], hold for both
@@ -268,8 +269,8 @@ pub(crate) fn discover_encrypted_files(
 
 /// The repository-relative `*.encrypted` paths git lists that a `.sops.yaml`
 /// creation rule covers. Empty without a `.sops.yaml`; an error, explaining why
-/// the rules cannot be followed, when it is unreadable, has no `path_regex`
-/// sopsy can follow, or git cannot list the files.
+/// the rules cannot be followed, when it is unreadable, has no rule, uses a
+/// regex sopsy cannot read, or git cannot list the files.
 fn rule_covered_paths(repo: &Path) -> std::result::Result<Vec<PathBuf>, String> {
     let rules = match CreationRules::load(repo) {
         Ok(Some(rules)) => rules,
@@ -280,8 +281,8 @@ fn rule_covered_paths(repo: &Path) -> std::result::Result<Vec<PathBuf>, String> 
             ));
         }
     };
-    if !rules.has_followable_rule() {
-        return Err("no .sops.yaml creation rule has a path_regex sopsy can follow".to_string());
+    if let Some(problem) = rules.unfollowable() {
+        return Err(problem);
     }
     let listed = crate::git::candidate_files(repo)
         .map_err(|err| format!("cannot list the repository's files with git ({err})"))?;

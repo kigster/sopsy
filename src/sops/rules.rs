@@ -65,14 +65,23 @@ impl CreationRules {
         self.rules.is_empty()
     }
 
-    /// Whether at least one rule has a `path_regex` sopsy can follow.
-    pub(crate) fn has_followable_rule(&self) -> bool {
-        self.rules.iter().any(Option::is_some)
-    }
-
-    /// Why sopsy cannot follow these rules, or `None` when it can.
+    /// Why sopsy cannot follow these rules, or `None` when it can: there are
+    /// none, or a `path_regex` uses syntax beyond `^ $ . *` and `\` escapes,
+    /// which [`Self::covers`] would read as literals and so match nothing.
     pub(crate) fn unfollowable(&self) -> Option<String> {
-        (!self.has_followable_rule()).then(|| "no followable rule".to_string())
+        if self.rules.is_empty() {
+            return Some(format!("{SOPS_CONFIG_FILE} has no creation rule"));
+        }
+        self.rules
+            .iter()
+            .flatten()
+            .find(|regex| uses_unsupported_syntax(regex))
+            .map(|regex| {
+                format!(
+                    "creation rule `{regex}` uses regex syntax sopsy cannot follow \
+                     (only `^ $ . *` and `\\` escapes)"
+                )
+            })
     }
 
     /// The `paths` (repository-relative) a rule covers and that are named
@@ -87,15 +96,29 @@ impl CreationRules {
             .collect()
     }
 
-    /// Whether a rule's `path_regex` matches the repository-relative `path`.
-    /// A rule without a `path_regex` does not count: sopsy only follows rules
-    /// that name the files they cover.
+    /// Whether a rule matches the repository-relative `path`. A rule without
+    /// a `path_regex` matches every path, as in sops.
     pub(crate) fn covers(&self, path: &str) -> bool {
-        self.rules
-            .iter()
-            .flatten()
-            .any(|regex| regex_is_match(regex, path))
+        self.rules.iter().any(|rule| match rule {
+            Some(regex) => regex_is_match(regex, path),
+            None => true,
+        })
     }
+}
+
+/// Whether `pattern` uses a metacharacter [`regex_is_match`] does not support.
+fn uses_unsupported_syntax(pattern: &str) -> bool {
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '(' | ')' | '|' | '[' | ']' | '{' | '}' | '+' | '?' => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Report whether `pattern` matches anywhere in `text`.
@@ -198,16 +221,13 @@ mod tests {
     #[test]
     fn rules_cover_the_paths_their_regexes_match() {
         let rules = CreationRules::parse(
-            "creation_rules:\n  - path_regex: \\.env\\.encrypted$\n  - age: age1x\n  - path_regex: ^config/\n",
+            "creation_rules:\n  - path_regex: \\.env\\.encrypted$\n  - path_regex: ^config/\n",
         )
         .unwrap();
         assert!(!rules.is_empty());
         assert!(rules.covers("secrets/prod.env.encrypted"));
         assert!(rules.covers("config/app.yaml"));
-        assert!(
-            !rules.covers("notes.txt"),
-            "a rule without path_regex is ignored"
-        );
+        assert!(!rules.covers("notes.txt"));
     }
 
     #[test]

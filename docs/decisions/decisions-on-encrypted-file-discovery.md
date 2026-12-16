@@ -16,7 +16,7 @@ Issues #35 and #40.
 Membership changes (`recipient add/remove/rotate`, `approve`, break-glass and CI ceremonies) and `rotate-data-key` re-key the union of:
 
 - files the `encrypted_globs` select in the working tree (single level, gitignored files included);
-- `*.encrypted` files git lists (`ls-files --cached --others --exclude-standard`), at any depth, that a `.sops.yaml` creation rule's `path_regex` covers. The name filter keeps a broad rule (`.*`) from selecting a README or fixture that contains `ENC[`.
+- `*.encrypted` files git lists (`ls-files --cached --others --exclude-standard`), at any depth, that a `.sops.yaml` creation rule covers. A rule without `path_regex` covers every path, as in sops. The name filter keeps a broad rule (`.*`) from selecting a README or fixture that contains `ENC[`.
 
 Only files carrying sops ciphertext count. `.sops.yaml` never does.
 
@@ -32,8 +32,8 @@ flowchart LR
 
 - Both sources go through the same link rules: no symlink out of the repository, no untracked symlink target, no hard links, canonical path inside the repository, and the re-check right before each rewrite.
 - No `.sops.yaml`: globs only, silently.
-- Unreadable `.sops.yaml`, no rule with a `path_regex`, or a git failure: the rules cannot be followed.
+- Unreadable `.sops.yaml`, no creation rule, a `path_regex` with syntax the matcher cannot read, or a git failure: the rules cannot be followed.
   - `recipient add`, `approve`, break-glass and CI ceremonies: warn, re-key the glob matches, succeed.
   - `recipient remove`, `recipient rotate` (and `--new-data-key`), `rotate-data-key`: fail with an error, unless `-y/--yes` (or `SOPSY_ASSUME_YES`) accepts a glob-only re-key. A missed file there keeps a revoked key silently.
-- Regex matching is sopsy's small matcher (`^ $ . * \`), shared with `sopsy check` in `src/sops/rules.rs`. A rule without `path_regex` is not followed. Unsupported syntax (`( | ) [ ] ?`) matches literally, so such a rule selects nothing; the globs still apply.
+- Regex matching is sopsy's small matcher (`^ $ . * \`), shared with `sopsy check` in `src/sops/rules.rs`. Unsupported syntax (`( ) | [ ] { } + ?`) makes the rules unfollowable rather than matching literally.
 - `sopsy check` examines the glob matches plus every `*.encrypted` path git lists, covered or not. Its coverage and metadata invariants then fail an uncovered or plaintext one. It skips the link rules and does not require ciphertext, because it reports files that lack it.
