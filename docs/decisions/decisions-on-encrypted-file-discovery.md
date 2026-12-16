@@ -48,3 +48,12 @@ flowchart LR
   - a `^` anywhere but first or a `$` anywhere but last (`a$b`, `^^x`, `x$$`): Go reads it as an anchor, never as a literal;
   - a `*` with nothing to repeat: first, right after the leading `^` (`^*x`), or right after another `*` (`a**`).
 - `sopsy check` examines the glob matches plus every `*.encrypted` path git lists, covered or not. Its coverage and metadata invariants then fail an uncovered or plaintext one. It skips the link rules and does not require ciphertext, because it reports files that lack it.
+
+## A symlink re-keys under its target's rule
+
+Issue #79. Owner default; the owner may still overturn it before release.
+
+- When a tracked symlink and the file it resolves to match different creation rules, re-keying uses the **target's** rule and recipients.
+- sopsy never re-keys through a link (#39): discovery resolves an admitted link to its canonical target inside the repository and hands `sops` that path. `sops` picks the creation rule from the path it is given, so the target's rule applies.
+- The file has one set of recipients no matter how many names point at it, and that set is decided by where the file lives. A rule written for the link's path does not apply to it.
+- Pinned by `a_symlinked_file_is_rekeyed_under_its_targets_rule` in `tests/recipient.rs`: the link's rule adds a key the target's rule lacks, and the re-keyed target never receives it.
