@@ -339,7 +339,7 @@ impl Config {
         let path = path.as_ref();
         let (config, raw) = Self::load_unverified(path)?;
         let checksum_path = Self::checksum_path(path);
-        crate::fs_guard::require_real_file(&checksum_path)?;
+        crate::fs_guard::require_real_repo_file(&checksum_path)?;
         if let Ok(stored) = std::fs::read_to_string(checksum_path)
             && stored.trim() != config.compute_checksum(&raw)
         {
@@ -363,7 +363,7 @@ impl Config {
     /// through [`Config::load`].
     pub fn load_unverified(path: impl AsRef<Path>) -> Result<(Self, String)> {
         let path = path.as_ref();
-        crate::fs_guard::require_real_file(path)?;
+        crate::fs_guard::require_real_repo_file(path)?;
         if !path.exists() {
             return Err(Error::FileNotFound(path.to_path_buf()));
         }
@@ -387,8 +387,8 @@ impl Config {
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
         let checksum_path = Self::checksum_path(path);
-        crate::fs_guard::require_real_file(path)?;
-        crate::fs_guard::require_real_file(&checksum_path)?;
+        crate::fs_guard::require_real_repo_file(path)?;
+        crate::fs_guard::require_real_repo_file(&checksum_path)?;
         let yaml = serde_yaml_ng::to_string(self)?;
         std::fs::write(path, &yaml)?;
         std::fs::write(checksum_path, format!("{}\n", self.compute_checksum(&yaml)))?;

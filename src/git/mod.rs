@@ -331,7 +331,7 @@ fn quote(subject: &str) -> String {
 /// followed.
 pub fn ensure_gitignored(repo: &Path, pattern: &str) -> Result<bool> {
     let gitignore = repo.join(".gitignore");
-    crate::fs_guard::require_real_file(&gitignore)?;
+    crate::fs_guard::require_real_repo_file(&gitignore)?;
     let existing = match std::fs::read_to_string(&gitignore) {
         Ok(contents) => contents,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),

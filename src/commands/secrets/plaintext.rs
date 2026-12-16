@@ -15,18 +15,14 @@ const PRIVATE_MODE: u32 = 0o600;
 
 /// Write `data` to `path`, replacing its contents, and leave it mode 0600.
 ///
-/// An existing file is narrowed to 0600 before anything is written to it, so
-/// the new plaintext is never readable by others, even for a moment.
-///
-/// `path` is a destination [`super::target::destination`] has already vetted
-/// as a real file (sopsy refuses a symlinked one). Backups, whose names sopsy
-/// picks, go through [`create_new`] instead and never follow a link.
+/// The file is opened without following a symlink (`O_NOFOLLOW`), so a link
+/// swapped in after [`super::target::destination`] vetted the path is refused
+/// rather than written through. An existing file is narrowed to 0600 through
+/// the open descriptor before anything is written to it, so the new plaintext
+/// is never readable by others, even for a moment. Backups, whose names sopsy
+/// picks, go through [`create_new`] instead.
 pub(super) fn write(path: &Path, data: &[u8]) -> Result<()> {
-    if path.exists() {
-        restrict(path)?;
-    }
-    let mut file = options().create(true).truncate(true).open(path)?;
-    file.write_all(data)?;
+    crate::fs_guard::create_real_file(path, true)?.write_all(data)?;
     Ok(())
 }
 
@@ -46,18 +42,6 @@ fn options() -> OpenOptions {
         options.mode(PRIVATE_MODE);
     }
     options
-}
-
-#[cfg(unix)]
-fn restrict(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(PRIVATE_MODE))?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn restrict(_path: &Path) -> Result<()> {
-    Ok(())
 }
 
 #[cfg(all(test, unix))]

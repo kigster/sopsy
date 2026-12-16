@@ -11,25 +11,109 @@
 //! file. Hard links are real files. The per-user age keys file outside the
 //! repository is the one exception and never comes here (see `keystore`).
 
+use std::fs::File;
 use std::path::{Component, Path, PathBuf};
 
-use crate::error::{Error, Result};
+use crate::error::{Error, RefusedLink, Result, SymlinkFix};
 
 /// How many links [`symlink_target`] follows before it stops, as the kernel
 /// does with `ELOOP`.
 const MAX_LINK_HOPS: usize = 40;
 
-/// Refuse `path` when it is a symbolic link, dangling or not, with
-/// [`Error::Symlink`] naming the link and the real file it leads to, both
-/// relative to the current directory when they are below it. A missing path
-/// is fine: it is a destination sopsy will create.
+/// Refuse `path`, a command's argument or destination, when it is a symbolic
+/// link, dangling or not. The [`Error::Symlink`] names the link and the real
+/// file to pass instead, both relative to the current directory when they are
+/// below it. A missing path is fine: it is a destination sopsy will create.
 pub(crate) fn require_real_file(path: &Path) -> Result<()> {
+    refuse_one(path, SymlinkFix::UseTarget)
+}
+
+/// Refuse `path`, a file sopsy finds in a repository by name (`.sopsy.yml`,
+/// `.sops.yaml`, `.gitignore`, …), when it is a symbolic link. The fix it
+/// names is to replace the link with the file.
+pub(crate) fn require_real_repo_file(path: &Path) -> Result<()> {
+    refuse_one(path, SymlinkFix::ReplaceLink)
+}
+
+/// The refusal for `link`, a symlink found in `repo`, with both paths
+/// relative to `repo` where they lie inside it; `None` when `link` is not a
+/// symlink. Discovery and `check` word their refusals with it.
+pub(crate) fn repo_link(repo: &Path, link: &Path) -> Option<RefusedLink> {
+    let target = symlink_target(link)?;
+    let shown = |path: &Path| path.strip_prefix(repo).unwrap_or(path).to_path_buf();
+    Some(RefusedLink {
+        link: shown(link),
+        target: shown(&target),
+        fix: fix_for(link, SymlinkFix::ReplaceLink),
+    })
+}
+
+/// `Ok` for no refusals, [`Error::Symlink`] for one, [`Error::Symlinks`] for
+/// several.
+pub(crate) fn refuse(mut links: Vec<RefusedLink>) -> Result<()> {
+    match links.len() {
+        0 => Ok(()),
+        1 => Err(Error::Symlink(links.remove(0))),
+        _ => Err(Error::Symlinks(links)),
+    }
+}
+
+/// Open `path` for writing, created or truncated, without ever following a
+/// symlink there, even one swapped in after the path was vetted: on Unix it
+/// is opened with `O_NOFOLLOW`. A `private` file is created mode 0600, and an
+/// existing one is narrowed to 0600 through the open descriptor before the
+/// caller writes to it.
+pub(crate) fn create_real_file(path: &Path, private: bool) -> Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+        if private {
+            options.mode(PRIVATE_MODE);
+        }
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(err) => {
+            // `O_NOFOLLOW` fails with `ELOOP` on a link: name it properly.
+            require_real_file(path)?;
+            return Err(err.into());
+        }
+    };
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(PRIVATE_MODE))?;
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    Ok(file)
+}
+
+/// Owner read and write only.
+#[cfg(unix)]
+const PRIVATE_MODE: u32 = 0o600;
+
+fn refuse_one(path: &Path, fix: SymlinkFix) -> Result<()> {
     match symlink_target(path) {
-        Some(target) => Err(Error::Symlink {
+        Some(target) => Err(Error::Symlink(RefusedLink {
             link: below_cwd(path),
             target: below_cwd(&target),
-        }),
+            fix: fix_for(path, fix),
+        })),
         None => Ok(()),
+    }
+}
+
+/// `fix`, unless the link at `link` leads to nothing, when the only fix is to
+/// remove it.
+fn fix_for(link: &Path, fix: SymlinkFix) -> SymlinkFix {
+    if std::fs::metadata(link).is_err() {
+        SymlinkFix::RemoveLink
+    } else {
+        fix
     }
 }
 
@@ -118,9 +202,10 @@ mod tests {
         symlink("shared/app.env", &link).unwrap();
         let err = require_real_file(&link).unwrap_err();
         match &err {
-            Error::Symlink { link: l, target } => {
-                assert_eq!(l, &link);
-                assert_eq!(target, &dir.path().join("shared/app.env"));
+            Error::Symlink(refused) => {
+                assert_eq!(refused.link, link);
+                assert_eq!(refused.target, dir.path().join("shared/app.env"));
+                assert_eq!(refused.fix, SymlinkFix::UseTarget);
             }
             other => panic!("{other:?}"),
         }
@@ -156,5 +241,70 @@ mod tests {
         symlink("loop-b", dir.path().join("loop-a")).unwrap();
         symlink("loop-a", dir.path().join("loop-b")).unwrap();
         assert!(symlink_target(&dir.path().join("loop-a")).is_some());
+    }
+
+    #[test]
+    fn a_repository_file_or_a_dangling_link_gets_its_own_fix() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("shared.yml"), "").unwrap();
+        symlink("shared.yml", dir.path().join(".sopsy.yml")).unwrap();
+        symlink("nowhere", dir.path().join("gone")).unwrap();
+        let fix = |result: Result<()>| match result {
+            Err(Error::Symlink(refused)) => refused.fix,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            fix(require_real_repo_file(&dir.path().join(".sopsy.yml"))),
+            SymlinkFix::ReplaceLink
+        );
+        assert_eq!(
+            fix(require_real_file(&dir.path().join("gone"))),
+            SymlinkFix::RemoveLink
+        );
+        let refused = repo_link(dir.path(), &dir.path().join(".sopsy.yml")).unwrap();
+        assert_eq!(refused.link, PathBuf::from(".sopsy.yml"));
+        assert_eq!(refused.target, PathBuf::from("shared.yml"));
+        assert!(repo_link(dir.path(), &dir.path().join("shared.yml")).is_none());
+    }
+
+    #[test]
+    fn refuse_keeps_one_link_or_lists_several() {
+        let link = |name: &str| RefusedLink {
+            link: PathBuf::from(name),
+            target: PathBuf::from("real"),
+            fix: SymlinkFix::ReplaceLink,
+        };
+        assert!(refuse(Vec::new()).is_ok());
+        assert!(matches!(refuse(vec![link("a")]), Err(Error::Symlink(_))));
+        let err = refuse(vec![link("a"), link("b")]).unwrap_err();
+        assert!(matches!(err, Error::Symlinks(ref all) if all.len() == 2));
+        assert_eq!(err.to_string().lines().count(), 3, "{err}");
+    }
+
+    #[test]
+    fn create_real_file_refuses_a_link_and_keeps_its_target() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "KEEP").unwrap();
+        let link = dir.path().join("out");
+        symlink(&victim, &link).unwrap();
+        assert!(matches!(
+            create_real_file(&link, true),
+            Err(Error::Symlink(_))
+        ));
+        assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP");
+
+        let real = dir.path().join("real");
+        std::fs::write(&real, "OLD CONTENT").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o644)).unwrap();
+        create_real_file(&real, true)
+            .unwrap()
+            .write_all(b"NEW")
+            .unwrap();
+        assert_eq!(std::fs::read(&real).unwrap(), b"NEW");
+        let mode = std::fs::metadata(&real).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 }

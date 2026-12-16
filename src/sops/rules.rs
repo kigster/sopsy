@@ -55,7 +55,7 @@ impl CreationRules {
     /// [`Error::Symlink`] when it is a symlink.
     pub(crate) fn load(repo: &Path) -> Result<Option<Self>> {
         let path = repo.join(SOPS_CONFIG_FILE);
-        crate::fs_guard::require_real_file(&path)?;
+        crate::fs_guard::require_real_repo_file(&path)?;
         match std::fs::read_to_string(path) {
             Ok(raw) => Self::parse(&raw).map(Some),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::skipped::relative;
 use crate::error::{Error, Result};
-use crate::fs_guard::symlink_target;
+use crate::fs_guard;
 
 /// Whether the file behind `meta` has more than one name on its filesystem.
 #[cfg(unix)]
@@ -29,30 +29,16 @@ pub(crate) fn is_hard_linked(path: &Path) -> bool {
 }
 
 /// Refuse the symlinks discovery met under `repo`, naming each link and the
-/// real file at its end, relative to `repo` where they lie inside it. `Ok`
-/// when there are none.
+/// real file at its end, relative to `repo` where they lie inside it: one is
+/// an [`Error::Symlink`], several an [`Error::Symlinks`]. `Ok` when there are
+/// none.
 pub(super) fn refuse_links(repo: &Path, links: &[PathBuf]) -> Result<()> {
-    let mut refusals: Vec<Error> = links
-        .iter()
-        .map(|link| Error::Symlink {
-            link: PathBuf::from(relative(repo, link)),
-            target: PathBuf::from(relative(
-                repo,
-                &symlink_target(link).unwrap_or_else(|| link.clone()),
-            )),
-        })
-        .collect();
-    match refusals.len() {
-        0 => Ok(()),
-        1 => Err(refusals.remove(0)),
-        _ => Err(Error::Validation(
-            refusals
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("; "),
-        )),
-    }
+    fs_guard::refuse(
+        links
+            .iter()
+            .filter_map(|link| fs_guard::repo_link(repo, link))
+            .collect(),
+    )
 }
 
 /// Re-check `file` immediately before `sops` rewrites it, narrowing the window
@@ -187,7 +173,7 @@ mod tests {
         std::os::unix::fs::symlink("one.encrypted", repo.join("two.encrypted")).unwrap();
 
         let one = refuse_links(&repo, &[repo.join("one.encrypted")]).unwrap_err();
-        assert!(matches!(one, Error::Symlink { .. }), "{one:?}");
+        assert!(matches!(one, Error::Symlink(_)), "{one:?}");
         assert!(
             one.to_string()
                 .contains("`one.encrypted` is a symlink to `real.encrypted`"),
@@ -197,10 +183,11 @@ mod tests {
             &repo,
             &[repo.join("one.encrypted"), repo.join("two.encrypted")],
         )
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
+        assert!(matches!(both, Error::Symlinks(_)), "{both:?}");
         assert!(
-            both.contains("`two.encrypted` is a symlink to `real.encrypted`"),
+            both.to_string()
+                .contains("`two.encrypted` is a symlink to `real.encrypted`"),
             "{both}"
         );
     }

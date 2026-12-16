@@ -574,7 +574,7 @@ fn refuse_linked_files(root: &Path) -> Result<()> {
         ".env.example",
         ".env.encrypted",
     ] {
-        crate::fs_guard::require_real_file(&root.join(name))?;
+        crate::fs_guard::require_real_repo_file(&root.join(name))?;
     }
     Ok(())
 }

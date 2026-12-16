@@ -53,7 +53,10 @@ impl Sink {
         }
         match self.direction {
             Direction::Decrypt => plaintext::write(path, data)?,
-            Direction::Encrypt => std::fs::write(path, data)?,
+            // Ciphertext needs no narrowing, but never goes through a link.
+            Direction::Encrypt => {
+                crate::fs_guard::create_real_file(path, false)?.write_all(data)?
+            }
         }
         ui.success(format!("wrote {} to {}", self.label, path.display()));
         Ok(())

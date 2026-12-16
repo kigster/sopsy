@@ -123,7 +123,7 @@ pub(crate) fn maybe_stage(ui: &Ui, repo: &Path, subject: &str) -> Result<()> {
 
 pub(crate) fn sops_config_path(repo: &Path) -> Result<PathBuf> {
     let path = repo.join(SOPS_CONFIG_FILE_NAME);
-    crate::fs_guard::require_real_file(&path)?;
+    crate::fs_guard::require_real_repo_file(&path)?;
     if !path.exists() {
         return Err(Error::Validation(format!(
             "{SOPS_CONFIG_FILE_NAME} not found in {} — run `sopsy init` first",
@@ -674,7 +674,7 @@ pub(crate) fn add_key_to_sops_yaml(path: &Path, key: &str) -> Result<usize> {
 
 /// Every age key listed by any creation rule in the `.sops.yaml` at `path`.
 pub(crate) fn sops_yaml_age_keys(path: &Path) -> Result<Vec<String>> {
-    crate::fs_guard::require_real_file(path)?;
+    crate::fs_guard::require_real_repo_file(path)?;
     let raw = std::fs::read_to_string(path)?;
     let doc: Value = serde_yaml_ng::from_str(&raw).map_err(|source| Error::Parse {
         path: path.to_path_buf(),
@@ -706,7 +706,7 @@ fn mutate_sops_yaml<F>(path: &Path, mut edit: F) -> Result<usize>
 where
     F: FnMut(&mut Vec<String>) -> bool,
 {
-    crate::fs_guard::require_real_file(path)?;
+    crate::fs_guard::require_real_repo_file(path)?;
     let raw = std::fs::read_to_string(path)?;
     let mut doc: Value = serde_yaml_ng::from_str(&raw).map_err(|source| Error::Parse {
         path: path.to_path_buf(),
