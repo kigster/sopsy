@@ -37,3 +37,12 @@ flowchart LR
   - `recipient remove`, `recipient rotate` (and `--new-data-key`), `rotate-data-key`: fail with an error, unless `-y/--yes` (or `SOPSY_ASSUME_YES`) accepts it. A missed file there keeps a revoked key silently. `remove` and `rotate` check before changing anything, so a refusal needs no rollback and `rotate` generates no key.
 - Regex matching is sopsy's small matcher, shared with `sopsy check` in `src/sops/rules.rs`. It supports `^ $ . *`, the classes `\d \w \s \D \W \S` with Go RE2's ASCII meaning (sops is written in Go), and `\` before punctuation as a literal. Any other syntax makes the rules unfollowable rather than matching literally: `( ) | [ ] { } + ?`, and any other escaped letter or digit (`\b`, `\A`, `\pL`, `\1`, `\t`).
 - `sopsy check` examines the glob matches plus every `*.encrypted` path git lists, covered or not. Its coverage and metadata invariants then fail an uncovered or plaintext one. It skips the link rules and does not require ciphertext, because it reports files that lack it.
+
+## A symlink re-keys under its target's rule
+
+Issue #79. Owner default; the owner may still overturn it before release.
+
+- When a tracked symlink and the file it resolves to match different creation rules, re-keying uses the **target's** rule and recipients.
+- sopsy never re-keys through a link (#39): discovery resolves an admitted link to its canonical target inside the repository and hands `sops` that path. `sops` picks the creation rule from the path it is given, so the target's rule applies.
+- The file has one set of recipients no matter how many names point at it, and that set is decided by where the file lives. A rule written for the link's path does not apply to it.
+- Pinned by `a_symlinked_file_is_rekeyed_under_its_targets_rule` in `tests/recipient.rs`: the link's rule adds a key the target's rule lacks, and the re-keyed target never receives it.
