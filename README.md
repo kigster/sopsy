@@ -392,7 +392,7 @@ sequenceDiagram
 
 > [!IMPORTANT]
 >
-> Only **encrypted** files (`.env.encrypted`, `*.encrypted`, `config/*.encrypted.yaml`) and **public** metadata (`.sops.yaml`, `.sopsy.yml`, `.env.example`) belong in Git. The plaintext `.env` must always stay local.
+> Only **encrypted** files (`.env.encrypted`, `*.encrypted`, `config/app.yaml.encrypted`: every one ends in `.encrypted`) and **public** metadata (`.sops.yaml`, `.sopsy.yml`, `.env.example`) belong in Git. The plaintext `.env` must always stay local.
 
 ______________________________________________________________________
 
@@ -538,7 +538,7 @@ The trade-off: each worktree holds a plaintext `.env` until it is removed. That 
 
 ```bash
 sopsy run -- bin/rails server
-sopsy run -f .env.encrypted -f config/dev.encrypted.yaml -- bin/dev   # several files; later ones win
+sopsy run -f .env.encrypted -f config/dev.yaml.encrypted -- bin/dev   # several files; later ones win
 ```
 
 
@@ -792,7 +792,7 @@ The `.gitignore` rules `sopsy init` ensures are present:
 *.bak
 ```
 
-`*.private` and `*.public` cover a break-glass or CI key left behind by an interrupted ceremony; `*.bak` covers the plaintext backups `decrypt -w -O` makes.
+`*.private` and `*.public` cover a break-glass or CI key left behind by an interrupted ceremony; `*.bak` covers the plaintext backups that `decrypt -w -O`, and `encrypt -O` over plaintext, make.
 
 A minimal generated `.sops.yaml` looks like:
 
@@ -829,7 +829,7 @@ These apply to **every** subcommand (they are global and may appear before or af
 
 > [!IMPORTANT]
 >
-> Every file that `encrypted_globs` selects is handed to `sops` to rewrite, so by default sopsy only rewrites files inside the repository. A symlink is followed only when it resolves inside the repository and git tracks the file it points at; a file with more than one hard link is skipped. Each skipped path is named in a warning. Globs with `..`, `.` or a leading `/` are rejected when `.sopsy.yml` loads. Pass `--external-symlinks` to follow links that leave the repository on purpose.
+> Membership changes and `rotate-data-key` re-key every encrypted file that `encrypted_globs` selects, plus every `*.encrypted` file git lists (tracked, or untracked and not ignored) that a `.sops.yaml` creation rule covers, at any depth. When sopsy cannot follow those rules (no git, an unreadable `.sops.yaml`, a `path_regex` using syntax beyond `^ $ . *` and `\` escapes), `recipient remove` and `rotate-data-key` stop unless `-y/--yes` accepts re-keying only the glob matches; `recipient add` and `approve` warn and carry on. Each one is handed to `sops` to rewrite, so by default sopsy only rewrites files inside the repository. A symlink is followed only when it resolves inside the repository and git tracks the file it points at; a file with more than one hard link is skipped. Each skipped path is named in a warning. Globs with `..`, `.` or a leading `/` are rejected when `.sopsy.yml` loads. Pass `--external-symlinks` to follow links that leave the repository on purpose.
 
 > [!TIP]
 >
@@ -935,7 +935,7 @@ sopsy edit .env.encrypted
 sopsy edit .env.encrypted --editor "code --wait"
 
 # Forward extra flags straight to sops:
-sopsy edit config/db.encrypted.yaml -- --indent 4
+sopsy edit config/db.yaml.encrypted -- --indent 4
 ```
 
 > [!NOTE]
@@ -1146,15 +1146,20 @@ One-shot encrypt/decrypt of a single file, defaulting to **stdout** so it compos
 | Argument / Flag       | Description                                                                                       |
 | --------------------- | ------------------------------------------------------------------------------------------------- |
 | `<file>`              | The plaintext file to encrypt (`.env`/`.yaml`/`.json`/`.ini`/…).                                  |
-| `-o, --output <FILE>` | Write ciphertext to a file (**must end in `.encrypted`**) instead of stdout.                      |
+| `-o, --output <FILE>` | Write ciphertext to a file instead of stdout. Name it `<name>.<ext>.encrypted`; see below.        |
 | `-w, --write`         | Write to `FILE.encrypted`, next to the input.                                                     |
-| `-O, --overwrite`     | Replace an existing output file without asking.                                                   |
+| `-O, --overwrite`     | Replace an existing output file without asking; one that is not SOPS ciphertext is backed up first. |
 | `--type <T>`          | Override the format (`dotenv`/`yaml`/`json`/`ini`/`binary`) if the name lacks a usable extension. |
 
 ```bash
 sopsy encrypt .env -o .env.encrypted        # the committed artifact
+sopsy encrypt config/app.yaml -o config/app.yaml.encrypted
 sopsy encrypt config.json > config.json.encrypted
 ```
+
+Name every encrypted artifact `<name>.<ext>.encrypted`. That is the name the generated `.sops.yaml` rule (`\.encrypted$`) covers. Membership changes and `rotate-data-key` re-key the files `.sopsy.yml`'s `encrypted_globs` select, plus every file git lists (tracked, or untracked and not ignored) that a `.sops.yaml` creation rule covers, at any depth. A `.sopsy.yml` with no `encrypted_globs` key also keeps the older `config/*.encrypted.yaml` layout. So `config/app.yaml.encrypted` is re-keyed and checked like `.env.encrypted`; a gitignored one is not. `-o` accepts any name, and sopsy warns when membership changes will not re-key the file, or would fail on it, and when `sopsy decrypt` will need `--type`.
+
+When `-O`, `-y` or `SOPSY_ASSUME_YES` replaces an output file that `sops filestatus` does not confirm is SOPS ciphertext (say, plaintext saved under the `.encrypted` name), encrypt first keeps it as `FILE.YYYY-MM-DD.HHMMSS.bak`, as decrypt does: mode `0600`, and inside a git repository `*.bak` is added to `.gitignore`. An output that sops 3.10+ confirms is ciphertext, of any type, is replaced without a backup. When sops cannot tell (an older sops, or a file it cannot read), sopsy backs the file up and says why.
 
 #### `decrypt`
 
@@ -1214,7 +1219,7 @@ The seven invariants:
 1. `.env` is **not** tracked by git.
 1. `.env` **is** gitignored.
 1. `.sops.yaml` exists and parses with at least one `creation_rules` entry.
-1. Every encrypted file (matching `.sopsy.yml`'s `encrypted_globs`) matches at least one `.sops.yaml` `path_regex`.
+1. Every encrypted file (matching `.sopsy.yml`'s `encrypted_globs`, or any `*.encrypted` file git lists, at any depth) matches at least one `.sops.yaml` `path_regex`.
 1. No plaintext secrets are tracked (`.env`/`.env.*` that isn't `.env.example`/`*.encrypted`, or any `*.key`/`*.pem`/`*.private`).
 1. Every encrypted file carries sops metadata (`sops` section + `ENC[`).
 1. A break-glass recipient exists in `.sopsy.yml`.
@@ -1274,7 +1279,7 @@ sopsy unset LEGACY_TOKEN
 
 ### `sopsy rotate-data-key`
 
-Re-encrypt files under a brand-new data key, for the same recipients (`sops rotate`). With no arguments, every encrypted file the repository's `encrypted_globs` match. Run it after `recipient remove`, then commit the files.
+Re-encrypt files under a brand-new data key, for the same recipients (`sops rotate`). With no arguments, every encrypted file the repository's `encrypted_globs` match or a `.sops.yaml` creation rule covers. Run it after `recipient remove`, then commit the files.
 
 ```bash
 sopsy rotate-data-key

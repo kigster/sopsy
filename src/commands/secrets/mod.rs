@@ -19,6 +19,7 @@
 //! output.
 
 mod existing;
+mod managed;
 mod plaintext;
 mod sink;
 mod target;
@@ -55,21 +56,20 @@ fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
         args.write.write,
     )?;
 
-    // The name sops matches against `.sops.yaml` to pick recipients. With a
-    // file target it must be that (validated `.encrypted`) name; to stdout we
-    // synthesize `<file>.encrypted` so a default rule still matches.
+    // The name sops matches against `.sops.yaml` to pick recipients: for a
+    // destination, the name re-keying it will use (see `managed`), or
+    // `<file>.encrypted` for stdout.
     let override_name = match &destination {
-        Some(path) if !suffix::ends_with_encrypted(path) => {
-            return Err(Error::Validation(format!(
-                "output must end in `.encrypted` (got `{}`)",
-                path.display()
-            )));
-        }
-        Some(path) => path.clone(),
+        Some(path) => managed::recipient_name(path),
         None => suffix::with_encrypted_suffix(&args.file),
     };
 
     let ciphertext = sops::encrypt_to_bytes(&args.file, file_type, &override_name)?;
+    // Warn before writing, so a declined overwrite is not followed by advice
+    // about a file sopsy never wrote.
+    if let Some(path) = &destination {
+        managed::warn_if_unmanaged(ui, path, file_type, &override_name);
+    }
     let sink = Sink {
         direction: Direction::Encrypt,
         write: args.write,

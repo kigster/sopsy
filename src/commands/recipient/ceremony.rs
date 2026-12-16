@@ -282,7 +282,7 @@ fn portable_key_ceremony(
         ));
     }
 
-    if let Err(err) = run_updatekeys(ui, &repo, no_updatekeys) {
+    if let Err(err) = run_updatekeys(ui, &repo, no_updatekeys, Fallback::Warn) {
         return Err(snapshot.roll_back(ui, err, &format!("the {label} recipient was not added")));
     }
 

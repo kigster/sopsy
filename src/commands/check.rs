@@ -10,8 +10,9 @@
 //! 1. `.env` is **not** tracked by git.
 //! 2. `.env` **is** gitignored.
 //! 3. `.sops.yaml` exists and parses with at least one `creation_rules` entry.
-//! 4. Every encrypted file (matching `.sopsy.yml` `encrypted_globs`) matches at
-//!    least one `.sops.yaml` creation-rule `path_regex`.
+//! 4. Every encrypted file (matching `.sopsy.yml` `encrypted_globs`, or any
+//!    `*.encrypted` file git lists) matches at least one `.sops.yaml`
+//!    creation-rule `path_regex`.
 //! 5. No plaintext secrets are tracked (`.env`/`.env.*` that isn't
 //!    `.env.example`/`*.encrypted`, or any `*.key`/`*.pem`/`*.private`).
 //! 6. Every encrypted file carries sops metadata (`sops` section + `ENC[`).
@@ -19,27 +20,11 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
-
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::git;
+use crate::sops::{CreationRules, suffix};
 use crate::ui::Ui;
-
-/// Minimal serde view of `.sops.yaml` — we only need the `path_regex` of each
-/// creation rule to verify that encrypted files are covered (invariant 4).
-#[derive(Debug, Deserialize)]
-struct SopsConfig {
-    #[serde(default)]
-    creation_rules: Vec<CreationRule>,
-}
-
-/// A single `.sops.yaml` creation rule (only its `path_regex` is relevant here).
-#[derive(Debug, Deserialize)]
-struct CreationRule {
-    #[serde(default)]
-    path_regex: Option<String>,
-}
 
 /// Record a simple boolean invariant: print a `✔`/`✗` line and remember the
 /// failure key so the caller can fail the process with a useful summary.
@@ -117,7 +102,7 @@ pub fn run(ui: &Ui) -> Result<()> {
     } else {
         for file in &encrypted_files {
             let s = file.to_string_lossy();
-            let matched = sops_rules.iter().any(|re| regex_is_match(re, &s));
+            let matched = sops_rules.covers(&s);
             report(
                 ui,
                 matched,
@@ -176,7 +161,10 @@ pub fn run(ui: &Ui) -> Result<()> {
 
 /// Collect every file sopsy treats as an encrypted artifact: the union of
 /// git-tracked files and on-disk files (anywhere under `repo`, excluding
-/// `.git/`) whose repo-relative path matches one of `config.encrypted_globs`.
+/// `.git/`) whose repo-relative path matches one of `config.encrypted_globs`,
+/// and every `*.encrypted` path git lists, at any depth (#40). The name filter
+/// keeps a catch-all rule such as `.*` from turning every file into a
+/// "missing sops metadata" failure.
 ///
 /// Tracked and on-disk paths are both repo-relative, so storing them in a
 /// [`BTreeSet`] both deduplicates the two sources and yields a deterministic
@@ -228,59 +216,35 @@ fn gather_encrypted_files(
         }
     }
 
+    // Source 3: every `*.encrypted` path git lists, at any depth, covered or
+    // not. Invariants 4 and 6 then judge each one, so a nested artifact no
+    // rule covers, or one that is plaintext, fails instead of going unseen.
+    // Like source 1, a tracked path missing from the working tree is kept.
+    // `run` has already listed the tracked files with git, so git works here.
+    for rel in git::candidate_files(repo)? {
+        if suffix::ends_with_encrypted(&rel) {
+            found.insert(rel);
+        }
+    }
+
     Ok(found.into_iter().collect())
 }
 
-/// Invariant 3: load `.sops.yaml`, print its pass/fail line, and return the list
-/// of `path_regex` strings (empty when the file is missing or invalid).
-fn load_sops_rules(ui: &Ui, repo: &Path, failures: &mut Vec<String>) -> Vec<String> {
-    let sops_path = repo.join(".sops.yaml");
-    let raw = match std::fs::read_to_string(&sops_path) {
-        Ok(raw) => raw,
-        Err(_) => {
-            report(
-                ui,
-                false,
-                "",
-                ".sops.yaml is missing",
-                "sops.yaml",
-                failures,
-            );
-            return Vec::new();
-        }
-    };
-
-    match serde_yaml_ng::from_str::<SopsConfig>(&raw) {
-        Ok(cfg) if !cfg.creation_rules.is_empty() => {
+/// Invariant 3: load `.sops.yaml`, print its pass/fail line, and return its
+/// creation rules (empty when the file is missing or invalid).
+fn load_sops_rules(ui: &Ui, repo: &Path, failures: &mut Vec<String>) -> CreationRules {
+    let problem = match CreationRules::load(repo) {
+        Ok(Some(rules)) if !rules.is_empty() => {
             ui.success(".sops.yaml is valid and defines creation rules");
-            cfg.creation_rules
-                .into_iter()
-                .filter_map(|r| r.path_regex)
-                .collect()
+            return rules;
         }
-        Ok(_) => {
-            report(
-                ui,
-                false,
-                "",
-                ".sops.yaml has no creation_rules",
-                "sops.yaml",
-                failures,
-            );
-            Vec::new()
-        }
-        Err(_) => {
-            report(
-                ui,
-                false,
-                "",
-                ".sops.yaml is not valid YAML",
-                "sops.yaml",
-                failures,
-            );
-            Vec::new()
-        }
-    }
+        Ok(Some(_)) => ".sops.yaml has no creation_rules".to_string(),
+        Ok(None) => ".sops.yaml is missing".to_string(),
+        Err(Error::Validation(detail)) => format!(".sops.yaml is not valid YAML ({detail})"),
+        Err(err) => format!(".sops.yaml cannot be read: {err}"),
+    };
+    report(ui, false, "", &problem, "sops.yaml", failures);
+    CreationRules::default()
 }
 
 /// Invariant 5: flag tracked files that look like plaintext secrets.
@@ -323,7 +287,7 @@ fn check_plaintext_secrets(ui: &Ui, tracked: &[PathBuf], failures: &mut Vec<Stri
 /// Supports `*` (any run of non-`/` characters) and `?` (a single non-`/`
 /// character); all other characters match literally. The whole `text` must be
 /// consumed. This is deliberately tiny — enough for `.sopsy.yml` encrypted
-/// globs like `*.encrypted` or `config/*.encrypted.yaml` without pulling in a
+/// globs like `*.encrypted` or `config/*.yaml.encrypted` without pulling in a
 /// glob dependency.
 fn glob_is_match(glob: &str, text: &str) -> bool {
     let pat: Vec<char> = glob.chars().collect();
@@ -354,68 +318,6 @@ fn glob_match(pat: &[char], txt: &[char]) -> bool {
     }
 }
 
-/// Report whether `pattern` matches anywhere in `text`.
-///
-/// A compact, dependency-free regex matcher (the classic Kernighan/Pike
-/// algorithm extended with `\` escapes) supporting `^`, `$`, `.`, `*`, and
-/// escaped literals (e.g. `\.`). This covers the path regexes sops creation
-/// rules use in practice (`.*`, `\.encrypted$`, `\.env\.encrypted$`) without a
-/// regex dependency.
-fn regex_is_match(pattern: &str, text: &str) -> bool {
-    let pat: Vec<char> = pattern.chars().collect();
-    let txt: Vec<char> = text.chars().collect();
-    if pat.first() == Some(&'^') {
-        return match_here(&pat[1..], &txt);
-    }
-    let mut start: &[char] = &txt;
-    loop {
-        if match_here(&pat, start) {
-            return true;
-        }
-        if start.is_empty() {
-            return false;
-        }
-        start = &start[1..];
-    }
-}
-
-/// Does `pat` match at the beginning of `txt`?
-fn match_here(pat: &[char], txt: &[char]) -> bool {
-    match pat.first() {
-        None => true,
-        Some('\\') if pat.len() >= 2 => {
-            let lit = pat[1];
-            if pat.get(2) == Some(&'*') {
-                return match_star(lit, false, &pat[3..], txt);
-            }
-            match txt.first() {
-                Some(&c) if c == lit => match_here(&pat[2..], &txt[1..]),
-                _ => false,
-            }
-        }
-        Some(&c) if pat.get(1) == Some(&'*') => match_star(c, c == '.', &pat[2..], txt),
-        Some('$') if pat.len() == 1 => txt.is_empty(),
-        Some(&c) => match txt.first() {
-            Some(&t) if c == '.' || c == t => match_here(&pat[1..], &txt[1..]),
-            _ => false,
-        },
-    }
-}
-
-/// Match zero or more of `c` (or any char when `any` is set), then `pat`.
-fn match_star(c: char, any: bool, pat: &[char], txt: &[char]) -> bool {
-    let mut rest: &[char] = txt;
-    loop {
-        if match_here(pat, rest) {
-            return true;
-        }
-        match rest.first() {
-            Some(&t) if any || t == c => rest = &rest[1..],
-            _ => return false,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,8 +327,8 @@ mod tests {
         assert!(glob_is_match("*.encrypted", ".env.encrypted"));
         assert!(glob_is_match(".env.encrypted", ".env.encrypted"));
         assert!(glob_is_match(
-            "config/*.encrypted.yaml",
-            "config/db.encrypted.yaml"
+            "config/*.yaml.encrypted",
+            "config/db.yaml.encrypted"
         ));
         assert!(!glob_is_match("*.encrypted", "config/db.encrypted"));
         assert!(!glob_is_match("*.encrypted", ".env"));
@@ -442,37 +344,6 @@ mod tests {
     }
 
     #[test]
-    fn regex_matches_sops_path_regexes() {
-        assert!(regex_is_match(".*", ".env.encrypted"));
-        assert!(regex_is_match(r"\.encrypted$", ".env.encrypted"));
-        assert!(regex_is_match(r"\.env\.encrypted$", ".env.encrypted"));
-        assert!(!regex_is_match(r"\.env\.encrypted$", "secrets.encrypted"));
-        assert!(!regex_is_match(
-            r"doesnotmatch\.encrypted$",
-            ".env.encrypted"
-        ));
-        assert!(regex_is_match("^secret", "secret.encrypted"));
-        assert!(!regex_is_match("^secret", "a-secret"));
-    }
-
-    #[test]
-    fn regex_literal_star_repeats_and_backtracks() {
-        // `b*` with a literal `b` must repeat and then match the rest.
-        assert!(regex_is_match("ab*c", "abbbc"));
-        assert!(regex_is_match("ab*c", "ac")); // zero repetitions
-        assert!(!regex_is_match("ab*c", "axc")); // cannot reach the trailing `c`
-    }
-
-    #[test]
-    fn regex_escaped_literal_star_repeats() {
-        // `\.*` is a repeated literal dot (the escaped form exercised by the
-        // `match_star` branch reached through a `\`-escape).
-        assert!(regex_is_match(r"x\.*y", "x..y"));
-        assert!(regex_is_match(r"x\.*y", "xy")); // zero dots
-        assert!(!regex_is_match(r"x\.*y", "xay"));
-    }
-
-    #[test]
     fn gather_unions_tracked_and_on_disk_files() {
         let dir = assert_fs::TempDir::new().unwrap();
         let repo = dir.path();
@@ -481,14 +352,23 @@ mod tests {
         std::fs::write(repo.join(".env.encrypted"), "x: ENC[v]\n").unwrap();
         // A nested, *untracked* artifact only on disk.
         std::fs::create_dir(repo.join("config")).unwrap();
-        std::fs::write(repo.join("config/db.encrypted.yaml"), "y: ENC[v]\n").unwrap();
+        std::fs::write(repo.join("config/db.yaml.encrypted"), "y: ENC[v]\n").unwrap();
         // A non-matching file is ignored.
         std::fs::write(repo.join("README.md"), "hello\n").unwrap();
         // `.git/` is skipped even if it contains a matching name.
-        std::fs::create_dir(repo.join(".git")).unwrap();
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        assert!(status.success());
         std::fs::write(repo.join(".git/HEAD.encrypted"), "z: ENC[v]\n").unwrap();
 
-        let config = Config::default();
+        let mut config = Config::default();
+        config
+            .encrypted_globs
+            .push("config/*.yaml.encrypted".into());
         let tracked = vec![PathBuf::from(".env.encrypted")];
         let found = gather_encrypted_files(repo, &config, &tracked).unwrap();
 
@@ -496,9 +376,39 @@ mod tests {
             found,
             vec![
                 PathBuf::from(".env.encrypted"),
-                PathBuf::from("config/db.encrypted.yaml"),
+                PathBuf::from("config/db.yaml.encrypted"),
             ],
             "expected the deduped union of tracked + on-disk artifacts, .git skipped"
+        );
+    }
+
+    /// #40: check also examines every nested `*.encrypted` path git lists,
+    /// covered or not, but nothing else, so a catch-all rule does not flag
+    /// every file.
+    #[test]
+    fn gather_adds_every_nested_encrypted_path_git_lists() {
+        let dir = assert_fs::TempDir::new().unwrap();
+        let repo = dir.path();
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        std::fs::create_dir_all(repo.join("secrets/deep")).unwrap();
+        std::fs::create_dir_all(repo.join("staging")).unwrap();
+        std::fs::write(repo.join("secrets/deep/prod.env.encrypted"), "plaintext\n").unwrap();
+        std::fs::write(repo.join("staging/creds.env.encrypted"), "plaintext\n").unwrap();
+        std::fs::write(repo.join("secrets/README.md"), "hello\n").unwrap();
+
+        let found = gather_encrypted_files(repo, &Config::default(), &[]).unwrap();
+        assert_eq!(
+            found,
+            vec![
+                PathBuf::from("secrets/deep/prod.env.encrypted"),
+                PathBuf::from("staging/creds.env.encrypted"),
+            ]
         );
     }
 }

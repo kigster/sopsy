@@ -723,6 +723,91 @@ fn break_glass_after_unattended_init_registers_offline_key() {
     );
 }
 
+/// Initialise a repository with a real key and a break-glass recipient, so
+/// `sopsy check` can pass. Returns the key file.
+fn init_checkable_repo(dir: &Path) -> PathBuf {
+    init_git_repo(dir);
+    let (public_key, key_file) = generate_age_key(dir);
+    sopsy_in(dir)
+        .env("SOPS_AGE_KEY_FILE", &key_file)
+        .args([
+            "--non-interactive",
+            "init",
+            "--allow-stores",
+            "any",
+            "--no-generate",
+            "--public-key",
+            &public_key,
+        ])
+        .assert()
+        .success();
+    sopsy_in(dir)
+        .env("SOPS_AGE_KEY_FILE", &key_file)
+        .env("SOPSY_ASSUME_YES", "1")
+        .args([
+            "--non-interactive",
+            "recipient",
+            "break-glass",
+            "-o",
+            "break-glass",
+        ])
+        .assert()
+        .success();
+    key_file
+}
+
+/// #35: every glob init writes names the `.encrypted` suffix the generated
+/// creation rule (`\.encrypted$`) covers, and the result passes `check`.
+#[test]
+#[serial]
+fn init_writes_only_globs_the_generated_rules_cover() {
+    let dir = TempDir::new().unwrap();
+    init_checkable_repo(dir.path());
+
+    let config: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(&std::fs::read_to_string(dir.path().join(".sopsy.yml")).unwrap())
+            .unwrap();
+    let globs = config["encrypted_globs"].as_sequence().unwrap();
+    assert!(!globs.is_empty());
+    for glob in globs {
+        let glob = glob.as_str().unwrap();
+        assert!(
+            glob.ends_with(".encrypted"),
+            "init wrote the glob `{glob}`, which no generated creation rule covers"
+        );
+    }
+    sopsy_in(dir.path()).arg("check").assert().success();
+}
+
+/// #35: a nested secret in the suffix form encrypts, and `check` examines it.
+#[test]
+#[serial]
+fn a_nested_secret_encrypts_and_check_examines_it() {
+    let dir = TempDir::new().unwrap();
+    init_checkable_repo(dir.path());
+
+    std::fs::create_dir(dir.path().join("config")).unwrap();
+    std::fs::write(dir.path().join("config/app.yaml"), "db_password: hunter2\n").unwrap(); // pragma: allowlist secret
+    sopsy_in(dir.path())
+        .args([
+            "encrypt",
+            "config/app.yaml",
+            "-o",
+            "config/app.yaml.encrypted",
+        ])
+        .assert()
+        .success();
+    std::fs::remove_file(dir.path().join("config/app.yaml")).unwrap();
+
+    sopsy_in(dir.path())
+        .arg("check")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "encrypted file `config/app.yaml.encrypted` contains valid sops metadata",
+        ));
+}
+
 // ----------------------------------------------------------------------------
 // Key-store policy default
 // ----------------------------------------------------------------------------
@@ -960,4 +1045,39 @@ fn a_yaml_plaintext_backup_is_gitignored_and_private() {
             assert_eq!(mode, 0o600, "{}", path.display());
         }
     }
+}
+
+/// Review of #35: re-running `init` keeps the `encrypted_globs` an existing
+/// `.sopsy.yml` selects, including the legacy layout's.
+#[test]
+#[serial]
+fn rerun_keeps_the_existing_encrypted_globs() {
+    let dir = TempDir::new().unwrap();
+    init_git_repo(dir.path());
+    let (public_key, _key_file) = generate_age_key(dir.path());
+    let args = [
+        "--non-interactive",
+        "init",
+        "--allow-stores",
+        "any",
+        "--no-generate",
+        "--public-key",
+        public_key.as_str(),
+    ];
+    sopsy_in(dir.path()).args(args).assert().success();
+
+    // A pre-#35 `.sopsy.yml`: no `encrypted_globs` key, no checksum sidecar.
+    std::fs::write(
+        dir.path().join(".sopsy.yml"),
+        format!("recipients:\n  - name: admin\n    public_key: {public_key}\n"),
+    )
+    .unwrap();
+    std::fs::remove_file(dir.path().join(".sopsy.sha")).unwrap();
+
+    sopsy_in(dir.path()).args(args).assert().success();
+    let written = std::fs::read_to_string(dir.path().join(".sopsy.yml")).unwrap();
+    assert!(
+        written.contains("config/*.encrypted.yaml"),
+        "re-run dropped the legacy glob:\n{written}"
+    );
 }

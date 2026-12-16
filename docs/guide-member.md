@@ -149,7 +149,7 @@ git push
 
 - **`sopsy edit <file>`** decrypts into a temp file, opens your `$EDITOR` (or `--editor`), and re-encrypts when you save and quit. A Touch ID prompt may appear — that's the Secure Enclave releasing your key for this operation.
 - To read a value without editing, use `sopsy decrypt`: `sopsy decrypt .env.encrypted` (plaintext goes to stdout; the file type is auto-detected from the name).
-- New encrypted file? Run `sopsy encrypt config/db.yaml -o config/db.yaml.encrypted` — the output must end in `.encrypted` so it matches a `.sops.yaml` rule — or ask a teammate.
+- New encrypted file? Run `sopsy encrypt config/db.yaml -o config/db.yaml.encrypted` — end the name in `.encrypted` so it matches the `.sops.yaml` rule and membership changes re-key it at any depth; sopsy warns when they will not — or ask a teammate.
 
 > [!WARNING]
 >

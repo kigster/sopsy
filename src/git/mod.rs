@@ -63,6 +63,60 @@ pub fn tracked_files(repo: &Path) -> Result<Vec<PathBuf>> {
         .collect())
 }
 
+/// List the files git would consider part of the repository: tracked files plus
+/// untracked ones that no ignore rule excludes, relative to `repo`.
+///
+/// Runs `git -C <repo> ls-files --cached --others --exclude-standard -z`. NUL
+/// separation keeps unusual names (spaces, newlines) intact, and on Unix the
+/// raw bytes become the path, so a non-UTF-8 name survives too.
+/// A tracked file deleted from the working tree is still listed.
+pub fn candidate_files(repo: &Path) -> Result<Vec<PathBuf>> {
+    let output = git(
+        repo,
+        &[
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ],
+    )?;
+    if !output.status.success() {
+        return Err(Error::ProcessFailed {
+            tool: GIT_BIN.to_string(),
+            code: output.status.code().unwrap_or(-1),
+            message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        });
+    }
+    let mut files = nul_separated_paths(&output.stdout);
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
+/// A path from the raw bytes git printed.
+#[cfg(unix)]
+fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+}
+
+/// The paths in git's `-z` output, each kept as the raw bytes git printed, so
+/// every helper here returns the same `PathBuf` for one file.
+fn nul_separated_paths(stdout: &[u8]) -> Vec<PathBuf> {
+    stdout
+        .split(|&byte| byte == 0)
+        .filter(|name| !name.is_empty())
+        .map(path_from_bytes)
+        .collect()
+}
+
+/// A path from the raw bytes git printed (lossy off Unix).
+#[cfg(not(unix))]
+fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+}
+
 /// Report whether `path` is tracked by git.
 ///
 /// Runs `git -C <repo> ls-files --error-unmatch <path>`: exit 0 means tracked,
@@ -77,6 +131,7 @@ pub fn is_tracked(repo: &Path, path: &Path) -> Result<bool> {
             "--literal-pathspecs",
             "ls-files",
             "--error-unmatch",
+            "--",
             &path_str,
         ],
     )?;
@@ -89,7 +144,8 @@ pub fn is_tracked(repo: &Path, path: &Path) -> Result<bool> {
 /// not ignored, and any other exit code is surfaced as [`Error::ProcessFailed`].
 pub fn is_ignored(repo: &Path, path: &Path) -> Result<bool> {
     let path_str = path.to_string_lossy();
-    let output = git(repo, &["check-ignore", "--quiet", &path_str])?;
+    // `--` keeps a path that starts with `-` from reading as an option.
+    let output = git(repo, &["check-ignore", "--quiet", "--", &path_str])?;
     match output.status.code() {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
@@ -176,11 +232,7 @@ pub fn changed_since(repo: &Path, base: &str) -> Result<Vec<PathBuf>> {
             message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
         });
     }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .collect())
+    Ok(nul_separated_paths(&output.stdout))
 }
 
 /// The current branch name, or `None` on a detached HEAD.

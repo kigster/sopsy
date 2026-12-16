@@ -7,21 +7,22 @@ use super::encrypted_file_type;
 use crate::cli::RotateDataKeyArgs;
 use crate::commands::keys::prompt_for_yubikey_if_needed;
 use crate::commands::recipient::{
-    LinkPolicy, current_repo_root, discover_and_warn, verify_before_rewrite,
+    Fallback, LinkPolicy, current_repo_root, discover_and_warn, verify_before_rewrite,
 };
 use crate::error::{Error, Result};
 use crate::sops;
 use crate::ui::Ui;
 
 /// Re-encrypt files under a new data key. With no files given, every
-/// encrypted file the repository's `encrypted_globs` match.
+/// encrypted file discovery selects: the `encrypted_globs` matches and the
+/// files a `.sops.yaml` creation rule covers.
 ///
 /// A failing file does not stop the others: each is a separate, complete
 /// rotation, so sopsy rotates what it can and then names what failed.
 pub fn rotate_data_key(ui: &Ui, args: &RotateDataKeyArgs) -> Result<()> {
     ui.header("sopsy rotate-data-key");
     sops::ensure_available()?;
-    // Files discovered from the globs are re-checked before each rewrite;
+    // Discovered files (globs and creation rules) are re-checked before each rewrite;
     // files named on the command line are the operator's explicit choice.
     let (files, repo) = if args.files.is_empty() {
         let repo = current_repo_root()?;
@@ -69,5 +70,5 @@ pub fn rotate_data_key(ui: &Ui, args: &RotateDataKeyArgs) -> Result<()> {
 /// Every managed encrypted file under `repo`, warning about the paths skipped.
 fn repository_files(ui: &Ui, repo: &Path) -> Result<Vec<PathBuf>> {
     let globs = crate::config::Config::load_from_dir(repo)?.encrypted_globs;
-    Ok(discover_and_warn(ui, repo, &globs))
+    discover_and_warn(ui, repo, &globs, Fallback::RequireYes)
 }
