@@ -5,7 +5,7 @@
 //! decision is [`Ui`]'s own, applied to stderr, where the line goes.
 
 use std::fmt::Display;
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use owo_colors::Style;
@@ -22,15 +22,23 @@ pub fn set_color_flag(color: bool) {
 
 /// Print `err` to stderr as a red `✗` line, colored only when the recorded
 /// preference, `NO_COLOR` and a terminal on stderr all allow it.
+///
+/// A failed write (stderr closed, a broken pipe) is ignored: the exit code
+/// still reports the failure, and panicking here would replace it with 101.
 pub fn print_fatal(err: &dyn Display) {
-    let ui = Ui::resolve(
+    let ui = stderr_ui(std::io::stderr().is_terminal(), super::no_color_env());
+    let _ = writeln!(std::io::stderr(), "{}", line(&ui, err));
+}
+
+/// The [`Ui`] color decision for stderr, from the recorded preference.
+fn stderr_ui(stderr_tty: bool, no_color_env: bool) -> Ui {
+    Ui::resolve(
         COLOR_FLAG.load(Ordering::Relaxed),
         false,
         false,
-        std::io::stderr().is_terminal(),
-        super::no_color_env(),
-    );
-    eprintln!("{}", line(&ui, err));
+        stderr_tty,
+        no_color_env,
+    )
 }
 
 /// The failure line, painted the way [`Ui::failure`] paints its glyph.
@@ -58,5 +66,15 @@ mod tests {
         ] {
             assert_eq!(line(&plain, &err), "✗ file not found: x");
         }
+    }
+
+    /// `--no-color`, recorded by `run`, turns color off even on a terminal.
+    #[test]
+    fn the_recorded_flag_reaches_the_stderr_decision() {
+        set_color_flag(false);
+        assert!(!stderr_ui(true, false).color_enabled());
+        set_color_flag(true);
+        assert!(stderr_ui(true, false).color_enabled());
+        assert!(!stderr_ui(true, true).color_enabled());
     }
 }
