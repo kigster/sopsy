@@ -614,9 +614,15 @@ pub(crate) fn link_problem(
 /// Whether one of `globs` selects the repository-relative path `rel`, as
 /// discovery would. A glob [`encrypted_glob_problem`] refuses selects nothing.
 pub(crate) fn globs_select(globs: &[String], rel: &str) -> bool {
-    globs
-        .iter()
-        .any(|glob| encrypted_glob_problem(glob).is_none() && glob_match(glob, rel))
+    globs.iter().any(|glob| {
+        // Expansion skips empty segments (`a//b`, a trailing `/`); so does this.
+        let normalized = glob
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+            .collect::<Vec<_>>()
+            .join("/");
+        encrypted_glob_problem(glob).is_none() && glob_match(&normalized, rel)
+    })
 }
 
 /// Minimal glob matcher: `*` matches any run of characters except `/`, `?`
