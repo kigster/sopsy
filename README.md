@@ -7,6 +7,7 @@
 > **Breaking changes in version 2.2.0**:
 >
 > - **sopsy works on real files only.** A symlink is refused with an error that names the link and its target. This covers a file you pass to a command, an `-o`/`-w` destination, the repository's `.sopsy.yml`, `.sopsy.sha`, `.sops.yaml` and `.gitignore`, and every encrypted file that membership changes or `rotate-data-key` would re-key. Replace each link with the real file. A `.sops.yaml` outside every repository, such as `~/.sops.yaml`, may be a symlink. See [Why sopsy works on real files only](#why-sopsy-works-on-real-files-only).
+> - **`--force` flags are renamed to name what they allow:** `recipient break-glass` / `recipient ci --overwrite`, `init --overwrite` (replace existing setup files) and `init --allow-ancestor-repo` (run when the repository root is a parent directory), `approve --allow-expired`. `--force` is no longer accepted.
 > - **`--[no-]external-symlinks` is removed.** Scripts that pass it now fail with an unknown-flag error. Hard-linked files found while re-keying are always skipped, with a note.
 > - **`sopsy check` has a ninth invariant:** a symlinked encrypted file, or a symlinked directory a glob reaches one through, fails it, so CI that passed on 2.1 can now fail.
 >
@@ -372,7 +373,7 @@ flowchart TD
 
 > [!NOTE]
 >
-> `init` is **idempotent**: existing files are preserved unless you pass `--force`. Re-running it is always safe.
+> `init` is **idempotent**: existing files are preserved unless you pass `--overwrite`. Re-running it is always safe.
 
 > [!TIP]
 >
@@ -922,7 +923,8 @@ Before anything else, `init` installs missing supporting tools (the `sopsy deps`
 
 | Flag | Description |
 | --- | --- |
-| `--force` | Overwrite/recreate `.sops.yaml` and `.env.encrypted` even if they already exist, and proceed even if some doctor checks fail. |
+| `--overwrite` | Replace an existing `.sops.yaml`, recreate `.env.encrypted`, and reset `encrypted_globs` in `.sopsy.yml`. |
+| `--allow-ancestor-repo` | Proceed when the nearest git repository is a parent directory (for example `$HOME`) rather than the current one. |
 | `--skip-deps` | Do not install missing supporting tools. Useful on shared or managed machines where `brew install` must not run. |
 
 `sopsy init --help` ends with more examples.
@@ -946,7 +948,7 @@ sopsy init -y -n ci-bot --allow-stores any \
 
 > [!IMPORTANT]
 >
-> `init` must run inside a git repository — run `git init` first. It is idempotent: existing config files are kept unless `--force` is given.
+> `init` must run inside a git repository — run `git init` first. It is idempotent: existing config files are kept unless `--overwrite` is given.
 
 ### `sopsy doctor`
 
@@ -1024,7 +1026,7 @@ Approve one or more pending members (run by **any active member**, on their PR b
 | Argument / Flag   | Description                                                                                                                                      |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `[names]...`      | The pending member(s) to approve. Pass several to approve them together and re-key once; with no names, walk every pending member interactively. |
-| `--force`         | Approve even if a join request is older than `join_request_ttl`.                                                                                 |
+| `--allow-expired` | Approve even if a join request is older than `join_request_ttl`.                                                                                 |
 | `--no-updatekeys` | Skip the `sops updatekeys` re-encryption step after editing `.sops.yaml`.                                                                        |
 
 ```bash
@@ -1139,7 +1141,7 @@ Generate the offline emergency key in one guided ceremony: write `<output>.priva
 | --------------------- | ----------------------------------------------------------------- |
 | `-o, --output <FILE>` | Output prefix; writes `<output>.private` and `<output>.public`.   |
 | `--name <NAME>`       | Recipient name to record (defaults to `break-glass`).             |
-| `--force`             | Overwrite the `.private` / `.public` files if they already exist. |
+| `--overwrite`         | Overwrite the `.private` / `.public` files if they already exist. |
 | `--no-updatekeys`     | Skip the `sops updatekeys` re-encryption step.                    |
 
 ```bash
@@ -1158,7 +1160,7 @@ Give your CI pipeline decryption access, in the same guided ceremony as break-gl
 | --------------------- | ---------------------------------------------------------------------------- |
 | `-o, --output <FILE>` | Output prefix (default `ci`); writes `<output>.private` / `<output>.public`. |
 | `--name <NAME>`       | Recipient name to record (defaults to `ci`).                                 |
-| `--force`             | Overwrite the `.private` / `.public` files if they already exist.            |
+| `--overwrite`         | Overwrite the `.private` / `.public` files if they already exist.            |
 | `--no-updatekeys`     | Skip the `sops updatekeys` re-encryption step.                               |
 
 ```bash
