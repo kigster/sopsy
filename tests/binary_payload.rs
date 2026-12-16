@@ -5,6 +5,8 @@
 //! (via `SOPSY_SOPS_BIN`) that emits raw bytes, to pin both directions. Every
 //! command gets its own cwd and env, so the tests run in parallel.
 
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 
@@ -85,18 +87,12 @@ fn binary_round_trip_with_real_sops_keeps_every_byte() {
 /// everything else with [`BYTES`].
 fn raw_bytes_sops(dir: &Path) -> PathBuf {
     let fake = dir.join("fake-sops");
-    std::fs::write(
+    support::write_executable(
         &fake,
         "#!/bin/sh\n\
          if [ \"$1\" = filestatus ]; then echo '{\"encrypted\":true}'; exit 0; fi\n\
          printf '\\000\\001\\377\\200A\\n'\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     fake
 }
 

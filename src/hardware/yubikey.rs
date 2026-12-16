@@ -803,11 +803,12 @@ age1tag1qsecond
     #[test]
     #[serial_test::serial]
     fn probe_reports_a_missing_plugin_and_absent_keys() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let usb = dir.path().join("usb");
-        std::fs::write(&usb, "#!/bin/sh\necho '  +-o YubiKey OTP+FIDO+CCID'\n").unwrap();
-        std::fs::set_permissions(&usb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let usb = crate::test_support::write_sh_script(
+            dir.path(),
+            "usb",
+            "echo '  +-o YubiKey OTP+FIDO+CCID'",
+        );
         let saved: Vec<_> = [USB_LIST_BIN_ENV, PLUGIN_BIN_ENV, YKMAN_BIN_ENV]
             .iter()
             .map(|k| (*k, std::env::var_os(k)))

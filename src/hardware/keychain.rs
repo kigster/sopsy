@@ -244,12 +244,10 @@ mod tests {
     }
 
     fn fake_keyring(body: &str) -> (tempfile::TempDir, String) {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("keyring");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = path.to_string_lossy().into_owned();
+        let path = crate::test_support::write_sh_script(dir.path(), "keyring", body)
+            .to_string_lossy()
+            .into_owned();
         (dir, path)
     }
 

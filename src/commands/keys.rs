@@ -695,11 +695,9 @@ mod tests {
     }
 
     fn script(dir: &Path, name: &str, body: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
-        let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path.to_string_lossy().into_owned()
+        crate::test_support::write_sh_script(dir, name, body)
+            .to_string_lossy()
+            .into_owned()
     }
 
     const EXISTING: &str = "#       Serial: 19108090, Slot: 1
