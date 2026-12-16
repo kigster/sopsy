@@ -41,6 +41,7 @@ impl Sink {
                 return Ok(());
             }
             Disposition::BackupThenWrite => {
+                existing::refuse_linked_gitignore(path)?;
                 let backup = existing::back_up(path, SystemTime::now())?;
                 ui.info(format!(
                     "backed up {} to {}",

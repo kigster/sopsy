@@ -103,6 +103,11 @@ fn decrypt(ui: &Ui, args: &SecretsDecryptArgs) -> Result<()> {
     )?;
     if let Some(path) = &destination {
         existing::refuse_without_consent(ui, path, args.write.overwrite)?;
+        // Replacing a file backs it up first, which may edit `.gitignore`:
+        // refuse a linked one before a YubiKey prompt or any write.
+        if path.exists() {
+            existing::refuse_linked_gitignore(path)?;
+        }
     }
     // Before a YubiKey prompt can make the user wait for nothing.
     sops::ensure_encrypted(&args.file, file_type)?;

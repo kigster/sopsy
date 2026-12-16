@@ -109,21 +109,35 @@ pub(super) fn refuse_without_consent(ui: &Ui, target: &Path, overwrite: bool) ->
     Ok(())
 }
 
+/// Refuse to back up `target` when the `.gitignore` of the repository holding
+/// it is a symlink: [`ignore_backup`] may have to edit it, and sopsy works on
+/// real files only. Runs before the backup or any write, so a refusal leaves
+/// everything as it was. Outside a git repository there is nothing to check;
+/// when git itself fails, [`ignore_backup`] reports that after the backup.
+pub(super) fn refuse_linked_gitignore(target: &Path) -> Result<()> {
+    match git::repo_root(parent_dir(target)) {
+        Ok(root) => crate::fs_guard::require_real_repo_file(&root.join(".gitignore")),
+        Err(_) => Ok(()),
+    }
+}
+
 /// Make sure git ignores `backup`, which holds plaintext.
 ///
 /// A repository set up before `init` wrote [`BACKUP_GITIGNORE_PATTERN`] does
 /// not ignore backups, so the rule is added to its `.gitignore` the first time
 /// one is made there. Outside a git repository there is nothing to do.
 ///
-/// Any other failure leaves the backup possibly committable, so it is a
-/// warning naming the backup rather than a silent skip. The backup already
-/// exists, so the write it guards still goes ahead.
+/// A symlinked `.gitignore` is an error ([`refuse_linked_gitignore`] has
+/// normally refused it already). Any other failure leaves the backup possibly
+/// committable, so it is a warning naming the backup rather than a silent
+/// skip. The backup already exists, so the write it guards still goes ahead.
 pub(super) fn ignore_backup(ui: &Ui, backup: &Path) -> Result<()> {
     match add_backup_rule(backup) {
         Ok(true) => ui.info(format!(
             "added `{BACKUP_GITIGNORE_PATTERN}` to .gitignore so plaintext backups stay out of git"
         )),
         Ok(false) | Err(Error::NotAGitRepo) => {}
+        Err(err @ (Error::Symlink(_) | Error::Symlinks(_))) => return Err(err),
         Err(err) => ui.warn(format!(
             "{} holds plaintext and is NOT ignored by git ({err}); add `{BACKUP_GITIGNORE_PATTERN}` \
              to .gitignore before committing",
@@ -136,11 +150,7 @@ pub(super) fn ignore_backup(ui: &Ui, backup: &Path) -> Result<()> {
 /// Add [`BACKUP_GITIGNORE_PATTERN`] to the `.gitignore` of the repository
 /// holding `backup` unless git already ignores it; `true` when it was added.
 fn add_backup_rule(backup: &Path) -> Result<bool> {
-    let dir = match backup.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    let root = git::repo_root(dir)?;
+    let root = git::repo_root(parent_dir(backup))?;
     // Canonical, so the path agrees with the root git reports (macOS `/var`
     // is a symlink to `/private/var`).
     let backup = std::fs::canonicalize(backup)?;
@@ -148,6 +158,14 @@ fn add_backup_rule(backup: &Path) -> Result<bool> {
         return Ok(false);
     }
     git::ensure_gitignored(&root, BACKUP_GITIGNORE_PATTERN)
+}
+
+/// The directory holding `path`; `.` for a bare file name.
+fn parent_dir(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
 }
 
 /// Copy `target` to its timestamped backup and return the backup's path.
