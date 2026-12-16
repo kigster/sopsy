@@ -309,7 +309,7 @@ fn check_tracked_backups(ui: &Ui, tracked: &[PathBuf], failures: &mut Vec<String
         let shown = backup.to_string_lossy();
         ui.failure(format!(
             "tracked file `{shown}` is a plaintext backup; untrack it with \
-             `git rm --cached {}` (its contents stay in git history)",
+             `git rm --cached -- {}` (its contents stay in git history)",
             shell_quoted(&shown)
         ));
     }
