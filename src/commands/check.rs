@@ -25,10 +25,11 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::commands::recipient::discover_encrypted_files;
 use crate::commands::secrets::is_backup_name;
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::fs_guard::symlink_target;
+use crate::fs_guard::{repo_link, symlink_target};
 use crate::git;
 use crate::sops::{CreationRules, suffix};
 use crate::ui::Ui;
@@ -161,8 +162,14 @@ pub fn run(ui: &Ui) -> Result<()> {
     // 8. No plaintext backup is tracked.
     check_tracked_backups(ui, &tracked, &mut failures);
 
-    // 9. No encrypted file is a symlink.
-    check_symlinked_files(ui, &repo, &linked_files, &mut failures);
+    // 9. No encrypted file is a symlink, and nothing re-keying would refuse:
+    // the links discovery meets (a symlinked directory a glob crosses, a
+    // symlinked `.sops.yaml`) fail here too, so CI agrees with re-keying.
+    let mut links: Vec<PathBuf> = linked_files.iter().map(|file| repo.join(file)).collect();
+    links.extend(discover_encrypted_files(&repo, &config.encrypted_globs).links);
+    links.sort();
+    links.dedup();
+    check_symlinked_files(ui, &repo, &links, &mut failures);
 
     if failures.is_empty() {
         ui.banner_success("all checks passed");
@@ -331,22 +338,22 @@ fn check_tracked_backups(ui: &Ui, tracked: &[PathBuf], failures: &mut Vec<String
     failures.push("tracked-backup".to_string());
 }
 
-/// Invariant 9: fail every encrypted file that is a symlink, naming the link
-/// and its target. sopsy works on real files only, and the re-keying commands
-/// refuse such a file.
-fn check_symlinked_files(ui: &Ui, repo: &Path, linked: &[PathBuf], failures: &mut Vec<String>) {
-    if linked.is_empty() {
+/// Invariant 9: fail every link in `links` (absolute paths): an encrypted
+/// file that is a symlink, and every link discovery met, so `check` fails
+/// exactly what the re-keying commands refuse. Each line names the link and
+/// its target in `fs_guard`'s words.
+fn check_symlinked_files(ui: &Ui, repo: &Path, links: &[PathBuf], failures: &mut Vec<String>) {
+    let refused: Vec<_> = links
+        .iter()
+        .filter_map(|link| repo_link(repo, link))
+        .collect();
+    if refused.is_empty() {
         ui.success("no encrypted file is a symlink");
         return;
     }
-    for link in linked {
-        let target = symlink_target(&repo.join(link)).unwrap_or_else(|| repo.join(link));
-        ui.failure(format!(
-            "encrypted file `{}` is a symlink to `{}`; sopsy works on real files only, \
-             so replace the link with the file",
-            link.display(),
-            target.strip_prefix(repo).unwrap_or(&target).display()
-        ));
+    // Worded by `fs_guard`, exactly as re-keying words the refusal.
+    for link in refused {
+        ui.failure(link.to_string());
     }
     failures.push("symlinked-encrypted".to_string());
 }
