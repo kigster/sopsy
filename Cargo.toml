@@ -39,7 +39,6 @@ sha2 = "0.10"
 serde_yaml_ng = "0.10.0"
 thiserror = "2.0.17"
 tempfile = "3.27.0"
-toml = "1.1.2"
 which = "8.0.4"
 
 [dev-dependencies]
