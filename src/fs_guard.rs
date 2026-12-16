@@ -342,6 +342,25 @@ mod tests {
         assert!(!dir.path().join("nowhere").exists());
     }
 
+    /// Review of #102: a link swapped in between the caller's check and the
+    /// open is refused at the open. A helper that re-checks and then writes
+    /// through `std::fs::write` would follow it.
+    #[test]
+    fn write_real_repo_file_refuses_a_link_swapped_in_before_the_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "KEEP").unwrap();
+        let path = dir.path().join(".sops.yaml");
+        std::fs::write(&path, "OLD").unwrap();
+        let (result, swapped) = race::swap_in_link(&path, &victim, || {
+            require_real_repo_file(&path)?;
+            write_real_repo_file(&path, "NEW")
+        });
+        assert!(swapped);
+        assert!(matches!(result, Err(Error::Symlink(_))), "{result:?}");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP");
+    }
+
     /// Issue #100: committed files keep their mode, and a new one gets the
     /// same mode `std::fs::write` would give it, never 0600.
     #[test]

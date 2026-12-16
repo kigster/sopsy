@@ -479,6 +479,28 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&shared).unwrap(), "0000\n");
     }
 
+    /// Review of #102: the `.sopsy.sha` repair is opened without following a
+    /// link swapped in after the doctor's own check.
+    #[cfg(unix)]
+    #[test]
+    fn checksum_repair_refuses_a_link_swapped_in_before_the_open() {
+        use crate::fs_guard::race::swap_in_link;
+        let dir = assert_fs::TempDir::new().unwrap();
+        let mut cfg = Config::default();
+        cfg.recipients.push(Recipient::new("alice", "age1alice"));
+        let path = cfg.save_to_dir(dir.path()).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let sha_path = Config::checksum_path(&path);
+        std::fs::write(&sha_path, "0000\n").unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "KEEP").unwrap();
+        let ((), swapped) = swap_in_link(&sha_path, &victim, || {
+            checksum_check(&ui(), &path, &cfg, &raw)
+        });
+        assert!(swapped, "the repair did not go through fs_guard");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP");
+    }
+
     #[test]
     fn recipient_checks_cover_all_branches() {
         // Empty recipients + no break-glass.

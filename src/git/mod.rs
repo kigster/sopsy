@@ -399,6 +399,25 @@ mod tests {
         );
     }
 
+    /// Review of #102: `.gitignore` is opened without following a link
+    /// swapped in after `ensure_gitignored`'s own check.
+    #[cfg(unix)]
+    #[test]
+    fn ensure_gitignored_refuses_a_link_swapped_in_before_the_open() {
+        use crate::fs_guard::race::swap_in_link;
+        let dir = assert_fs::TempDir::new().unwrap();
+        let gitignore = dir.path().join(".gitignore");
+        std::fs::write(&gitignore, ".env\n").unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "KEEP").unwrap();
+        let (result, swapped) = swap_in_link(&gitignore, &victim, || {
+            ensure_gitignored(dir.path(), "*.bak")
+        });
+        assert!(swapped, "the write did not go through fs_guard");
+        assert!(matches!(result, Err(Error::Symlink(_))), "{result:?}");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP");
+    }
+
     /// Issue #95: the `.gitignore` sopsy edits must be a real file.
     #[cfg(unix)]
     #[test]

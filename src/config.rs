@@ -750,6 +750,28 @@ mod tests {
         assert!(Config::load(&path).is_ok());
     }
 
+    /// Review of #102: both files are opened without following a link swapped
+    /// in after `save`'s own checks.
+    #[cfg(unix)]
+    #[test]
+    fn save_refuses_a_link_swapped_in_before_the_open() {
+        use crate::fs_guard::race::swap_in_link;
+        let mut cfg = Config::default();
+        cfg.recipients.push(Recipient::new("alice", "age1alice"));
+        let dir = assert_fs::TempDir::new().unwrap();
+        let path = cfg.save_to_dir(dir.path()).unwrap();
+        let victim = dir.path().join("victim");
+        for target in [path.clone(), Config::checksum_path(&path)] {
+            std::fs::write(&victim, "KEEP").unwrap();
+            let (result, swapped) = swap_in_link(&target, &victim, || cfg.save(&path));
+            assert!(swapped, "{} did not go through fs_guard", target.display());
+            assert!(matches!(result, Err(Error::Symlink(_))), "{result:?}");
+            assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP");
+            std::fs::remove_file(&target).unwrap();
+            cfg.save(&path).unwrap();
+        }
+    }
+
     /// Issue #95: sopsy works on real files only, its own metadata included.
     #[cfg(unix)]
     #[test]
