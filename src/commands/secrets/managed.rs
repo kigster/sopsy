@@ -44,20 +44,27 @@ enum Standing {
 /// creation rule covers it, so re-keying it later picks the same rule;
 /// otherwise the destination with `.encrypted` appended, so a path-scoped rule
 /// still applies. The suffix check is case-sensitive, like the rules.
-pub(super) fn recipient_name(destination: &Path) -> PathBuf {
-    let covered = || {
-        locate(destination).ok().flatten().is_some_and(|place| {
-            CreationRules::load(&place.repo)
-                .ok()
-                .flatten()
-                .is_some_and(|rules| rules.covers(&place.rel.to_string_lossy()))
-        })
+///
+/// A symlinked `.sops.yaml` in the destination's repository is refused, never
+/// read; any other trouble reading it leaves the name to the suffix rule, and
+/// [`warn_if_unmanaged`] reports it.
+pub(super) fn recipient_name(destination: &Path) -> Result<PathBuf> {
+    if named_encrypted(destination) {
+        return Ok(destination.to_path_buf());
+    }
+    let covered = match locate(destination).ok().flatten() {
+        Some(place) => match CreationRules::load(&place.repo) {
+            Ok(rules) => rules.is_some_and(|rules| rules.covers(&place.rel.to_string_lossy())),
+            Err(err @ (Error::Symlink(_) | Error::Symlinks(_))) => return Err(err),
+            Err(_) => false,
+        },
+        None => false,
     };
-    if named_encrypted(destination) || covered() {
+    Ok(if covered {
         destination.to_path_buf()
     } else {
         suffix::with_encrypted_suffix(destination)
-    }
+    })
 }
 
 /// Warn about `destination` when sopsy will not, or cannot, re-key it, and

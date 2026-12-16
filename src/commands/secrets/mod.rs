@@ -65,7 +65,7 @@ fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
     // destination, the name re-keying it will use (see `managed`), or
     // `<file>.encrypted` for stdout.
     let override_name = match &destination {
-        Some(path) => managed::recipient_name(path),
+        Some(path) => managed::recipient_name(path)?,
         None => suffix::with_encrypted_suffix(&args.file),
     };
 

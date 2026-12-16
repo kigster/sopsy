@@ -205,6 +205,9 @@ pub fn edit(file: &Path, editor: Option<&str>, sops_args: &[String]) -> Result<(
 /// Runs `sops --encrypt --input-type T --output-type T --in-place <file>`,
 /// relying on `.sops.yaml` creation rules to supply the recipients.
 pub fn encrypt_in_place(file: &Path, file_type: FileType) -> Result<()> {
+    // sops picks the recipients from the `.sops.yaml` it finds above the
+    // working directory: never let it read one through a link (#95).
+    CreationRules::refuse_linked_config_above(&std::env::current_dir()?)?;
     let ty = file_type.as_sops_type();
     let mut command = Command::new(sops_bin());
     crate::keystore::configure_sops_env(&mut command);
@@ -228,6 +231,9 @@ pub fn encrypt_to_bytes(
     file_type: FileType,
     filename_override: &Path,
 ) -> Result<Vec<u8>> {
+    // sops picks the recipients from the `.sops.yaml` it finds above the
+    // working directory: never let it read one through a link (#95).
+    CreationRules::refuse_linked_config_above(&std::env::current_dir()?)?;
     let ty = file_type.as_sops_type();
     let mut command = Command::new(sops_bin());
     crate::keystore::configure_sops_env(&mut command);
