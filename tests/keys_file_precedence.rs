@@ -17,7 +17,7 @@ use assert_fs::TempDir;
 /// literal key it was given, one per line.
 fn fake_sops(dir: &Path) -> PathBuf {
     let fake = dir.join("fake-sops");
-    support::write_script(
+    support::write_executable(
         &fake,
         "#!/bin/sh\n\
          if [ \"$1\" = filestatus ]; then echo '{\"encrypted\":true}'; exit 0; fi\n\
@@ -143,7 +143,7 @@ fn a_keyring_only_setup_drops_the_inherited_key_file() {
     )
     .unwrap();
     let keyring = dir.path().join("fake-keyring");
-    support::write_script(
+    support::write_executable(
         &keyring,
         "#!/bin/sh\ncase \"$1\" in find-generic-password|lookup) echo dummy;; esac\n",
     );

@@ -44,7 +44,7 @@ age1tag1qtagform
 fn write_fake_plugin(dir: &Path, body: &str) -> PathBuf {
     let script = dir.join("age-plugin-yubikey");
     let log = dir.join("calls.log");
-    support::write_script(
+    support::write_executable(
         &script,
         format!(
             "#!/bin/sh\necho \"LC_ALL=$LC_ALL $*\" >> '{}'\n{body}",

@@ -695,7 +695,7 @@ mod tests {
     }
 
     fn script(dir: &Path, name: &str, body: &str) -> String {
-        crate::test_support::write_script(dir, name, body)
+        crate::test_support::write_sh_script(dir, name, body)
             .to_string_lossy()
             .into_owned()
     }

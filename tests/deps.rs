@@ -17,7 +17,7 @@ use predicates::prelude::*;
 
 /// Write an executable script into `dir`.
 fn write_exe(dir: &Path, name: &str, body: &str) {
-    support::write_script(dir.join(name), body);
+    support::write_executable(dir.join(name), body);
 }
 
 /// A no-op tool that simply exists on `PATH`.

@@ -20,7 +20,7 @@ use predicates::prelude::*;
 const PLAINTEXT: &str = "PASSWORD=hunter2\n"; // pragma: allowlist secret
 
 fn write_script(path: &Path, body: &str) {
-    support::write_script(path, format!("#!/bin/sh\n{body}"));
+    support::write_executable(path, format!("#!/bin/sh\n{body}"));
 }
 
 fn git_repo(dir: &Path) {

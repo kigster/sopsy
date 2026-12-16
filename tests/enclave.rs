@@ -17,7 +17,7 @@ use sopsy::hardware::enclave;
 /// shell after the shebang) and return its path.
 fn write_fake_plugin(dir: &Path, body: &str) -> std::path::PathBuf {
     let script = dir.join("age-plugin-se");
-    support::write_script(&script, format!("#!/bin/sh\n{body}"));
+    support::write_executable(&script, format!("#!/bin/sh\n{body}"));
     script
 }
 

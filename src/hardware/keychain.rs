@@ -245,7 +245,7 @@ mod tests {
 
     fn fake_keyring(body: &str) -> (tempfile::TempDir, String) {
         let dir = tempfile::tempdir().unwrap();
-        let path = crate::test_support::write_script(dir.path(), "keyring", body)
+        let path = crate::test_support::write_sh_script(dir.path(), "keyring", body)
             .to_string_lossy()
             .into_owned();
         (dir, path)

@@ -87,7 +87,7 @@ fn binary_round_trip_with_real_sops_keeps_every_byte() {
 /// everything else with [`BYTES`].
 fn raw_bytes_sops(dir: &Path) -> PathBuf {
     let fake = dir.join("fake-sops");
-    support::write_script(
+    support::write_executable(
         &fake,
         "#!/bin/sh\n\
          if [ \"$1\" = filestatus ]; then echo '{\"encrypted\":true}'; exit 0; fi\n\

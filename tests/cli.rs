@@ -82,7 +82,7 @@ fn unknown_command_fails() {
 fn plugin_commands_pass_arguments_through() {
     let dir = assert_fs::TempDir::new().unwrap();
     let fake = dir.path().join("plugin");
-    support::write_script(
+    support::write_executable(
         &fake,
         "#!/bin/sh\necho \"args: $*\"\n[ \"$1\" = fail ] && exit 3\nexit 0\n",
     );

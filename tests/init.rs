@@ -74,7 +74,7 @@ fn sopsy_in(dir: &Path) -> Command {
 
 /// Write an executable shell script to `path` with the given body.
 fn write_script(path: &Path, body: &str) {
-    support::write_script(path, format!("#!/bin/sh\n{body}"));
+    support::write_executable(path, format!("#!/bin/sh\n{body}"));
 }
 
 // ----------------------------------------------------------------------------

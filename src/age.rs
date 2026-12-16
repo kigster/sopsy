@@ -153,7 +153,7 @@ mod tests {
     /// # Safety
     /// Callers must be serialized (`#[serial]`) — the env var is process-wide.
     fn install_fake_keygen(dir: &std::path::Path, body: &str) {
-        let script = crate::test_support::write_script(dir, "fake-age-keygen", body);
+        let script = crate::test_support::write_sh_script(dir, "fake-age-keygen", body);
         // SAFETY: serialized via `#[serial]`.
         unsafe {
             std::env::set_var(KEYGEN_BIN_ENV, &script);

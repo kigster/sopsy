@@ -20,20 +20,22 @@ pub fn fake_git(dir: &Path, message: &str) -> PathBuf {
         "a fake git message must not contain the line {HEREDOC_END}"
     );
     let fake = dir.join("fake-git");
-    write_script(
+    write_executable(
         &fake,
         format!("#!/bin/sh\ncat >&2 <<'{HEREDOC_END}'\n{message}\n{HEREDOC_END}\nexit 128\n"),
     );
     fake
 }
 
-/// Write `contents` (shebang included) to `path` as an executable script.
+/// Write `contents` verbatim to `path` and make it executable. Unlike the
+/// crate's `write_sh_script`, this adds no shebang: `contents` starts with
+/// its own `#!` line.
 ///
 /// A child `sh` writes the file, so the test process never holds it open for
 /// writing. Written in-process, a child that another test thread forks in
 /// that window inherits the descriptor until it execs, and Linux refuses to
 /// run the script meanwhile (`ETXTBSY`, issue #86).
-pub fn write_script(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
+pub fn write_executable(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let path = path.as_ref();

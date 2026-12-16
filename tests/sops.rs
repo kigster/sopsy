@@ -150,7 +150,7 @@ fn roundtrips_all_file_types() {
 /// Write an executable fake `sops` script to `dir` and return its path.
 fn write_fake_sops(dir: &Path, body: &str) -> std::path::PathBuf {
     let script = dir.join("fake-sops");
-    support::write_script(&script, format!("#!/bin/sh\n{body}"));
+    support::write_executable(&script, format!("#!/bin/sh\n{body}"));
     script
 }
 

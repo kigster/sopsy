@@ -194,7 +194,7 @@ fn an_old_sops_is_never_asked_for_filestatus() {
     let dir = repo_with(".env.encrypted", "ciphertext\n");
     let fake = dir.path().join("fake-sops");
     let marker = dir.path().join("filestatus-was-called");
-    support::write_script(
+    support::write_executable(
         &fake,
         format!(
             "#!/bin/sh\n\
@@ -221,7 +221,7 @@ fn decrypt_asks_filestatus_once() {
     let dir = repo_with(".env.encrypted", "ciphertext\n");
     let fake = dir.path().join("fake-sops");
     let log = dir.path().join("calls.log");
-    support::write_script(
+    support::write_executable(
         &fake,
         format!(
             "#!/bin/sh\n\

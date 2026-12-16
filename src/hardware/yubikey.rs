@@ -804,7 +804,7 @@ age1tag1qsecond
     #[serial_test::serial]
     fn probe_reports_a_missing_plugin_and_absent_keys() {
         let dir = tempfile::tempdir().unwrap();
-        let usb = crate::test_support::write_script(
+        let usb = crate::test_support::write_sh_script(
             dir.path(),
             "usb",
             "echo '  +-o YubiKey OTP+FIDO+CCID'",

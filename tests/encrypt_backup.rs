@@ -132,7 +132,7 @@ fn assume_yes_backs_up_a_plaintext_target_too() {
 /// `filestatus` exits 1, as a sops that cannot read the file would.
 fn fake_sops(dir: &Path, version: &str) -> PathBuf {
     let fake = dir.join("fake-sops");
-    support::write_script(
+    support::write_executable(
         &fake,
         format!(
             "#!/bin/sh\n\

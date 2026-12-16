@@ -54,7 +54,7 @@ fn write_sops_config(dir: &Path, public_key: &str) {
 /// passed as its first argument (mimicking an interactive editor save).
 fn write_appender_editor(path: &Path, line: &str) {
     let script = format!("#!/bin/sh\nprintf '%s\\n' '{line}' >> \"$1\"\n");
-    support::write_script(path, script);
+    support::write_executable(path, script);
 }
 
 /// Turn `dir` into a real git repository with a stable identity and a `main`
@@ -91,14 +91,14 @@ fn write_recording_sops(path: &Path, log: &Path) {
         "#!/bin/sh\n{{ echo \"EDITOR=$EDITOR\"; echo \"ARGS=$*\"; }} > '{}'\n",
         log.display()
     );
-    support::write_script(path, script);
+    support::write_executable(path, script);
 }
 
 /// Write a fake `sops` that prints to stderr and exits non-zero, simulating a
 /// failed edit (e.g. handed a file that isn't sops-encrypted).
 fn write_failing_sops(path: &Path) {
     let script = "#!/bin/sh\necho 'boom: not a sops file' >&2\nexit 7\n";
-    support::write_script(path, script);
+    support::write_executable(path, script);
 }
 
 #[test]
@@ -274,7 +274,7 @@ fn edit_forwards_editor_and_sops_args_to_fake_sops() {
         "#!/bin/sh\n{{ echo \"EDITOR=$EDITOR\"; echo \"ARGS=$*\"; }} > '{}'\n",
         log.display()
     );
-    support::write_script(&fake_sops, script);
+    support::write_executable(&fake_sops, script);
 
     // The target must exist (sopsy checks existence before invoking sops).
     let target = dir.path().join("secrets.env");
