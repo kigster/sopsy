@@ -154,8 +154,7 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
         let seed_file = tempfile::NamedTempFile::new()?;
         std::fs::write(seed_file.path(), &seed)?;
         let spinner = ui.spinner("Encrypting .env.encrypted with sops…");
-        let ciphertext =
-            sops::encrypt_to_string(seed_file.path(), FileType::Dotenv, &env_encrypted);
+        let ciphertext = sops::encrypt_to_bytes(seed_file.path(), FileType::Dotenv, &env_encrypted);
         spinner.finish_and_clear();
         std::fs::write(&env_encrypted, ciphertext?)?;
         ui.success("Encrypted .env.encrypted.");
