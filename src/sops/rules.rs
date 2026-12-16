@@ -70,6 +70,11 @@ impl CreationRules {
         self.rules.iter().any(Option::is_some)
     }
 
+    /// Why sopsy cannot follow these rules, or `None` when it can.
+    pub(crate) fn unfollowable(&self) -> Option<String> {
+        (!self.has_followable_rule()).then(|| "no followable rule".to_string())
+    }
+
     /// The `paths` (repository-relative) a rule covers and that are named
     /// `*.encrypted`, the suffix every encrypted artifact carries. The name
     /// filter keeps a broad rule (`.*`, `^secrets/`) from selecting a README
@@ -208,7 +213,7 @@ mod tests {
     #[test]
     fn covered_artifacts_keep_only_encrypted_names_a_rule_covers() {
         let rules = CreationRules::parse("creation_rules:\n  - path_regex: '.*'\n").unwrap();
-        assert!(rules.has_followable_rule());
+        assert_eq!(rules.unfollowable(), None);
         let paths = ["docs/notes.md", "a/b.env.encrypted", ".sops.yaml"]
             .map(PathBuf::from)
             .to_vec();
@@ -216,9 +221,37 @@ mod tests {
             rules.covered_artifacts(paths),
             vec![PathBuf::from("a/b.env.encrypted")]
         );
-        let bare = CreationRules::parse("creation_rules:\n  - age: age1x\n").unwrap();
-        assert!(!bare.is_empty());
-        assert!(!bare.has_followable_rule());
+    }
+
+    /// Review of #40: sops applies a rule without a `path_regex` to every
+    /// file, so sopsy does too.
+    #[test]
+    fn a_rule_without_a_path_regex_covers_every_path() {
+        let rules =
+            CreationRules::parse("creation_rules:\n  - path_regex: ^prod/\n  - age: age1x\n")
+                .unwrap();
+        assert!(rules.covers("staging/db.env.encrypted"));
+        assert_eq!(rules.unfollowable(), None);
+    }
+
+    /// Review of #40: a regex the small matcher cannot read, or no rule at
+    /// all, makes the rules unfollowable instead of silently matching nothing.
+    #[test]
+    fn unsupported_regex_syntax_makes_the_rules_unfollowable() {
+        let rules = CreationRules::parse(
+            "creation_rules:\n  - path_regex: ^secrets/(prod|staging)\\.env\\.encrypted$\n",
+        )
+        .unwrap();
+        let problem = rules.unfollowable().expect("alternation is unsupported");
+        assert!(problem.contains("(prod|staging)"), "{problem}");
+        for supported in [r"\.encrypted$", "^config/.*", r"\(literal\)"] {
+            let rules =
+                CreationRules::parse(&format!("creation_rules:\n  - path_regex: '{supported}'\n"))
+                    .unwrap();
+            assert_eq!(rules.unfollowable(), None, "{supported}");
+        }
+        let empty = CreationRules::parse("creation_rules: []\n").unwrap();
+        assert!(empty.unfollowable().is_some());
     }
 
     #[test]

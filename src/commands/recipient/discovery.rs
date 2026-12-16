@@ -1040,10 +1040,30 @@ mod tests {
         );
     }
 
-    /// A `.sops.yaml` whose rules have no `path_regex` cannot be followed;
-    /// discovery says so instead of missing nested files silently.
+    /// A rule regex sopsy cannot read makes the rules unfollowable; discovery
+    /// says so instead of missing nested files silently.
     #[test]
-    fn rules_without_a_path_regex_draw_a_warning() {
+    fn rules_sopsy_cannot_read_draw_a_warning() {
+        let dir = TempDir::new().unwrap();
+        let repo = dir.path();
+        git(repo, &["init", "-q"]);
+        std::fs::write(
+            repo.join(".sops.yaml"),
+            "creation_rules:\n  - path_regex: '(a|b)\\.encrypted$'\n    age: age1test\n",
+        )
+        .unwrap();
+        let discovery = discover_encrypted_files(repo, &[], LinkPolicy::RepoOnly);
+        assert!(
+            discovery.warnings.iter().any(|w| w.contains("(a|b)")),
+            "{:?}",
+            discovery.warnings
+        );
+    }
+
+    /// Review of #40: a rule without a `path_regex` covers every file, as in
+    /// sops, so discovery follows it to nested files.
+    #[test]
+    fn a_catch_all_rule_reaches_nested_files() {
         let dir = TempDir::new().unwrap();
         let repo = dir.path();
         git(repo, &["init", "-q"]);
@@ -1052,12 +1072,11 @@ mod tests {
             "creation_rules:\n  - age: age1test\n",
         )
         .unwrap();
+        std::fs::create_dir_all(repo.join("a/b")).unwrap();
+        std::fs::write(repo.join("a/b/c.env.encrypted"), "X=ENC[v]\n").unwrap();
         let discovery = discover_encrypted_files(repo, &[], LinkPolicy::RepoOnly);
-        assert!(
-            discovery.warnings.iter().any(|w| w.contains("path_regex")),
-            "{:?}",
-            discovery.warnings
-        );
+        assert!(discovery.warnings.is_empty(), "{:?}", discovery.warnings);
+        assert_eq!(discovery.files, vec![repo.join("a/b/c.env.encrypted")]);
     }
 
     /// Issue #40: a nested symlink reached through the creation rules obeys

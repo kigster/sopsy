@@ -2013,12 +2013,14 @@ fn membership_and_rotation_reach_a_nested_file_the_creation_rule_covers() {
     );
 }
 
-/// Replace `.sops.yaml` with a single catch-all rule (no `path_regex`) for
-/// `public_key`: sops still encrypts, but sopsy cannot follow the rule.
+/// Replace `.sops.yaml` with a single rule for `public_key` whose regex uses
+/// alternation: sops still encrypts, but sopsy cannot follow the rule.
 fn write_unfollowable_sops_yaml(repo: &Path, public_key: &str) {
     std::fs::write(
         repo.join(".sops.yaml"),
-        format!("creation_rules:\n  - age: {public_key}\n"),
+        format!(
+            "creation_rules:\n  - path_regex: '(\\.encrypted|\\.never)$'\n    age: {public_key}\n"
+        ),
     )
     .unwrap();
 }
