@@ -151,18 +151,35 @@ fn encrypted_repo(dir: &Path) -> PathBuf {
     key_file
 }
 
-/// A pipe (here `/dev/stdin`) can be read once; the check must not consume it.
+/// A pipe (here a named FIFO, as `<(…)` gives) can be read only once; the
+/// check must leave it to sops.
 #[cfg(unix)]
 #[test]
 fn a_pipe_is_decrypted_without_being_checked() {
     let dir = TempDir::new().unwrap();
     let key_file = encrypted_repo(dir.path());
     let ciphertext = std::fs::read(dir.path().join(".env.encrypted")).unwrap();
+    let fifo = dir.path().join("secrets.pipe");
+    assert!(
+        StdCommand::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    {
+        let fifo = fifo.clone();
+        // Opening for write blocks until sopsy opens the FIFO to read. The
+        // thread is never joined: if sopsy fails, it may block forever.
+        std::thread::spawn(move || {
+            let _ = std::fs::write(fifo, ciphertext);
+        });
+    }
     sopsy(dir.path())
         .env("SOPS_AGE_KEY_FILE", &key_file)
         .env_remove("SOPSY_KEYS_FILE")
-        .args(["decrypt", "/dev/stdin", "--type", "dotenv"])
-        .write_stdin(ciphertext)
+        .args(["decrypt", "secrets.pipe", "--type", "dotenv"])
+        .timeout(std::time::Duration::from_secs(20))
         .assert()
         .success()
         .stdout("A=1\n");

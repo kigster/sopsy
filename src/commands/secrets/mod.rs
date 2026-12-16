@@ -98,6 +98,8 @@ fn decrypt(ui: &Ui, args: &SecretsDecryptArgs) -> Result<()> {
     if let Some(path) = &destination {
         existing::refuse_without_consent(ui, path, args.write.overwrite)?;
     }
+    // Before a YubiKey prompt can make the user wait for nothing.
+    sops::ensure_encrypted(&args.file, file_type)?;
     crate::commands::keys::prompt_for_yubikey_if_needed(ui)?;
     let plaintext = sops::decrypt_bytes(&args.file, file_type)?;
     let sink = Sink {

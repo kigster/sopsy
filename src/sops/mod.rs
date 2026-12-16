@@ -278,7 +278,11 @@ pub const SET_VALUE_STDIN_SINCE: (u32, u32, u32) = (3, 11, 0);
 
 /// The installed sops version, from `sops --version`.
 pub fn version() -> Result<(u32, u32, u32)> {
-    let output = Command::new(sops_bin()).arg("--version").output()?;
+    // Without this, sops asks GitHub for the latest release on every call.
+    let output = Command::new(sops_bin())
+        .arg("--version")
+        .env("SOPS_DISABLE_VERSION_CHECK", "1")
+        .output()?;
     check_status(&output)?;
     let text = String::from_utf8_lossy(&output.stdout);
     parse_version(&text).ok_or_else(|| {
