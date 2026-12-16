@@ -19,12 +19,17 @@
 //! 7. A break-glass recipient exists in `.sopsy.yml`.
 //! 8. No plaintext backup `encrypt`/`decrypt` made
 //!    (`FILE.YYYY-MM-DD.HHMMSS[-N].bak`) is tracked by git.
+//! 9. No encrypted file is a symlink: sopsy works on real files only (#95).
+//!
+//! A symlinked `.sopsy.yml` or `.sops.yaml` is refused outright.
 
 use std::path::{Path, PathBuf};
 
+use crate::commands::recipient::discover_encrypted_files;
 use crate::commands::secrets::is_backup_name;
 use crate::config::Config;
 use crate::error::{Error, Result};
+use crate::fs_guard::{repo_link, symlink_target};
 use crate::git;
 use crate::sops::{CreationRules, suffix};
 use crate::ui::Ui;
@@ -97,7 +102,12 @@ pub fn run(ui: &Ui) -> Result<()> {
     // so without it invariants 4 and 6 would pass vacuously ("no encrypted
     // files to verify") even when the real artifact is broken.
     let tracked = git::tracked_files(&repo)?;
-    let encrypted_files = gather_encrypted_files(&repo, &config, &tracked)?;
+    // Symlinks are judged by invariant 9 alone: reading through one would
+    // follow it.
+    let (linked_files, encrypted_files): (Vec<PathBuf>, Vec<PathBuf>) =
+        gather_encrypted_files(&repo, &config, &tracked)?
+            .into_iter()
+            .partition(|file| symlink_target(&repo.join(file)).is_some());
 
     // 4. Every encrypted file must match at least one creation-rule path_regex.
     if encrypted_files.is_empty() {
@@ -151,6 +161,15 @@ pub fn run(ui: &Ui) -> Result<()> {
 
     // 8. No plaintext backup is tracked.
     check_tracked_backups(ui, &tracked, &mut failures);
+
+    // 9. No encrypted file is a symlink, and nothing re-keying would refuse:
+    // the links discovery meets (a symlinked directory a glob crosses, a
+    // symlinked `.sops.yaml`) fail here too, so CI agrees with re-keying.
+    let mut links: Vec<PathBuf> = linked_files.iter().map(|file| repo.join(file)).collect();
+    links.extend(discover_encrypted_files(&repo, &config.encrypted_globs).links);
+    links.sort();
+    links.dedup();
+    check_symlinked_files(ui, &repo, &links, &mut failures);
 
     if failures.is_empty() {
         ui.banner_success("all checks passed");
@@ -207,13 +226,16 @@ fn gather_encrypted_files(
         for entry in std::fs::read_dir(&dir)? {
             let entry = entry?;
             let path = entry.path();
+            // `DirEntry::file_type` does not follow a symlink: a linked
+            // directory is not entered, and a linked file is kept for
+            // invariant 9 to fail.
             let file_type = entry.file_type()?;
             if file_type.is_dir() {
                 if path.file_name().is_some_and(|n| n == ".git") {
                     continue;
                 }
                 stack.push(path);
-            } else if file_type.is_file()
+            } else if (file_type.is_file() || file_type.is_symlink())
                 && let Ok(rel) = path.strip_prefix(repo)
                 && matches_glob(rel)
             {
@@ -314,6 +336,26 @@ fn check_tracked_backups(ui: &Ui, tracked: &[PathBuf], failures: &mut Vec<String
         ));
     }
     failures.push("tracked-backup".to_string());
+}
+
+/// Invariant 9: fail every link in `links` (absolute paths): an encrypted
+/// file that is a symlink, and every link discovery met, so `check` fails
+/// exactly what the re-keying commands refuse. Each line names the link and
+/// its target in `fs_guard`'s words.
+fn check_symlinked_files(ui: &Ui, repo: &Path, links: &[PathBuf], failures: &mut Vec<String>) {
+    let refused: Vec<_> = links
+        .iter()
+        .filter_map(|link| repo_link(repo, link))
+        .collect();
+    if refused.is_empty() {
+        ui.success("no encrypted file is a symlink");
+        return;
+    }
+    // Worded by `fs_guard`, exactly as re-keying words the refusal.
+    for link in refused {
+        ui.failure(link.to_string());
+    }
+    failures.push("symlinked-encrypted".to_string());
 }
 
 /// `text` as one shell word: bare when it holds only characters the shell

@@ -41,6 +41,7 @@ impl Sink {
                 return Ok(());
             }
             Disposition::BackupThenWrite => {
+                existing::refuse_linked_gitignore(path)?;
                 let backup = existing::back_up(path, SystemTime::now())?;
                 ui.info(format!(
                     "backed up {} to {}",
@@ -53,9 +54,39 @@ impl Sink {
         }
         match self.direction {
             Direction::Decrypt => plaintext::write(path, data)?,
-            Direction::Encrypt => std::fs::write(path, data)?,
+            // Ciphertext needs no narrowing, but never goes through a link.
+            Direction::Encrypt => {
+                crate::fs_guard::create_real_file(path, false)?.write_all(data)?
+            }
         }
         ui.success(format!("wrote {} to {}", self.label, path.display()));
         Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// Review of #98: ciphertext is never written through a link swapped in
+    /// after the destination was vetted.
+    #[test]
+    fn encrypt_output_never_follows_a_link_swapped_in_late() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "KEEP\n").unwrap();
+        let link = dir.path().join("out.encrypted");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+        let sink = Sink {
+            direction: Direction::Encrypt,
+            write: WriteArgs {
+                write: false,
+                overwrite: true,
+            },
+            label: "ciphertext",
+        };
+        let ui = Ui::new(false, false, false);
+        assert!(sink.deliver(&ui, Some(&link), b"CIPHER\n").is_err());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP\n");
     }
 }

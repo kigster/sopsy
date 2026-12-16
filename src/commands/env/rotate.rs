@@ -7,7 +7,7 @@ use super::encrypted_file_type;
 use crate::cli::RotateDataKeyArgs;
 use crate::commands::keys::prompt_for_yubikey_if_needed;
 use crate::commands::recipient::{
-    Fallback, LinkPolicy, current_repo_root, discover_and_warn, verify_before_rewrite,
+    Fallback, current_repo_root, discover_and_warn, verify_before_rewrite,
 };
 use crate::error::{Error, Result};
 use crate::sops;
@@ -22,12 +22,17 @@ use crate::ui::Ui;
 pub fn rotate_data_key(ui: &Ui, args: &RotateDataKeyArgs) -> Result<()> {
     ui.header("sopsy rotate-data-key");
     sops::ensure_available()?;
+    sops::refuse_linked_config()?;
     // Discovered files (globs and creation rules) are re-checked before each rewrite;
     // files named on the command line are the operator's explicit choice.
     let (files, repo) = if args.files.is_empty() {
         let repo = current_repo_root()?;
         (repository_files(ui, &repo)?, Some(repo))
     } else {
+        // Every named file is vetted before any is rotated.
+        for file in &args.files {
+            crate::fs_guard::require_real_file(file)?;
+        }
         (args.files.clone(), None)
     };
     if files.is_empty() {
@@ -40,9 +45,7 @@ pub fn rotate_data_key(ui: &Ui, args: &RotateDataKeyArgs) -> Result<()> {
     for file in &files {
         let rotated = repo
             .as_deref()
-            .map_or(Ok(()), |repo| {
-                verify_before_rewrite(repo, file, LinkPolicy::from_ui(ui))
-            })
+            .map_or(Ok(()), |repo| verify_before_rewrite(repo, file))
             .and_then(|()| encrypted_file_type(file, None))
             .and_then(|ty| sops::rotate_in_place(file, ty));
         match rotated {

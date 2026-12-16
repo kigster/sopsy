@@ -40,6 +40,7 @@ pub fn ensure_encrypted(file: &Path, file_type: FileType) -> Result<()> {
         )));
     }
     super::ensure_available()?;
+    super::refuse_linked_config()?;
     if !filestatus_supported() {
         return Ok(());
     }
@@ -66,7 +67,9 @@ pub fn ensure_encrypted(file: &Path, file_type: FileType) -> Result<()> {
     }
 }
 
-/// Run `sops filestatus --input-type T <file>`; it needs no key.
+/// Run `sops filestatus --input-type T <file>`; it needs no key. Callers
+/// have already refused a symlinked `.sops.yaml`: [`ensure_encrypted`] does
+/// so itself, and `probe_ciphertext` runs only after `encrypt` ran sops.
 pub(super) fn filestatus(
     file: &Path,
     file_type: FileType,

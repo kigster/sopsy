@@ -14,6 +14,9 @@
 //! file target already exists, [`existing`] decides whether to replace it, back
 //! it up first, or ask.
 //!
+//! sopsy works on real files only: a symlinked input or destination is
+//! refused before anything is decrypted or written.
+//!
 //! The secret payload goes to **stdout** so it stays pipe-clean; status messages
 //! are only printed when writing to a file (`-o`/`-w`), where they cannot corrupt the
 //! output.
@@ -30,6 +33,7 @@ use self::sink::Sink;
 use self::target::Direction;
 use crate::cli::{SecretsCommand, SecretsDecryptArgs, SecretsEncryptArgs};
 use crate::error::{Error, Result};
+use crate::fs_guard::require_real_file;
 use crate::sops::{self, FileType, suffix};
 use crate::ui::Ui;
 
@@ -43,6 +47,8 @@ pub fn run(ui: &Ui, command: &SecretsCommand) -> Result<()> {
 
 /// Encrypt a plaintext file to stdout, `-o <file>` or `FILE.encrypted` (`-w`).
 fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
+    require_real_file(&args.file)?;
+    sops::refuse_linked_config()?;
     if !args.file.exists() {
         return Err(Error::FileNotFound(args.file.clone()));
     }
@@ -60,7 +66,7 @@ fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
     // destination, the name re-keying it will use (see `managed`), or
     // `<file>.encrypted` for stdout.
     let override_name = match &destination {
-        Some(path) => managed::recipient_name(path),
+        Some(path) => managed::recipient_name(path)?,
         None => suffix::with_encrypted_suffix(&args.file),
     };
 
@@ -68,7 +74,7 @@ fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
     // Warn before writing, so a declined overwrite is not followed by advice
     // about a file sopsy never wrote.
     if let Some(path) = &destination {
-        managed::warn_if_unmanaged(ui, path, file_type, &override_name);
+        managed::warn_if_unmanaged(ui, path, file_type, &override_name)?;
     }
     let sink = Sink {
         direction: Direction::Encrypt,
@@ -83,6 +89,9 @@ fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
 /// The whole plaintext is decrypted into memory before the target is touched,
 /// so a failed decrypt never truncates an existing file.
 fn decrypt(ui: &Ui, args: &SecretsDecryptArgs) -> Result<()> {
+    require_real_file(&args.file)?;
+    // sops reads `.sops.yaml` on decrypt too (its `stores:` settings).
+    sops::refuse_linked_config()?;
     if !args.file.exists() {
         return Err(Error::FileNotFound(args.file.clone()));
     }
@@ -97,6 +106,11 @@ fn decrypt(ui: &Ui, args: &SecretsDecryptArgs) -> Result<()> {
     )?;
     if let Some(path) = &destination {
         existing::refuse_without_consent(ui, path, args.write.overwrite)?;
+        // Replacing a file backs it up first, which may edit `.gitignore`:
+        // refuse a linked one before a YubiKey prompt or any write.
+        if path.exists() {
+            existing::refuse_linked_gitignore(path)?;
+        }
     }
     // Before a YubiKey prompt can make the user wait for nothing.
     sops::ensure_encrypted(&args.file, file_type)?;

@@ -1,60 +1,77 @@
 //! The rule source: the `*.encrypted` files git lists that a `.sops.yaml`
-//! creation rule covers, found at any depth, and walked under the link rules.
+//! creation rule covers, found at any depth, and walked without crossing a
+//! symlink.
 
 use std::path::{Path, PathBuf};
 
-use super::links::{Candidate, step};
-use super::{LinkPolicy, SkipReason, Skipped};
-use crate::sops::CreationRules;
+use super::{SkipReason, Skipped};
+use crate::error::Error;
+use crate::sops::{CreationRules, SOPS_CONFIG_FILE};
+
+/// Why the creation rules gave no paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum RuleTrouble {
+    /// `.sops.yaml` is a symlink, which sopsy refuses rather than reads: a
+    /// refusal, never a warning to accept with `-y`. Holds its path.
+    Link(PathBuf),
+    /// The rules cannot be followed, and why: a warning.
+    Unfollowable(String),
+}
 
 /// The repository-relative `*.encrypted` paths git lists that a `.sops.yaml`
-/// creation rule covers. Empty without a `.sops.yaml`; an error, explaining why
-/// the rules cannot be followed, when it is unreadable, has no rule, uses a
-/// regex sopsy cannot read, or git cannot list the files.
-pub(super) fn rule_covered_paths(repo: &Path) -> std::result::Result<Vec<PathBuf>, String> {
+/// creation rule covers. Empty without a `.sops.yaml`; [`RuleTrouble::Link`]
+/// when it is a symlink; [`RuleTrouble::Unfollowable`], explaining why, when
+/// it is unreadable, has no rule, uses a regex sopsy cannot read, or git
+/// cannot list the files.
+pub(super) fn rule_covered_paths(repo: &Path) -> Result<Vec<PathBuf>, RuleTrouble> {
     let rules = match CreationRules::load(repo) {
         Ok(Some(rules)) => rules,
         Ok(None) => return Ok(Vec::new()),
+        Err(Error::Symlink(_) | Error::Symlinks(_)) => {
+            return Err(RuleTrouble::Link(repo.join(SOPS_CONFIG_FILE)));
+        }
         Err(err) => {
-            return Err(format!(
+            return Err(RuleTrouble::Unfollowable(format!(
                 "cannot follow the .sops.yaml creation rules ({err})"
-            ));
+            )));
         }
     };
     if let Some(problem) = rules.unfollowable() {
-        return Err(problem);
+        return Err(RuleTrouble::Unfollowable(problem));
     }
-    let listed = crate::git::candidate_files(repo)
-        .map_err(|err| format!("cannot list the repository's files with git ({err})"))?;
+    let listed = crate::git::candidate_files(repo).map_err(|err| {
+        RuleTrouble::Unfollowable(format!(
+            "cannot list the repository's files with git ({err})"
+        ))
+    })?;
     Ok(rules.covered_artifacts(listed))
 }
 
-/// Walk the repository-relative path `rel` one segment at a time, crossing a
-/// symlinked segment only as [`follow_link`] allows, like a glob made only of
-/// literal segments. `None` when a segment is missing or refused (a refusal is
-/// recorded in `skipped`), or when `rel` is not a plain relative path.
-///
-/// [`follow_link`]: super::links
+/// Walk the repository-relative path `rel` one segment at a time, like a glob
+/// made only of literal segments. A segment that is a symlink is never
+/// crossed: it is recorded in `links`. `None` when a segment is missing, a
+/// link, or unreadable (recorded in `skipped`), or when `rel` is not a plain
+/// relative path.
 pub(super) fn walk_literal(
     repo: &Path,
-    canonical_repo: &Path,
     rel: &Path,
-    policy: LinkPolicy,
+    links: &mut Vec<PathBuf>,
     skipped: &mut Vec<Skipped>,
-) -> Option<Candidate> {
-    let mut current = Candidate {
-        path: repo.to_path_buf(),
-        via_link: false,
-    };
+) -> Option<PathBuf> {
+    let mut current = repo.to_path_buf();
     for component in rel.components() {
         let std::path::Component::Normal(segment) = component else {
             return None;
         };
-        let path = current.path.join(segment);
+        let path = current.join(segment);
         // `ls-files --cached` lists deleted files, so a missing path is
         // expected; any other error is reported rather than dropped.
-        let is_link = match std::fs::symlink_metadata(&path) {
-            Ok(meta) => meta.file_type().is_symlink(),
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                links.push(path);
+                return None;
+            }
+            Ok(_) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
             Err(_) => {
                 skipped.push(Skipped {
@@ -63,18 +80,18 @@ pub(super) fn walk_literal(
                 });
                 return None;
             }
-        };
-        current = step(canonical_repo, policy, skipped, &current, path, is_link)?;
+        }
+        current = path;
     }
     Some(current)
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::commands::recipient::discovery::discover_encrypted_files;
     use crate::commands::recipient::discovery::test_support::{
-        found, git, globs, repo_and_outside, skips, track, write_ciphertext, write_rules,
+        found, git, globs, links, repo_and_outside, track, write_ciphertext, write_rules,
     };
-    use crate::commands::recipient::discovery::{LinkPolicy, SkipReason, discover_encrypted_files};
     use assert_fs::TempDir;
 
     /// Issue #40: discovery follows the `.sops.yaml` creation rules, so a
@@ -95,11 +112,7 @@ mod tests {
         track(repo, &["secrets/prod.env.encrypted"]);
 
         assert_eq!(
-            found(
-                repo,
-                &["*.encrypted", ".env.encrypted"],
-                LinkPolicy::RepoOnly
-            ),
+            found(repo, &["*.encrypted", ".env.encrypted"]),
             vec![
                 repo.join(".env.encrypted"),
                 repo.join("deep/er/still.yaml.encrypted"),
@@ -120,7 +133,7 @@ mod tests {
         write_ciphertext(repo, "test/fixture.yaml");
         write_ciphertext(repo, "secrets/prod.env.encrypted");
         assert_eq!(
-            found(repo, &[], LinkPolicy::RepoOnly),
+            found(repo, &[]),
             vec![repo.join("secrets/prod.env.encrypted")]
         );
     }
@@ -137,7 +150,7 @@ mod tests {
             "creation_rules:\n  - path_regex: '(a|b)\\.encrypted$'\n    age: age1test\n",
         )
         .unwrap();
-        let discovery = discover_encrypted_files(repo, &[], LinkPolicy::RepoOnly);
+        let discovery = discover_encrypted_files(repo, &[]);
         assert!(
             discovery.warnings.iter().any(|w| w.contains("(a|b)")),
             "{:?}",
@@ -162,7 +175,7 @@ mod tests {
         std::fs::write(repo.join("a/gone.env.encrypted"), "X=ENC[v]\n").unwrap();
         git(repo, &["add", "a/gone.env.encrypted"]);
         std::fs::remove_file(repo.join("a/gone.env.encrypted")).unwrap();
-        let discovery = discover_encrypted_files(repo, &[], LinkPolicy::RepoOnly);
+        let discovery = discover_encrypted_files(repo, &[]);
         assert!(
             discovery
                 .warnings
@@ -187,16 +200,16 @@ mod tests {
         .unwrap();
         std::fs::create_dir_all(repo.join("a/b")).unwrap();
         std::fs::write(repo.join("a/b/c.env.encrypted"), "X=ENC[v]\n").unwrap();
-        let discovery = discover_encrypted_files(repo, &[], LinkPolicy::RepoOnly);
+        let discovery = discover_encrypted_files(repo, &[]);
         assert!(discovery.warnings.is_empty(), "{:?}", discovery.warnings);
         assert_eq!(discovery.files, vec![repo.join("a/b/c.env.encrypted")]);
     }
 
-    /// Issue #40: a nested symlink reached through the creation rules obeys
-    /// the same link rules as one reached through a glob.
+    /// Issues #40 and #95: a nested symlink reached through the creation
+    /// rules is refused, like one reached through a glob.
     #[cfg(unix)]
     #[test]
-    fn a_nested_symlink_reached_through_the_rules_is_skipped() {
+    fn a_nested_symlink_reached_through_the_rules_is_refused() {
         let (_dir, repo, outside) = repo_and_outside();
         git(&repo, &["init", "-q"]);
         write_rules(&repo, &[r"\.encrypted$"]);
@@ -206,11 +219,8 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("victim.env.encrypted"), &link).unwrap();
 
         let patterns = ["*.encrypted"];
-        assert!(found(&repo, &patterns, LinkPolicy::RepoOnly).is_empty());
-        assert_eq!(
-            skips(&repo, &patterns, LinkPolicy::RepoOnly),
-            vec![(link, SkipReason::ExternalSymlink)]
-        );
+        assert!(found(&repo, &patterns).is_empty());
+        assert_eq!(links(&repo, &patterns), vec![link]);
     }
 
     /// Issue #40: without git the rules cannot be followed; discovery keeps
@@ -226,8 +236,7 @@ mod tests {
         // another checkout.
         std::fs::write(repo.join(".git"), "not a gitfile\n").unwrap();
 
-        let discovery =
-            discover_encrypted_files(repo, &globs(&["*.encrypted"]), LinkPolicy::RepoOnly);
+        let discovery = discover_encrypted_files(repo, &globs(&["*.encrypted"]));
         assert_eq!(discovery.files, vec![repo.join(".env.encrypted")]);
         assert_eq!(discovery.warnings.len(), 1, "{:?}", discovery.warnings);
         assert!(
@@ -245,7 +254,7 @@ mod tests {
         let repo = dir.path();
         git(repo, &["init", "-q"]);
         write_ciphertext(repo, "nested/a.env.encrypted");
-        let discovery = discover_encrypted_files(repo, &[], LinkPolicy::RepoOnly);
+        let discovery = discover_encrypted_files(repo, &[]);
         assert!(discovery.files.is_empty());
         assert!(discovery.warnings.is_empty(), "{:?}", discovery.warnings);
 
@@ -254,9 +263,6 @@ mod tests {
             "creation_rules:\n  - path_regex: '.*'\n    age: age1test # ENC[\n",
         )
         .unwrap();
-        assert_eq!(
-            found(repo, &[], LinkPolicy::RepoOnly),
-            vec![repo.join("nested/a.env.encrypted")]
-        );
+        assert_eq!(found(repo, &[]), vec![repo.join("nested/a.env.encrypted")]);
     }
 }

@@ -60,6 +60,7 @@ Library crate (`src/lib.rs::run` dispatches `Command`), with a thin binary in `s
   - `git/`.
 - **`keystore.rs`** owns the per-user age `keys.txt`. It holds non-secret hardware identity handles and points every `sops` run at that file through `SOPS_AGE_KEY_FILE`. Portable private keys are never stored there.
 - **Trailing arguments:** `edit` takes a file path plus `sops_args` (everything after `--`, via `#[arg(last = true)]`), forwarded to `sops`. `recipient keygen` and `join` forward trailing arguments to `age-plugin-se keygen` the same way.
+- **Real files only** (#95). sopsy never follows a symlink. Every file it reads or writes in a repository, or takes as an argument or `-o`/`-w` destination, goes through `fs_guard` (`require_real_file` for an argument or destination, `require_real_repo_file` for a file found by name, `create_real_file` to open a destination with `O_NOFOLLOW`), which refuses a symlink with `Error::Symlink` (or `Error::Symlinks` for several) naming the link, its target and the fix. Never downgrade either error to a warning or a default. Discovery reports the links it meets, and the re-keying commands refuse on them before changing anything (`preflight_rekey`). Hard links are real files. The one exception is the per-user keys file in `keystore.rs`, which may be a symlink.
 - **Errors** use the `Error` / `Result` in `error.rs` (thiserror), with `color_eyre` installed in `main()`.
 - **Terminal output and prompting** all go through `ui.rs` (`owo_colors`, `inquire`, `indicatif`). `SOPSY_ASSUME_YES` bypasses interactive confirmations for automation and tests.
 - **Shared recipient helpers** (`current_repo_root`, `load_config`, `add_key_to_sops_yaml`, `run_updatekeys`, `ConfigSnapshot`, `rewrap_error`) are `pub(crate)` in `commands/recipient.rs` and reused by `join`, `approve` and `init`.
@@ -137,6 +138,7 @@ When changing membership or rotation:
 - **Fully scriptable.** Every interactive prompt has an equivalent flag, so one tool serves a human at a terminal and an unattended CI job.
 - **Great diagnostics.** `sopsy doctor` output should be something people paste straight into a GitHub issue.
 - **Top-notch interaction.** Use color freely, and keep prompts clear and consistent. Output must degrade to plain text under `--no-color`, `NO_COLOR` or a pipe.
+- **Breaking changes are declared in the README.** Every one goes into the single `> [!WARNING]` block at the top of `README.md`, under `**Breaking changes in version X.Y.Z**:`, newest version first. There is no separate changelog section.
 
 ## Plans
 

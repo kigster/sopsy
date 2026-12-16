@@ -6,6 +6,7 @@
 //! command implementations should return [`Result`] and convert lower-level
 //! failures into the appropriate [`Error`] variant.
 
+use std::fmt;
 use std::path::PathBuf;
 
 /// Convenient result alias used throughout the library.
@@ -63,6 +64,15 @@ pub enum Error {
     #[error("validation failed: {0}")]
     Validation(String),
 
+    /// sopsy works on real files only: a symbolic link, which sopsy refuses
+    /// rather than follows (issue #95).
+    #[error("{0}")]
+    Symlink(RefusedLink),
+
+    /// Several symbolic links refused at once, one per line.
+    #[error("{}", list_links(.0))]
+    Symlinks(Vec<RefusedLink>),
+
     /// The current directory is not inside a git repository.
     #[error("not inside a git repository")]
     NotAGitRepo,
@@ -82,4 +92,60 @@ pub enum Error {
     /// Catch-all for errors bubbled up from `anyhow`-based helpers.
     #[error(transparent)]
     Other(#[from] anyhow::Error),
+}
+
+/// What the user should do about a refused symlink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SymlinkFix {
+    /// Pass the real file instead: the link was a command's argument or
+    /// destination.
+    UseTarget,
+    /// Replace the link with the file it points at: the link lives in the
+    /// repository, where sopsy finds files by name.
+    ReplaceLink,
+    /// Remove the link: it leads to nothing.
+    RemoveLink,
+}
+
+/// A symbolic link sopsy refused, and the real file at its end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedLink {
+    /// The link, as sopsy names it to the user.
+    pub link: PathBuf,
+    /// The file at the end of the link (which may not exist).
+    pub target: PathBuf,
+    /// What to do about it.
+    pub fix: SymlinkFix,
+}
+
+impl fmt::Display for RefusedLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (link, target) = (self.link.display(), self.target.display());
+        match self.fix {
+            SymlinkFix::UseTarget => write!(
+                f,
+                "`{link}` is a symlink to `{target}`; sopsy works on real files only, \
+                 so use `{target}` itself"
+            ),
+            SymlinkFix::ReplaceLink => write!(
+                f,
+                "`{link}` is a symlink to `{target}`; sopsy works on real files only, \
+                 so replace the link with the file it points at"
+            ),
+            SymlinkFix::RemoveLink => write!(
+                f,
+                "`{link}` is a symlink to `{target}`, which does not exist; sopsy works \
+                 on real files only, so remove the link"
+            ),
+        }
+    }
+}
+
+/// [`Error::Symlinks`] as text: a heading, then one link per line.
+fn list_links(links: &[RefusedLink]) -> String {
+    let mut text = format!("refused {} symlinks:", links.len());
+    for link in links {
+        text.push_str(&format!("\n  - {link}"));
+    }
+    text
 }

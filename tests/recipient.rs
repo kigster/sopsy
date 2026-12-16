@@ -1887,13 +1887,13 @@ fn staged_files(repo: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Issue #39: a symlink in the working tree that matches an encrypted glob must
-/// not carry a membership change onto ciphertext outside the repository. Runs
-/// real `sops` with disposable keys.
+/// Issues #39 and #95: a symlink in the working tree that matches an encrypted
+/// glob makes a membership change refuse before it changes anything, naming
+/// the link, so nothing is re-keyed through it. Runs real `sops`.
 #[cfg(unix)]
 #[test]
 #[serial]
-fn add_does_not_rekey_through_a_symlink_to_ciphertext_outside_the_repo() {
+fn add_refuses_a_symlink_to_ciphertext_outside_the_repo() {
     let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
     let repo_dir = dir.path().join("repo");
@@ -1909,7 +1909,7 @@ fn add_does_not_rekey_through_a_symlink_to_ciphertext_outside_the_repo() {
     sops::encrypt_in_place(&staging, FileType::Dotenv).unwrap();
     let victim = outside.join("victim.env.encrypted");
     std::fs::rename(&staging, &victim).unwrap();
-    let victim_before = std::fs::read(&victim).unwrap();
+    let before = snapshot(&repo, &[&victim]);
 
     // The planted link keeps the `.env.encrypted` suffix so sops reads it as dotenv.
     std::os::unix::fs::symlink(&victim, repo.join("planted.env.encrypted")).unwrap();
@@ -1922,21 +1922,28 @@ fn add_does_not_rekey_through_a_symlink_to_ciphertext_outside_the_repo() {
     set_age_key_file(None);
     restore_cwd(&original);
 
-    result.expect("adding a recipient should still succeed");
+    let err = result.expect_err("a planted symlink must make `recipient add` refuse");
     assert!(
-        std::fs::read(&victim).unwrap() == victim_before,
-        "ciphertext outside the repository was re-keyed through the symlink"
+        err.to_string()
+            .contains("`planted.env.encrypted` is a symlink to"),
+        "{err}"
     );
-    assert!(
-        !String::from_utf8_lossy(&std::fs::read(&victim).unwrap()).contains(&key_b.public),
-        "the new recipient gained a stanza in a file outside the repository"
+    assert_eq!(
+        snapshot(&repo, &[&victim]),
+        before,
+        "the refusal changed a file"
     );
-    // The repository's own secret was re-keyed for the new recipient.
-    let own = std::fs::read_to_string(repo.join(".env.encrypted")).unwrap();
-    assert!(
-        own.contains(&key_b.public),
-        "the in-repo secret was not re-keyed"
-    );
+}
+
+/// The bytes of the config files, `.env.encrypted` and `extra`, to prove a
+/// refusal changed nothing.
+fn snapshot(repo: &Path, extra: &[&Path]) -> Vec<Option<Vec<u8>>> {
+    [".sopsy.yml", ".sopsy.sha", ".sops.yaml", ".env.encrypted"]
+        .iter()
+        .map(|name| repo.join(name))
+        .chain(extra.iter().map(|path| path.to_path_buf()))
+        .map(|path| std::fs::read(path).ok())
+        .collect()
 }
 
 /// Issue #40: membership changes and data-key rotation reach a nested file the
@@ -2116,114 +2123,74 @@ fn rotate_data_key_refuses_a_glob_only_rotation_without_yes() {
     assert_ne!(std::fs::read(repo.join(".env.encrypted")).unwrap(), before);
 }
 
-/// A symlink to a git-tracked file inside the repository is followed: the
-/// file it points at is re-keyed for the new recipient. Runs real `sops`.
+/// Issues #90 and #95: sopsy works on real files only. A tracked symlinked
+/// encrypted file makes `recipient add` and `recipient remove` refuse before
+/// changing anything, naming the link and its target, and `check` fail. The
+/// target is re-keyed only when the rules select it as a real file in its own
+/// right. Runs real `sops`.
 #[cfg(unix)]
 #[test]
 #[serial]
-fn add_rekeys_a_tracked_file_reached_through_an_in_repo_symlink() {
+fn a_tracked_symlinked_encrypted_file_makes_recipient_add_refuse_and_check_fail() {
     let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
     let (repo, key_a, key_b) = setup_repo(dir.path());
     set_age_key_file(Some(&key_a.file));
 
-    // `shared/` matches no glob; only the link at the top level does.
-    std::fs::create_dir(repo.join("shared")).unwrap();
-    let target = repo.join("shared/app.env.encrypted");
-    std::fs::write(&target, "APP=1\n").unwrap();
-    sops::encrypt_in_place(&target, FileType::Dotenv).unwrap();
-    let status = Command::new("git")
-        .arg("-C")
-        .arg(&repo)
-        .args(["add", "shared/app.env.encrypted"])
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::os::unix::fs::symlink("shared/app.env.encrypted", repo.join("app.env.encrypted")).unwrap();
-
-    let result = recipient::run(
-        &test_ui(),
-        &add_command("extra", &key_b.public, false, false),
-    );
-
-    set_age_key_file(None);
-    restore_cwd(&original);
-
-    result.expect("adding a recipient should succeed");
-    assert!(
-        std::fs::read_to_string(&target)
-            .unwrap()
-            .contains(&key_b.public),
-        "the tracked file behind the in-repo symlink was not re-keyed"
-    );
-    assert!(
-        std::fs::symlink_metadata(repo.join("app.env.encrypted"))
-            .unwrap()
-            .file_type()
-            .is_symlink(),
-        "the symlink itself must be left in place"
-    );
-}
-
-/// Issue #79: when a symlink and its target match different creation rules,
-/// re-keying uses the TARGET's rule. sopsy hands `sops` the resolved target
-/// path, never the link, so `sops` selects the rule by the target's path.
-/// Here the alias's rule adds key C, which the target must never receive.
-/// Runs real `sops`.
-#[cfg(unix)]
-#[test]
-#[serial]
-fn a_symlinked_file_is_rekeyed_under_its_targets_rule() {
-    let original = std::env::current_dir().unwrap();
-    let dir = TempDir::new().unwrap();
-    let (repo, key_a, key_b) = setup_repo(dir.path());
+    // No glob selects the target, and its name lacks `.encrypted`, so
+    // discovery meets it only through the link. The second rule lets sops
+    // encrypt it here.
+    std::fs::write(
+        repo.join(".sops.yaml"),
+        format!(
+            "creation_rules:\n  - path_regex: \\.env\\.encrypted$\n    age: {a}\n  \
+             - path_regex: shared/app\\.env$\n    age: {a}\n",
+            a = key_a.public
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join(".sopsy.yml"),
+        format!(
+            "recipients:\n  - name: original\n    public_key: {}\n  \
+             - name: second\n    public_key: {}\n",
+            key_a.public, key_b.public
+        ),
+    )
+    .unwrap();
     let (key_c, _) = generate_age_key(dir.path(), "keyC.txt");
-    set_age_key_file(Some(&key_a.file));
-
-    // sops takes the first rule that matches: the alias gets A and C, the
-    // target and every other dotenv get A alone. Unanchored, so the rules
-    // match whether sops sees a relative or an absolute path.
-    let rules = format!(
-        "creation_rules:\n  \
-         - path_regex: alias\\.env\\.encrypted$\n    age: {a},{key_c}\n  \
-         - path_regex: shared/app\\.env$\n    age: {a}\n  \
-         - path_regex: \\.env\\.encrypted$\n    age: {a}\n",
-        a = key_a.public
-    );
-    std::fs::write(repo.join(".sops.yaml"), rules).unwrap();
-
-    // The target's name ends in neither `.encrypted` nor a glob match, so
-    // discovery reaches it only through the link.
     std::fs::create_dir(repo.join("shared")).unwrap();
     let target = repo.join("shared/app.env");
     std::fs::write(&target, "APP=1\n").unwrap();
     sops::encrypt_in_place(&target, FileType::Dotenv).unwrap();
+    std::os::unix::fs::symlink("shared/app.env", repo.join("alias.env.encrypted")).unwrap();
     let status = Command::new("git")
         .arg("-C")
         .arg(&repo)
-        .args(["add", "shared/app.env"])
+        .args(["add", "shared/app.env", "alias.env.encrypted"])
         .status()
         .unwrap();
     assert!(status.success());
-    std::os::unix::fs::symlink("shared/app.env", repo.join("alias.env.encrypted")).unwrap();
+    let before = snapshot(&repo, &[&target]);
 
-    let result = recipient::run(
-        &test_ui(),
-        &add_command("extra", &key_b.public, false, false),
-    );
+    let added = recipient::run(&test_ui(), &add_command("extra", &key_c, false, false));
+    let removed = recipient::run(&test_ui(), &remove_command("second", false));
+    let checked = sopsy::commands::check::run(&test_ui());
 
     set_age_key_file(None);
     restore_cwd(&original);
 
-    result.expect("adding a recipient should succeed");
-    let rekeyed = std::fs::read_to_string(&target).unwrap();
-    assert!(
-        rekeyed.contains(&key_b.public),
-        "the target reached through the symlink was not re-keyed"
-    );
-    assert!(
-        !rekeyed.contains(&key_c),
-        "the target was re-keyed under the symlink's rule, not its own"
+    let refusal = "`alias.env.encrypted` is a symlink to `shared/app.env`";
+    for (what, result) in [("add", added), ("remove", removed)] {
+        let err = result.expect_err(what);
+        assert!(err.to_string().contains(refusal), "{what}: {err}");
+    }
+    let err = checked.expect_err("check must fail a symlinked encrypted file");
+    assert!(err.to_string().contains("symlinked-encrypted"), "{err}");
+    assert_eq!(
+        snapshot(&repo, &[&target]),
+        before,
+        "a refusal changed a file"
     );
     assert!(
         std::fs::symlink_metadata(repo.join("alias.env.encrypted"))
@@ -2231,45 +2198,6 @@ fn a_symlinked_file_is_rekeyed_under_its_targets_rule() {
             .file_type()
             .is_symlink(),
         "the symlink itself must be left in place"
-    );
-}
-
-/// `--external-symlinks` opts back in to re-keying through a link that
-/// leaves the repository. Runs real `sops`.
-#[cfg(unix)]
-#[test]
-#[serial]
-fn add_with_external_symlinks_rekeys_through_an_outside_link() {
-    let original = std::env::current_dir().unwrap();
-    let dir = TempDir::new().unwrap();
-    let repo_dir = dir.path().join("repo");
-    let outside = dir.path().join("outside");
-    std::fs::create_dir_all(&repo_dir).unwrap();
-    std::fs::create_dir_all(&outside).unwrap();
-    let (repo, key_a, key_b) = setup_repo(&repo_dir);
-    set_age_key_file(Some(&key_a.file));
-
-    let staging = repo.join("shared.env.encrypted");
-    std::fs::write(&staging, "SHARED=1\n").unwrap();
-    sops::encrypt_in_place(&staging, FileType::Dotenv).unwrap();
-    let shared = outside.join("shared.env.encrypted");
-    std::fs::rename(&staging, &shared).unwrap();
-    std::os::unix::fs::symlink(&shared, repo.join("shared.env.encrypted")).unwrap();
-
-    let result = recipient::run(
-        &test_ui().with_external_symlinks(true),
-        &add_command("extra", &key_b.public, false, false),
-    );
-
-    set_age_key_file(None);
-    restore_cwd(&original);
-
-    result.expect("adding a recipient should succeed");
-    assert!(
-        std::fs::read_to_string(&shared)
-            .unwrap()
-            .contains(&key_b.public),
-        "--external-symlinks did not re-key the file outside the repository"
     );
 }
 

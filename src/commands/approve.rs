@@ -19,8 +19,8 @@ use std::time::{Duration, SystemTime};
 
 use crate::cli::ApproveArgs;
 use crate::commands::recipient::{
-    ConfigSnapshot, Fallback, LinkPolicy, SOPS_CONFIG_FILE_NAME, add_key_to_sops_yaml,
-    collect_encrypted_files, current_repo_root, load_config, membership_paths, run_updatekeys,
+    ConfigSnapshot, Fallback, SOPS_CONFIG_FILE_NAME, add_key_to_sops_yaml, collect_encrypted_files,
+    current_repo_root, load_config, membership_paths, preflight_rekey, run_updatekeys,
     sops_config_path,
 };
 use crate::config::{CONFIG_FILE_NAME, Config, MemberState, Recipient};
@@ -45,6 +45,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
     let sops_config = sops_config_path(&repo)?;
     let ttl = config.resolved_request_ttl();
     if !args.no_updatekeys {
+        preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::Warn)?;
         refuse_changed_secrets(ui, &repo, &config)?;
     }
 
@@ -98,7 +99,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
     }
 
     // Snapshot once, mark every approved member active, add their keys, re-key once.
-    let snapshot = ConfigSnapshot::capture(&repo, &sops_config, LinkPolicy::from_ui(ui));
+    let snapshot = ConfigSnapshot::capture(&repo, &sops_config)?;
     let approved_names: Vec<String> = approved.iter().map(|m| m.name.clone()).collect();
 
     // Provenance: who granted access and when. `requested_at` is deliberately
@@ -148,7 +149,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
     let staged = ui.stage_requested();
     if staged {
         let subject = format!("Approve sopsy access for {}", approved_names.join(", "));
-        let paths = membership_paths(&repo, LinkPolicy::from_ui(ui));
+        let paths = membership_paths(&repo)?;
         crate::git::stage_and_advise(ui, &repo, &paths, &subject)?;
     }
     print_next_steps(ui, &approved_names, staged);
@@ -346,8 +347,7 @@ fn refuse_changed_secrets(ui: &Ui, repo: &Path, config: &Config) -> Result<()> {
         .into_iter()
         .map(|path| repo.join(path))
         .collect();
-    let policy = LinkPolicy::from_ui(ui);
-    let touched: Vec<String> = collect_encrypted_files(repo, &config.encrypted_globs, policy)?
+    let touched: Vec<String> = collect_encrypted_files(repo, &config.encrypted_globs)?
         .into_iter()
         .filter(|file| changed.contains(file))
         .map(|file| {

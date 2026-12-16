@@ -405,10 +405,11 @@ fn encrypt_says_when_the_config_cannot_be_loaded() {
         .stdout(predicate::str::contains("cannot tell"));
 }
 
-/// Review of #35/#40: discovery skips links its policy refuses, so a
-/// destination that is one draws a warning.
+/// Issue #95: a symlinked destination is refused and left alone. Review of
+/// #35/#40: discovery skips a hard-linked file, so a destination that is one
+/// draws a warning.
 #[test]
-fn encrypt_warns_when_discovery_would_skip_the_link() {
+fn encrypt_refuses_a_linked_destination_and_warns_about_a_hard_link() {
     let (dir, _key_file) = legacy_repo();
     let outside = TempDir::new().unwrap();
     std::fs::write(outside.path().join("ext.yaml.encrypted"), "x").unwrap();
@@ -421,7 +422,14 @@ fn encrypt_warns_when_discovery_would_skip_the_link() {
         .env("SOPSY_ASSUME_YES", "1")
         .args(["encrypt", "app.yaml", "-o", "ext.yaml.encrypted"])
         .assert()
-        .stdout(predicate::str::contains("symlink"));
+        .failure()
+        .stderr(predicate::str::contains(
+            "`ext.yaml.encrypted` is a symlink to",
+        ));
+    assert_eq!(
+        std::fs::read_to_string(outside.path().join("ext.yaml.encrypted")).unwrap(),
+        "x"
+    );
 
     std::fs::write(dir.path().join("one.yaml.encrypted"), "x").unwrap();
     std::fs::hard_link(
@@ -436,10 +444,11 @@ fn encrypt_warns_when_discovery_would_skip_the_link() {
         .stdout(predicate::str::contains("hard link"));
 }
 
-/// Review of #35: a destination reached through a symlinked directory is
-/// matched by the path discovery uses, the alias, not its target.
+/// Review of #35, and #95: a destination reached through a symlinked
+/// directory is matched by the alias, as written, which discovery refuses, so
+/// `encrypt` warns and names the real path.
 #[test]
-fn encrypt_matches_globs_through_a_directory_alias() {
+fn encrypt_warns_about_a_destination_through_a_directory_alias() {
     let (dir, _key_file) = legacy_repo();
     std::fs::write(
         dir.path().join(".sopsy.yml"),
@@ -460,7 +469,10 @@ fn encrypt_matches_globs_through_a_directory_alias() {
         .args(["encrypt", "app.yaml", "-o", "alias/db.yaml.encrypted"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("⚠").not());
+        .stdout(
+            predicate::str::contains("reached through a symlinked directory")
+                .and(predicate::str::contains("`shared/db.yaml.encrypted`")),
+        );
 }
 
 #[test]

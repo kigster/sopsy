@@ -41,6 +41,11 @@ thiserror = "2.0.17"
 tempfile = "3.27.0"
 which = "8.0.4"
 
+[target.'cfg(unix)'.dependencies]
+# `O_NOFOLLOW` for opening destinations without following a symlink (#95).
+# Already in the dependency tree through other crates.
+libc = "0.2"
+
 [dev-dependencies]
 assert_cmd = "2.0.17"
 assert_fs = "1.1.3"

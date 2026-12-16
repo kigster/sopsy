@@ -14,32 +14,31 @@
 //! to the globs and says so.
 //! Only candidates carrying sops ciphertext are selected.
 //!
-//! The link rules, under the default [`LinkPolicy::RepoOnly`], hold for both
-//! sources:
+//! sopsy works on real files only (#95). For both sources:
 //!
 //! - A glob with a `..` or `.` segment, or an absolute one, selects nothing.
 //!   [`crate::config::Config::load`] refuses such a config outright.
-//! - A symbolic link is followed only when it resolves inside the repository
-//!   and, for a file, when git tracks the file it resolves to.
+//! - A symbolic link, to a file or a directory, is never followed. Each one
+//!   met is reported in [`Discovery::links`], and every re-keying command
+//!   refuses on it before changing anything, naming the link and its target.
+//!   The target is re-keyed only when a glob or rule selects it in its own
+//!   right, once the link is gone.
 //! - A file with more than one hard link is skipped, since its other names may
 //!   live outside the repository.
-//! - Every selected file must canonicalize to a path inside the repository.
-//!
-//! `--external-symlinks` ([`LinkPolicy::AllowExternal`]) lifts the link and
-//! hard-link rules. The glob rule always holds.
+//! - Each selected file is re-checked right before `sops` rewrites it.
 
 mod admission;
 mod discover;
 mod fallback;
 mod glob;
 mod links;
-mod policy;
 mod rule_source;
+mod skipped;
 #[cfg(test)]
 mod test_support;
 
 pub(crate) use discover::{Discovery, collect_encrypted_files, discover_encrypted_files};
-pub(crate) use fallback::{Fallback, discover_and_warn, refuse_incomplete_rekey};
+pub(crate) use fallback::{Fallback, discover_and_warn, preflight_rekey};
 pub(crate) use glob::globs_select;
-pub(crate) use links::{link_problem, verify_before_rewrite};
-pub(crate) use policy::{LinkPolicy, SkipReason, Skipped};
+pub(crate) use links::{is_hard_linked, verify_before_rewrite};
+pub(crate) use skipped::{SkipReason, Skipped};

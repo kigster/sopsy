@@ -12,6 +12,7 @@
 //! - [`ui`] — colorful output + interactive/non-interactive prompting.
 //! - [`config`] — serde model for `.sopsy.yml`.
 //! - [`error`] — the library [`Error`](error::Error) enum and [`Result`].
+//! - `fs_guard` — the real-files-only rule: refuse a symlink, never follow it.
 //! - [`commands`] — one module per subcommand.
 //! - [`sops`], [`hardware`], [`age`], [`git`] — helpers wrapping external tools.
 
@@ -20,6 +21,7 @@ pub mod cli;
 pub mod commands;
 pub mod config;
 pub mod error;
+pub(crate) mod fs_guard;
 pub mod git;
 pub mod hardware;
 pub mod help;
@@ -53,7 +55,6 @@ pub fn run() -> Result<()> {
         cli.global.resolve_interactive(),
     )
     .with_git(cli.global.git)
-    .with_external_symlinks(cli.global.external_symlinks)
     .with_yes_flag(cli.global.non_interactive);
     dispatch(&ui, cli.command)
 }

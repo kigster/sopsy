@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use assert_fs::TempDir;
 
-use super::{LinkPolicy, SkipReason, collect_encrypted_files, discover_encrypted_files};
+use super::{SkipReason, collect_encrypted_files, discover_encrypted_files};
 
 /// A repository under a fresh temporary directory, with an `outside/`
 /// sibling, both created. Returns `(tempdir, repo, outside)`.
@@ -41,21 +41,22 @@ pub(super) fn globs(patterns: &[&str]) -> Vec<String> {
     patterns.iter().map(|p| p.to_string()).collect()
 }
 
-/// The paths and reasons discovery refused.
-pub(super) fn skips(
-    repo: &Path,
-    patterns: &[&str],
-    policy: LinkPolicy,
-) -> Vec<(PathBuf, SkipReason)> {
-    discover_encrypted_files(repo, &globs(patterns), policy)
+/// The paths and reasons discovery left alone.
+pub(super) fn skips(repo: &Path, patterns: &[&str]) -> Vec<(PathBuf, SkipReason)> {
+    discover_encrypted_files(repo, &globs(patterns))
         .skipped
         .into_iter()
         .map(|skip| (skip.path, skip.reason))
         .collect()
 }
 
-pub(super) fn found(repo: &Path, patterns: &[&str], policy: LinkPolicy) -> Vec<PathBuf> {
-    collect_encrypted_files(repo, &globs(patterns), policy).unwrap()
+pub(super) fn found(repo: &Path, patterns: &[&str]) -> Vec<PathBuf> {
+    collect_encrypted_files(repo, &globs(patterns)).unwrap()
+}
+
+/// The symlinks discovery met, and refuses.
+pub(super) fn links(repo: &Path, patterns: &[&str]) -> Vec<PathBuf> {
+    discover_encrypted_files(repo, &globs(patterns)).links
 }
 
 /// Write `.sops.yaml` with one creation rule per `path_regex`.

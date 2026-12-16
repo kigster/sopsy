@@ -274,9 +274,18 @@ pub(crate) fn prompt_for_yubikey_if_needed(ui: &Ui) -> Result<()> {
     let Some(user) = crate::commands::recipient::system_username() else {
         return Ok(());
     };
-    let config = crate::commands::recipient::current_repo_root()
-        .ok()
-        .and_then(|repo| crate::config::Config::load_from_dir(&repo).ok());
+    // A symlinked `.sopsy.yml` is refused; any other trouble loading it just
+    // means there is no YubiKey policy to apply.
+    let config = match crate::commands::recipient::current_repo_root() {
+        Ok(repo) => match crate::config::Config::load_from_dir(&repo) {
+            Ok(config) => Some(config),
+            Err(err @ (crate::error::Error::Symlink(_) | crate::error::Error::Symlinks(_))) => {
+                return Err(err);
+            }
+            Err(_) => None,
+        },
+        Err(_) => None,
+    };
     match config {
         Some(config) if needs_yubikey(&config, &user) => {
             wait_for_yubikey(

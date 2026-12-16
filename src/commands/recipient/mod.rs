@@ -12,9 +12,7 @@
 //! operates on one file at a time and has no recursive mode, so sopsy
 //! discovers the managed files and runs `sops updatekeys -y` on each.
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use owo_colors::OwoColorize;
 use serde_yaml_ng::Value;
@@ -33,8 +31,8 @@ mod discovery;
 mod rotate;
 
 pub(crate) use discovery::{
-    Fallback, LinkPolicy, collect_encrypted_files, discover_and_warn, globs_select, link_problem,
-    refuse_incomplete_rekey, verify_before_rewrite,
+    Fallback, collect_encrypted_files, discover_and_warn, discover_encrypted_files, globs_select,
+    is_hard_linked, preflight_rekey, verify_before_rewrite,
 };
 
 pub(crate) use crate::sops::SOPS_CONFIG_FILE as SOPS_CONFIG_FILE_NAME;
@@ -91,30 +89,32 @@ pub(crate) fn load_config(repo: &Path) -> Result<Config> {
     }
 }
 
+/// The `encrypted_globs` of `repo`'s `.sopsy.yml`, or the built-in defaults
+/// when it is absent or unreadable (mid-`init`, before it is written). A
+/// symlinked `.sopsy.yml` or `.sopsy.sha` is an error, never a fallback:
+/// sopsy works on real files only.
+pub(crate) fn configured_globs(repo: &Path) -> Result<Vec<String>> {
+    match load_config(repo) {
+        Ok(config) => Ok(config.encrypted_globs),
+        Err(err @ (Error::Symlink(_) | Error::Symlinks(_))) => Err(err),
+        Err(_) => Ok(Config::default().encrypted_globs),
+    }
+}
+
 /// Resolve and validate the path to `.sops.yaml` inside `repo`.
 /// Every committable file a membership change touches: the three config files
 /// (`.sops.yaml`, `.sopsy.yml`, `.sopsy.sha`) plus every managed encrypted file
 /// (which `sops updatekeys` re-wraps). Handed to [`crate::git::stage_and_advise`]
 /// for the `--git` flow; absent entries are skipped there.
-pub(crate) fn membership_paths(repo: &Path, policy: LinkPolicy) -> Vec<PathBuf> {
+pub(crate) fn membership_paths(repo: &Path) -> Result<Vec<PathBuf>> {
     let sopsy = repo.join(CONFIG_FILE_NAME);
     let mut paths = vec![
         repo.join(SOPS_CONFIG_FILE_NAME),
         sopsy.clone(),
         Config::checksum_path(&sopsy),
     ];
-    let globs = load_config(repo)
-        .map(|c| c.encrypted_globs)
-        .unwrap_or_else(|_| Config::default().encrypted_globs);
-    // Under `--external-symlinks` a re-keyed file may live outside the
-    // repository; git cannot stage it, so only the repository's own are listed.
-    paths.extend(
-        collect_encrypted_files(repo, &globs, policy)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|path| path.starts_with(repo)),
-    );
-    paths
+    paths.extend(collect_encrypted_files(repo, &configured_globs(repo)?)?);
+    Ok(paths)
 }
 
 /// When `--git` was passed, `git add` the membership file set and print
@@ -122,7 +122,7 @@ pub(crate) fn membership_paths(repo: &Path, policy: LinkPolicy) -> Vec<PathBuf> 
 /// user's explicit request, so a failure to stage should be surfaced.
 pub(crate) fn maybe_stage(ui: &Ui, repo: &Path, subject: &str) -> Result<()> {
     if ui.stage_requested() {
-        let paths = membership_paths(repo, LinkPolicy::from_ui(ui));
+        let paths = membership_paths(repo)?;
         crate::git::stage_and_advise(ui, repo, &paths, subject)?;
     }
     Ok(())
@@ -130,6 +130,7 @@ pub(crate) fn maybe_stage(ui: &Ui, repo: &Path, subject: &str) -> Result<()> {
 
 pub(crate) fn sops_config_path(repo: &Path) -> Result<PathBuf> {
     let path = repo.join(SOPS_CONFIG_FILE_NAME);
+    crate::fs_guard::require_real_repo_file(&path)?;
     if !path.exists() {
         return Err(Error::Validation(format!(
             "{SOPS_CONFIG_FILE_NAME} not found in {} — run `sopsy init` first",
@@ -197,9 +198,14 @@ fn add(ui: &Ui, args: &RecipientAddArgs) -> Result<()> {
         )));
     }
 
+    // Refuse a re-key through a symlink before changing anything.
+    if !args.no_updatekeys {
+        preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::Warn)?;
+    }
+
     // Snapshot the config files so a failed re-encryption rolls back cleanly,
     // never leaving a recipient listed that the secrets were not re-wrapped for.
-    let snapshot = ConfigSnapshot::capture(&repo, &sops_config, LinkPolicy::from_ui(ui));
+    let snapshot = ConfigSnapshot::capture(&repo, &sops_config)?;
 
     // Append to `.sopsy.yml`.
     let recipient = Recipient {
@@ -276,13 +282,14 @@ fn remove(ui: &Ui, args: &RecipientRemoveArgs) -> Result<()> {
         ));
     }
 
-    // Refuse a re-key that would miss files before changing anything.
+    // Refuse a re-key through a symlink, or one that would miss files,
+    // before changing anything.
     if !args.no_updatekeys {
-        refuse_incomplete_rekey(ui, &repo, &config.encrypted_globs)?;
+        preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::RequireYes)?;
     }
 
     // Snapshot for rollback if re-encryption fails (see `add`).
-    let snapshot = ConfigSnapshot::capture(&repo, &sops_config, LinkPolicy::from_ui(ui));
+    let snapshot = ConfigSnapshot::capture(&repo, &sops_config)?;
 
     config.recipients.retain(|r| r.name != name);
     config.save_to_dir(&repo)?;
@@ -335,28 +342,29 @@ impl ConfigSnapshot {
     /// Capture the current bytes of the config files (`None` if absent) —
     /// `.sopsy.yml`, its `.sopsy.sha` integrity sidecar, and `.sops.yaml` — plus
     /// the bytes of every managed encrypted file that `run_updatekeys` will touch.
-    pub(crate) fn capture(repo: &Path, sops_config: &Path, policy: LinkPolicy) -> Self {
+    ///
+    /// A symlinked `.sopsy.yml` is an error: the callers have normally
+    /// refused it already, and a snapshot read through a link could restore
+    /// the wrong file.
+    pub(crate) fn capture(repo: &Path, sops_config: &Path) -> Result<Self> {
         let sopsy = repo.join(CONFIG_FILE_NAME);
         let sha = Config::checksum_path(&sopsy);
         // Resolve globs the same way `run_updatekeys` does (falling back to the
         // defaults when `.sopsy.yml` is absent/unreadable, e.g. mid-init), then
         // snapshot each encrypted body so a failed re-wrap can be undone.
-        let globs = load_config(repo)
-            .map(|c| c.encrypted_globs)
-            .unwrap_or_else(|_| Config::default().encrypted_globs);
-        let encrypted = collect_encrypted_files(repo, &globs, policy)
-            .unwrap_or_default()
+        let globs = configured_globs(repo)?;
+        let encrypted = collect_encrypted_files(repo, &globs)?
             .into_iter()
             .filter_map(|path| std::fs::read(&path).ok().map(|bytes| (path, bytes)))
             .collect();
-        ConfigSnapshot {
+        Ok(ConfigSnapshot {
             files: [
                 (sopsy.clone(), std::fs::read(&sopsy).ok()),
                 (sha.clone(), std::fs::read(&sha).ok()),
                 (sops_config.to_path_buf(), std::fs::read(sops_config).ok()),
             ],
             encrypted,
-        }
+        })
     }
 
     /// Undo a failed re-key and return the error to report. When the restore
@@ -545,7 +553,13 @@ fn keygen(ui: &Ui, args: &RecipientKeygenArgs) -> Result<()> {
 
     let allowed = current_repo_root()
         .ok()
-        .and_then(|root| Config::load_from_dir(root).ok())
+        .map(|root| match Config::load_from_dir(root) {
+            Ok(config) => Ok(Some(config)),
+            Err(err @ (Error::Symlink(_) | Error::Symlinks(_))) => Err(err),
+            Err(_) => Ok(None),
+        })
+        .transpose()?
+        .flatten()
         .map(|config| config.allowed_stores())
         .transpose()?
         .flatten();
@@ -595,11 +609,10 @@ pub(crate) fn run_updatekeys(ui: &Ui, repo: &Path, skip: bool, fallback: Fallbac
     // filtered by the repo's encrypted globs. Falls back to the built-in default
     // globs when `.sopsy.yml` is absent or unreadable (e.g. during `init`,
     // before it is written).
-    let globs = load_config(repo)
-        .map(|c| c.encrypted_globs)
-        .unwrap_or_else(|_| Config::default().encrypted_globs);
+    let globs = configured_globs(repo)?;
     let files = discover_and_warn(ui, repo, &globs, fallback)?;
     if !files.is_empty() {
+        sops::refuse_linked_config()?;
         crate::commands::keys::prompt_for_yubikey_if_needed(ui)?;
     }
     if files.is_empty() {
@@ -607,9 +620,8 @@ pub(crate) fn run_updatekeys(ui: &Ui, repo: &Path, skip: bool, fallback: Fallbac
         return Ok(());
     }
     ui.info("re-encrypting secrets for the updated recipient set (your key may ask for a touch or PIN)…");
-    let policy = LinkPolicy::from_ui(ui);
     for file in &files {
-        verify_before_rewrite(repo, file, policy)?;
+        verify_before_rewrite(repo, file)?;
         updatekeys_file(file)?;
     }
     ui.success(format!(
@@ -619,20 +631,10 @@ pub(crate) fn run_updatekeys(ui: &Ui, repo: &Path, skip: bool, fallback: Fallbac
     Ok(())
 }
 
-/// Build a `sops` command, honoring the [`crate::sops::SOPS_BIN_ENV`] override
-/// (used by tests to inject a fake binary).
-fn sops_command() -> Command {
-    let bin =
-        std::env::var_os(sops::SOPS_BIN_ENV).unwrap_or_else(|| OsString::from(sops::SOPS_BIN));
-    let mut command = Command::new(bin);
-    crate::keystore::configure_sops_env(&mut command);
-    command
-}
-
 /// Run `sops updatekeys -y --input-type T <file>` for a single file.
 fn updatekeys_file(file: &Path) -> Result<()> {
     let ty = sops::FileType::from_path(file).as_sops_type();
-    let output = sops_command()
+    let output = sops::command()?
         .arg("updatekeys")
         .arg("-y")
         .args(["--input-type", ty])
@@ -675,6 +677,7 @@ pub(crate) fn add_key_to_sops_yaml(path: &Path, key: &str) -> Result<usize> {
 
 /// Every age key listed by any creation rule in the `.sops.yaml` at `path`.
 pub(crate) fn sops_yaml_age_keys(path: &Path) -> Result<Vec<String>> {
+    crate::fs_guard::require_real_repo_file(path)?;
     let raw = std::fs::read_to_string(path)?;
     let doc: Value = serde_yaml_ng::from_str(&raw).map_err(|source| Error::Parse {
         path: path.to_path_buf(),
@@ -706,6 +709,7 @@ fn mutate_sops_yaml<F>(path: &Path, mut edit: F) -> Result<usize>
 where
     F: FnMut(&mut Vec<String>) -> bool,
 {
+    crate::fs_guard::require_real_repo_file(path)?;
     let raw = std::fs::read_to_string(path)?;
     let mut doc: Value = serde_yaml_ng::from_str(&raw).map_err(|source| Error::Parse {
         path: path.to_path_buf(),

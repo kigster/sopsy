@@ -18,7 +18,7 @@ use crate::cli::{InitArgs, RecipientBreakGlassArgs, RecipientCommand};
 use crate::commands::keys;
 use crate::commands::recipient::{self, system_username};
 use crate::config::KeyPolicy;
-use crate::config::{CONFIG_FILE_NAME, Config, Recipient};
+use crate::config::{CHECKSUM_FILE_NAME, CONFIG_FILE_NAME, Config, Recipient};
 use crate::error::{Error, Result};
 use crate::hardware::{self, Availability, Store, StoreKind};
 use crate::sops::{self, FileType};
@@ -52,6 +52,7 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
         other => other,
     })?;
     guard_repo_root(ui, &cwd, &root, args)?;
+    refuse_linked_files(&root)?;
     ui.success(format!("Git repository: {}", root.display()));
 
     // 2. Install missing supporting tools (`sopsy deps`), then preflight the
@@ -559,6 +560,23 @@ fn render_sops_yaml(age_recipients: &str) -> String {
          \x20\x20- path_regex: '\\.encrypted$'\n\
          \x20\x20\x20\x20age: '{age_recipients}'\n"
     )
+}
+
+/// Every file `init` reads or writes in the repository, refused up front when
+/// one is a symlink, so no key is generated for a run that would stop there.
+fn refuse_linked_files(root: &Path) -> Result<()> {
+    for name in [
+        ".sops.yaml",
+        CONFIG_FILE_NAME,
+        CHECKSUM_FILE_NAME,
+        ".gitignore",
+        ".env",
+        ".env.example",
+        ".env.encrypted",
+    ] {
+        crate::fs_guard::require_real_repo_file(&root.join(name))?;
+    }
+    Ok(())
 }
 
 /// Read the plaintext to seed `.env.encrypted`: the existing `.env` if present,

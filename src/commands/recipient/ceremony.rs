@@ -164,6 +164,11 @@ fn portable_key_ceremony(
         )));
     }
 
+    // Refuse a re-key through a symlink before any key is generated.
+    if !no_updatekeys {
+        preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::Warn)?;
+    }
+
     // This flow blocks on an interactive confirmation. Fail fast — before any
     // key material touches disk — when we cannot prompt (and automation has not
     // opted in via SOPSY_ASSUME_YES).
@@ -263,7 +268,7 @@ fn portable_key_ceremony(
 
     // Register the recipient in both config files and re-wrap secrets, rolling
     // back atomically if the re-encryption fails (see `add`).
-    let snapshot = ConfigSnapshot::capture(&repo, &sops_config, LinkPolicy::from_ui(ui));
+    let snapshot = ConfigSnapshot::capture(&repo, &sops_config)?;
     config.recipients.push(Recipient {
         break_glass: kind == PortableKeyKind::BreakGlass,
         ..Recipient::new(&name, &keypair.public_key)
