@@ -387,6 +387,26 @@ fn overwrite_alone_still_refuses_an_ancestor_repo() {
 
 #[test]
 #[serial]
+fn ancestor_repo_refusal_names_the_flag_and_the_repository() {
+    let dir = TempDir::new().unwrap();
+    init_git_repo(dir.path());
+    let sub = dir.path().join("examples");
+    std::fs::create_dir(&sub).unwrap();
+
+    sopsy_in(&sub)
+        .args(["--non-interactive", "init", "--skip-deps"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "or pass --allow-ancestor-repo to use the repository at",
+        ))
+        .stderr(predicate::str::contains(
+            dir.path().file_name().unwrap().to_str().unwrap(),
+        ));
+}
+
+#[test]
+#[serial]
 fn allow_ancestor_repo_lets_init_run_in_a_subdirectory() {
     let dir = TempDir::new().unwrap();
     init_git_repo(dir.path());

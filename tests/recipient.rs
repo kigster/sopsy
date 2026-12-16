@@ -427,6 +427,43 @@ fn break_glass_non_interactive_without_optin_fails_before_writing() {
     restore_cwd(&original);
 }
 
+#[test]
+#[serial]
+fn existing_output_file_error_names_that_file_and_the_flag() {
+    let original = std::env::current_dir().unwrap();
+    let dir = TempDir::new().unwrap();
+    let (repo, key_a, _key_b) = setup_repo(dir.path());
+    set_age_key_file(Some(&key_a.file));
+    set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+
+    let out_prefix = repo.join("bg");
+    let private = with_suffix_test(&out_prefix, "private");
+    std::fs::write(&private, "KEEP\n").unwrap();
+
+    let err = recipient::run(
+        &test_ui(),
+        &RecipientCommand::BreakGlass(RecipientBreakGlassArgs {
+            output: out_prefix,
+            name: None,
+            overwrite: false,
+            no_updatekeys: false,
+        }),
+    )
+    .expect_err("an existing output file must be refused");
+    let message = err.to_string();
+    assert!(
+        message.contains(&format!(
+            "{} already exists (pass --overwrite to replace it)",
+            private.display()
+        )),
+        "got: {message}"
+    );
+    assert_eq!(std::fs::read_to_string(&private).unwrap(), "KEEP\n");
+
+    set_env("SOPSY_ASSUME_YES", None);
+    restore_cwd(&original);
+}
+
 // ---------------------------------------------------------------------------
 // `recipient ci` — portable CI decryption key (real age-keygen + sops).
 // ---------------------------------------------------------------------------
