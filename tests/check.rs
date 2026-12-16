@@ -630,7 +630,7 @@ fn a_tracked_plaintext_backup_fails() {
             "tracked file `config/app.yaml.2026-11-03.235007-2.bak` is a plaintext backup",
         ))
         .stdout(predicate::str::contains(
-            "git rm --cached config/app.yaml.2026-11-03.235007.bak",
+            "git rm --cached -- config/app.yaml.2026-11-03.235007.bak",
         ));
 }
 
@@ -660,4 +660,32 @@ fn a_tracked_bak_file_not_named_like_a_backup_passes() {
     commit_file(dir.path(), "docs/notes.bak", "old notes\n");
     commit_file(dir.path(), "docs/notes.2026-11-03.bak", "old notes\n");
     run_check(dir.path()).success();
+}
+
+/// Issue #91: git C-quotes non-ASCII paths unless asked for NUL-separated
+/// output, which hid a tracked `café…bak` backup and a `données.key` from
+/// the gate. `core.quotePath` is forced on, git's default, whatever the
+/// user's global config says.
+#[test]
+#[serial]
+fn tracked_non_ascii_secrets_fail() {
+    let dir = build_repo(FixtureOpts::default());
+    git(dir.path(), &["config", "core.quotePath", "true"]);
+    commit_file(
+        dir.path(),
+        "café.yaml.2026-11-03.235007.bak",
+        "password: hunter2\n",
+    );
+    commit_file(dir.path(), "données.key", "-----BEGIN PRIVATE KEY-----\n");
+    run_check(dir.path())
+        .failure()
+        .stdout(predicate::str::contains(
+            "tracked file `café.yaml.2026-11-03.235007.bak` is a plaintext backup",
+        ))
+        .stdout(predicate::str::contains(
+            "git rm --cached -- 'café.yaml.2026-11-03.235007.bak'",
+        ))
+        .stdout(predicate::str::contains(
+            "tracked file `données.key` looks like a plaintext secret",
+        ));
 }
