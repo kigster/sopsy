@@ -381,6 +381,24 @@ mod tests {
         assert_eq!(relative_display(repo, Path::new("/other/x")), "/other/x");
     }
 
+    /// Issue #100: `.gitignore` is committed, so editing it keeps its mode.
+    #[cfg(unix)]
+    #[test]
+    fn ensure_gitignored_keeps_the_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = assert_fs::TempDir::new().unwrap();
+        let gitignore = dir.path().join(".gitignore");
+        std::fs::write(&gitignore, ".env\n").unwrap();
+        std::fs::set_permissions(&gitignore, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(ensure_gitignored(dir.path(), "*.bak").unwrap());
+        let mode = std::fs::metadata(&gitignore).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+        assert_eq!(
+            std::fs::read_to_string(&gitignore).unwrap(),
+            ".env\n*.bak\n"
+        );
+    }
+
     /// Issue #95: the `.gitignore` sopsy edits must be a real file.
     #[cfg(unix)]
     #[test]

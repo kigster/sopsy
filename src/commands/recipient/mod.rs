@@ -919,6 +919,29 @@ mod tests {
         assert!(raw.contains("age1a") && raw.contains("age1b") && raw.contains("age1c"));
     }
 
+    /// Issue #100: `.sops.yaml` is committed, so editing it keeps its mode,
+    /// and a symlinked one is refused with its target untouched.
+    #[cfg(unix)]
+    #[test]
+    fn mutate_keeps_the_mode_and_refuses_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, path) = sops_yaml("creation_rules:\n  - path_regex: x\n    age: age1a\n");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(add_key_to_sops_yaml(&path, "age1b").unwrap(), 1);
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+
+        let shared = dir.path().join("shared.yaml");
+        std::fs::rename(&path, &shared).unwrap();
+        std::os::unix::fs::symlink("shared.yaml", &path).unwrap();
+        let before = std::fs::read(&shared).unwrap();
+        assert!(matches!(
+            add_key_to_sops_yaml(&path, "age1c"),
+            Err(Error::Symlink(_))
+        ));
+        assert_eq!(std::fs::read(&shared).unwrap(), before);
+    }
+
     #[test]
     fn mutate_reports_parse_errors() {
         let (_dir, path) = sops_yaml("creation_rules: [unterminated\n");

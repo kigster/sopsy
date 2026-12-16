@@ -719,6 +719,33 @@ mod tests {
         assert!(cfg.break_glass_recipient().is_none());
     }
 
+    /// Issue #100: `.sopsy.yml` and `.sopsy.sha` are committed, so a save
+    /// keeps their mode, and creates them with the mode `std::fs::write`
+    /// gives, never 0600.
+    #[cfg(unix)]
+    #[test]
+    fn save_keeps_each_files_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let mut cfg = Config::default();
+        cfg.recipients.push(Recipient::new("alice", "age1alice"));
+        let dir = assert_fs::TempDir::new().unwrap();
+        let path = cfg.save_to_dir(dir.path()).unwrap();
+        let sha = Config::checksum_path(&path);
+        let reference = dir.path().join("reference");
+        std::fs::write(&reference, "").unwrap();
+        assert_eq!(mode(&path), mode(&reference));
+        assert_eq!(mode(&sha), mode(&reference));
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::set_permissions(&sha, std::fs::Permissions::from_mode(0o640)).unwrap();
+        cfg.recipients.push(Recipient::new("bob", "age1bob"));
+        cfg.save(&path).unwrap();
+        assert_eq!(mode(&path), 0o644);
+        assert_eq!(mode(&sha), 0o640);
+        assert!(Config::load(&path).is_ok());
+    }
+
     /// Issue #95: sopsy works on real files only, its own metadata included.
     #[cfg(unix)]
     #[test]

@@ -283,6 +283,96 @@ mod tests {
         assert_eq!(err.to_string().lines().count(), 3, "{err}");
     }
 
+    /// The mode a file gets from `std::fs::write` in `dir`: what a new
+    /// committed file should get, whatever the umask.
+    fn default_mode(dir: &Path) -> u32 {
+        let probe = dir.join("probe-default-mode");
+        std::fs::write(&probe, "").unwrap();
+        let mode = file_mode(&probe);
+        std::fs::remove_file(probe).unwrap();
+        mode
+    }
+
+    fn file_mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// Issue #100: a link swapped in after the path was checked is refused at
+    /// the open, not written through, and named as a repository file.
+    #[test]
+    fn write_real_repo_file_refuses_a_link_made_after_the_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim.yml");
+        std::fs::write(&victim, "KEEP").unwrap();
+        let path = dir.path().join(".sopsy.yml");
+        require_real_repo_file(&path).unwrap();
+        symlink(&victim, &path).unwrap();
+        match write_real_repo_file(&path, "NEW") {
+            Err(Error::Symlink(refused)) => assert_eq!(refused.fix, SymlinkFix::ReplaceLink),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP");
+
+        let dangling = dir.path().join(".sopsy.sha");
+        symlink(dir.path().join("nowhere"), &dangling).unwrap();
+        assert!(matches!(
+            write_real_repo_file(&dangling, "NEW"),
+            Err(Error::Symlink(_))
+        ));
+        assert!(!dir.path().join("nowhere").exists());
+    }
+
+    /// Issue #100: committed files keep their mode, and a new one gets the
+    /// same mode `std::fs::write` would give it, never 0600.
+    #[test]
+    fn write_real_repo_file_keeps_each_files_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for mode in [0o644, 0o640, 0o664] {
+            let path = dir.path().join(format!("file-{mode:o}"));
+            std::fs::write(&path, "OLD CONTENT").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            write_real_repo_file(&path, "NEW").unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), b"NEW");
+            assert_eq!(file_mode(&path), mode, "{}", path.display());
+        }
+        let fresh = dir.path().join(".gitignore");
+        write_real_repo_file(&fresh, ".env\n").unwrap();
+        assert_eq!(file_mode(&fresh), default_mode(dir.path()));
+        assert_ne!(file_mode(&fresh), PRIVATE_MODE);
+    }
+
+    /// Issue #100: a link to a directory is named as a directory, not a file.
+    #[test]
+    fn a_link_to_a_directory_says_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("shared")).unwrap();
+        std::fs::write(dir.path().join("shared.yml"), "").unwrap();
+        symlink("shared", dir.path().join("config")).unwrap();
+        symlink("shared.yml", dir.path().join(".sopsy.yml")).unwrap();
+        let text = |link: &str| {
+            repo_link(dir.path(), &dir.path().join(link))
+                .unwrap()
+                .to_string()
+        };
+        let directory = text("config");
+        assert!(
+            directory.ends_with("replace the link with the directory it points at"),
+            "{directory}"
+        );
+        let file = text(".sopsy.yml");
+        assert!(
+            file.ends_with("replace the link with the file it points at"),
+            "{file}"
+        );
+        let refused = require_real_repo_file(&dir.path().join("config")).unwrap_err();
+        assert!(
+            refused.to_string().contains("the directory it points at"),
+            "{refused}"
+        );
+    }
+
     #[test]
     fn create_real_file_refuses_a_link_and_keeps_its_target() {
         use std::io::Write;

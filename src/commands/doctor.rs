@@ -450,6 +450,35 @@ mod tests {
         );
     }
 
+    /// Issue #100: the repaired `.sopsy.sha` keeps its mode, and a symlinked
+    /// one is reported, never written through.
+    #[cfg(unix)]
+    #[test]
+    fn checksum_repair_keeps_the_mode_and_refuses_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = assert_fs::TempDir::new().unwrap();
+        let mut cfg = Config::default();
+        cfg.recipients.push(Recipient::new("alice", "age1alice"));
+        let path = cfg.save_to_dir(dir.path()).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let sha_path = Config::checksum_path(&path);
+        let good = std::fs::read_to_string(&sha_path).unwrap();
+
+        std::fs::write(&sha_path, "0000\n").unwrap();
+        std::fs::set_permissions(&sha_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        checksum_check(&ui(), &path, &cfg, &raw);
+        assert_eq!(std::fs::read_to_string(&sha_path).unwrap(), good);
+        let mode = std::fs::metadata(&sha_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+
+        let shared = dir.path().join("shared.sha");
+        std::fs::remove_file(&sha_path).unwrap();
+        std::fs::write(&shared, "0000\n").unwrap();
+        std::os::unix::fs::symlink("shared.sha", &sha_path).unwrap();
+        checksum_check(&ui(), &path, &cfg, &raw);
+        assert_eq!(std::fs::read_to_string(&shared).unwrap(), "0000\n");
+    }
+
     #[test]
     fn recipient_checks_cover_all_branches() {
         // Empty recipients + no break-glass.
