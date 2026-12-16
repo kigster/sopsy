@@ -11,7 +11,7 @@ use std::process::Command as StdCommand;
 use assert_cmd::Command;
 use assert_fs::TempDir;
 
-/// NUL, two bytes that are never valid UTF-8 on their own, then `A\n`.
+/// NUL and SOH (valid UTF-8), then 0xFF and 0x80 (never valid UTF-8), then `A\n`.
 const BYTES: &[u8] = &[0x00, 0x01, 0xff, 0x80, 0x41, 0x0a];
 
 fn sopsy(dir: &Path) -> Command {
@@ -119,5 +119,26 @@ fn raw_sops_output_reaches_stdout_and_files_unchanged() {
         std::fs::read(dir.path().join("out.encrypted")).unwrap(),
         BYTES,
         "encrypt to a file"
+    );
+}
+
+/// `sopsy run` reads JSON from sops; output that is not UTF-8 is an error
+/// naming the file, never silently replaced.
+#[test]
+fn run_refuses_sops_output_that_is_not_utf8() {
+    let dir = TempDir::new().unwrap();
+    let fake = raw_bytes_sops(dir.path());
+    std::fs::write(dir.path().join(".env.encrypted"), "in\n").unwrap();
+
+    let out = sopsy(dir.path())
+        .env("SOPSY_SOPS_BIN", &fake)
+        .args(["run", "--", "true"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(".env.encrypted is not valid UTF-8"),
+        "{stderr}"
     );
 }

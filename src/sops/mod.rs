@@ -6,8 +6,12 @@
 //! ```text
 //! edit  -> EDITOR=<editor> sops <extra args> <file>
 //! encrypt -> sops --encrypt --input-type T --output-type T --in-place <file>
-//! decrypt -> sops --decrypt --input-type T --output-type T <file>   (bytes, untouched)
+//! encrypt -> sops --encrypt --input-type T --output-type T --filename-override O <file>
+//! decrypt -> sops --decrypt --input-type T --output-type T <file>
 //! ```
+//!
+//! Both stdout forms return sops's output as bytes, untouched: a `binary`
+//! payload need not be UTF-8. Only the text helpers convert, strictly.
 //!
 //! Re-keying after a `.sops.yaml` change (`sops updatekeys`) lives with the
 //! recipient commands in [`crate::commands::recipient`], which scans the repo
@@ -318,6 +322,8 @@ fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
 /// Decrypt `file` and return it as JSON, whatever its own format: what
 /// `sopsy run` reads its variables from. (sops's dotenv output writes a newline
 /// and a literal backslash-n the same way, so it cannot be decoded losslessly.)
+///
+/// Fails, rather than replacing bytes, if sops's output is not UTF-8.
 pub fn decrypt_as_json(file: &Path, file_type: FileType) -> Result<String> {
     let mut command = Command::new(sops_bin());
     crate::keystore::configure_sops_env(&mut command);
