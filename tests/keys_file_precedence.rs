@@ -10,12 +10,15 @@ use std::path::{Path, PathBuf};
 use assert_cmd::Command;
 use assert_fs::TempDir;
 
-/// A fake `sops` that reports the identity file it was given and nothing else.
+/// A fake `sops` that calls every file encrypted (`filestatus`, which sopsy
+/// asks before decrypting) and otherwise reports the identity file it was given.
 fn fake_sops(dir: &Path) -> PathBuf {
     let fake = dir.join("fake-sops");
     std::fs::write(
         &fake,
-        "#!/bin/sh\nprintf 'KEYFILE=%s\\n' \"${SOPS_AGE_KEY_FILE-<unset>}\"\n",
+        "#!/bin/sh\n\
+         if [ \"$1\" = filestatus ]; then echo '{\"encrypted\":true}'; exit 0; fi\n\
+         printf 'KEYFILE=%s\\n' \"${SOPS_AGE_KEY_FILE-<unset>}\"\n",
     )
     .unwrap();
     #[cfg(unix)]
