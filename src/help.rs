@@ -19,8 +19,6 @@
 //! Headings are re-cased even when color is disabled; ANSI codes are only
 //! emitted when `color` is `true` (see [`color_wanted`]).
 
-use std::io::IsTerminal;
-
 use owo_colors::{OwoColorize, Style};
 
 /// Which help section the line walker is currently inside.
@@ -34,13 +32,16 @@ enum Section {
     Examples,
 }
 
-/// Whether help output should be colorized: stdout must be a terminal, the
-/// `NO_COLOR` convention must be unset, and `--no-color` must not appear in
-/// argv (help renders during parsing, before the flag is formally parsed).
-pub fn color_wanted() -> bool {
-    std::io::stdout().is_terminal()
-        && std::env::var_os("NO_COLOR").is_none()
-        && !std::env::args().any(|arg| arg == "--no-color")
+/// Whether help written to a stream should be colorized. `stream_is_terminal`
+/// is the TTY state of the stream the help actually goes to (stdout for
+/// `--help`, stderr for bare `sopsy`). `--no-color` is read from argv, since
+/// help renders during parsing, before the flag is formally parsed.
+pub fn color_wanted(stream_is_terminal: bool) -> bool {
+    crate::ui::color_for_stream(
+        !std::env::args_os().any(|arg| arg == "--no-color"),
+        stream_is_terminal,
+        crate::ui::no_color_env(),
+    )
 }
 
 /// Re-case and colorize a plain clap help screen (see the module docs).
