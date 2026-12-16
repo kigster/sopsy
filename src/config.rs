@@ -713,4 +713,37 @@ mod tests {
         assert!(cfg.recipient("nobody").is_none());
         assert!(cfg.break_glass_recipient().is_none());
     }
+
+    /// Issue #95: sopsy works on real files only, its own metadata included.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_config_or_checksum_is_refused() {
+        use std::os::unix::fs::symlink;
+        let mut cfg = Config::default();
+        cfg.recipients.push(Recipient::new("alice", "age1alice"));
+
+        let dir = assert_fs::TempDir::new().unwrap();
+        cfg.save(dir.path().join("shared.yml")).unwrap();
+        let link = dir.path().join(CONFIG_FILE_NAME);
+        symlink("shared.yml", &link).unwrap();
+        let err = Config::load(&link).unwrap_err();
+        assert!(err.to_string().contains("is a symlink to"), "{err}");
+        assert!(Config::load_unverified(&link).is_err());
+        assert!(cfg.save(&link).is_err());
+
+        let dir = assert_fs::TempDir::new().unwrap();
+        let path = cfg.save_to_dir(dir.path()).unwrap();
+        let sha = Config::checksum_path(&path);
+        std::fs::rename(&sha, dir.path().join("shared.sha")).unwrap();
+        symlink("shared.sha", &sha).unwrap();
+        let before = std::fs::read(dir.path().join("shared.sha")).unwrap();
+        let err = Config::load(&path).unwrap_err();
+        assert!(err.to_string().contains("is a symlink to"), "{err}");
+        cfg.recipients.push(Recipient::new("bob", "age1bob"));
+        assert!(cfg.save(&path).is_err());
+        assert_eq!(
+            std::fs::read(dir.path().join("shared.sha")).unwrap(),
+            before
+        );
+    }
 }

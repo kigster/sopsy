@@ -378,4 +378,19 @@ mod tests {
         // Paths outside the repo are shown verbatim.
         assert_eq!(relative_display(repo, Path::new("/other/x")), "/other/x");
     }
+
+    /// Issue #95: the `.gitignore` sopsy edits must be a real file.
+    #[cfg(unix)]
+    #[test]
+    fn ensure_gitignored_refuses_a_symlinked_gitignore() {
+        let dir = assert_fs::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("shared-ignore"), ".env\n").unwrap();
+        std::os::unix::fs::symlink("shared-ignore", dir.path().join(".gitignore")).unwrap();
+        let err = ensure_gitignored(dir.path(), "*.bak").unwrap_err();
+        assert!(err.to_string().contains("is a symlink to"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("shared-ignore")).unwrap(),
+            ".env\n"
+        );
+    }
 }

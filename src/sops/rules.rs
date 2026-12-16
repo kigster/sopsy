@@ -503,4 +503,19 @@ mod tests {
         std::fs::write(dir.path().join(SOPS_CONFIG_FILE), "creation_rules: 3\n").unwrap();
         assert!(CreationRules::load(dir.path()).is_err());
     }
+
+    /// Issue #95: a symlinked `.sops.yaml` is refused, not followed.
+    #[cfg(unix)]
+    #[test]
+    fn load_refuses_a_symlinked_sops_yaml() {
+        let dir = assert_fs::TempDir::new().unwrap();
+        std::fs::write(
+            dir.path().join("shared.yaml"),
+            "creation_rules:\n  - path_regex: x\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("shared.yaml", dir.path().join(SOPS_CONFIG_FILE)).unwrap();
+        let err = CreationRules::load(dir.path()).unwrap_err();
+        assert!(err.to_string().contains("is a symlink to"), "{err}");
+    }
 }
