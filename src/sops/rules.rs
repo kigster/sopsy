@@ -66,8 +66,9 @@ impl CreationRules {
     }
 
     /// Why sopsy cannot follow these rules, or `None` when it can: there are
-    /// none, or a `path_regex` uses syntax beyond `^ $ . *` and `\` escapes,
-    /// which [`Self::covers`] would read as literals and so match nothing.
+    /// none, or a `path_regex` uses syntax beyond `^ $ . *`, the classes
+    /// `\d \w \s \D \W \S` and escaped punctuation, which [`Self::covers`]
+    /// would read as literals and so match nothing.
     pub(crate) fn unfollowable(&self) -> Option<String> {
         if self.rules.is_empty() {
             return Some(format!("{SOPS_CONFIG_FILE} has no creation rule"));
@@ -79,7 +80,7 @@ impl CreationRules {
             .map(|regex| {
                 format!(
                     "creation rule `{regex}` uses regex syntax sopsy cannot follow \
-                     (only `^ $ . *` and `\\` escapes)"
+                     (only `^ $ . *`, `\\d \\w \\s \\D \\W \\S` and `\\` before punctuation)"
                 )
             })
     }
@@ -106,13 +107,20 @@ impl CreationRules {
     }
 }
 
-/// Whether `pattern` uses a metacharacter [`regex_is_match`] does not support.
+/// Whether `pattern` uses a metacharacter [`regex_is_match`] does not support:
+/// grouping, alternation, sets, counted or `+`/`?` repetition, or an escaped
+/// letter or digit other than a supported class (`\b`, `\A`, `\pL`, `\1`,
+/// `\t`, …), which the matcher would read as a literal.
 fn uses_unsupported_syntax(pattern: &str) -> bool {
     let mut chars = pattern.chars();
     while let Some(c) = chars.next() {
         match c {
             '\\' => {
-                chars.next();
+                if chars.next().is_some_and(|escaped| {
+                    escaped.is_ascii_alphanumeric() && Class::of(escaped).is_none()
+                }) {
+                    return true;
+                }
             }
             '(' | ')' | '|' | '[' | ']' | '{' | '}' | '+' | '?' => return true,
             _ => {}
@@ -121,13 +129,82 @@ fn uses_unsupported_syntax(pattern: &str) -> bool {
     false
 }
 
+/// A character class written as a `\` escape, with Go RE2's ASCII meaning
+/// (sops is written in Go): <https://pkg.go.dev/regexp/syntax>.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Class {
+    /// `\d`: `[0-9]`.
+    Digit,
+    /// `\w`: `[0-9A-Za-z_]`.
+    Word,
+    /// `\s`: `[\t\n\f\r ]`.
+    Space,
+}
+
+impl Class {
+    /// The class `\<letter>` names and whether it is negated (`\D`, `\W`,
+    /// `\S`), or `None` when `letter` names no supported class.
+    fn of(letter: char) -> Option<(Self, bool)> {
+        let class = match letter.to_ascii_lowercase() {
+            'd' => Self::Digit,
+            'w' => Self::Word,
+            's' => Self::Space,
+            _ => return None,
+        };
+        Some((class, letter.is_ascii_uppercase()))
+    }
+
+    fn contains(self, c: char) -> bool {
+        match self {
+            Self::Digit => c.is_ascii_digit(),
+            Self::Word => c.is_ascii_alphanumeric() || c == '_',
+            Self::Space => matches!(c, '\t' | '\n' | '\x0C' | '\r' | ' '),
+        }
+    }
+}
+
+/// One single-character element of a pattern.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Atom {
+    /// `.`: any character.
+    Any,
+    /// A plain or `\`-escaped character, matched as itself.
+    Literal(char),
+    /// `\d \w \s`, or their negations when the flag is set.
+    Class(Class, bool),
+}
+
+impl Atom {
+    /// The atom at the start of a non-empty `pat`, and how many pattern
+    /// characters it spans. A trailing lone `\` is a literal backslash.
+    fn parse(pat: &[char]) -> (Self, usize) {
+        match pat {
+            ['\\', escaped, ..] => match Class::of(*escaped) {
+                Some((class, negated)) => (Self::Class(class, negated), 2),
+                None => (Self::Literal(*escaped), 2),
+            },
+            ['.', ..] => (Self::Any, 1),
+            [c, ..] => (Self::Literal(*c), 1),
+            [] => unreachable!("Atom::parse needs a non-empty pattern"),
+        }
+    }
+
+    fn matches(self, c: char) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Literal(literal) => c == literal,
+            Self::Class(class, negated) => class.contains(c) != negated,
+        }
+    }
+}
+
 /// Report whether `pattern` matches anywhere in `text`.
 ///
 /// A compact, dependency-free regex matcher (the classic Kernighan/Pike
-/// algorithm extended with `\` escapes) supporting `^`, `$`, `.`, `*`, and
-/// escaped literals (e.g. `\.`). This covers the path regexes sops creation
-/// rules use in practice (`.*`, `\.encrypted$`, `\.env\.encrypted$`) without a
-/// regex dependency.
+/// algorithm extended with `\` escapes) supporting `^`, `$`, `.`, `*`, the
+/// classes `\d \w \s \D \W \S`, and escaped literals (e.g. `\.`). This
+/// covers the path regexes sops creation rules use in practice (`.*`,
+/// `\.encrypted$`, `^env\d/`) without a regex dependency.
 fn regex_is_match(pattern: &str, text: &str) -> bool {
     let pat: Vec<char> = pattern.chars().collect();
     let txt: Vec<char> = text.chars().collect();
@@ -148,36 +225,31 @@ fn regex_is_match(pattern: &str, text: &str) -> bool {
 
 /// Does `pat` match at the beginning of `txt`?
 fn match_here(pat: &[char], txt: &[char]) -> bool {
-    match pat.first() {
-        None => true,
-        Some('\\') if pat.len() >= 2 => {
-            let lit = pat[1];
-            if pat.get(2) == Some(&'*') {
-                return match_star(lit, false, &pat[3..], txt);
-            }
-            match txt.first() {
-                Some(&c) if c == lit => match_here(&pat[2..], &txt[1..]),
-                _ => false,
-            }
-        }
-        Some(&c) if pat.get(1) == Some(&'*') => match_star(c, c == '.', &pat[2..], txt),
-        Some('$') if pat.len() == 1 => txt.is_empty(),
-        Some(&c) => match txt.first() {
-            Some(&t) if c == '.' || c == t => match_here(&pat[1..], &txt[1..]),
-            _ => false,
-        },
+    if pat.is_empty() {
+        return true;
+    }
+    if pat == ['$'] {
+        return txt.is_empty();
+    }
+    let (atom, width) = Atom::parse(pat);
+    if pat.get(width) == Some(&'*') {
+        return match_star(atom, &pat[width + 1..], txt);
+    }
+    match txt.first() {
+        Some(&c) if atom.matches(c) => match_here(&pat[width..], &txt[1..]),
+        _ => false,
     }
 }
 
-/// Match zero or more of `c` (or any char when `any` is set), then `pat`.
-fn match_star(c: char, any: bool, pat: &[char], txt: &[char]) -> bool {
+/// Match zero or more characters `atom` matches, then `pat`.
+fn match_star(atom: Atom, pat: &[char], txt: &[char]) -> bool {
     let mut rest: &[char] = txt;
     loop {
         if match_here(pat, rest) {
             return true;
         }
         match rest.first() {
-            Some(&t) if any || t == c => rest = &rest[1..],
+            Some(&t) if atom.matches(t) => rest = &rest[1..],
             _ => return false,
         }
     }
@@ -272,6 +344,56 @@ mod tests {
         }
         let empty = CreationRules::parse("creation_rules: []\n").unwrap();
         assert!(empty.unfollowable().is_some());
+    }
+
+    /// Issue #77: `\d`, `\w` and `\s` are the classes they name (Go RE2's
+    /// ASCII definitions), not the letters d, w and s.
+    #[test]
+    fn escape_classes_match_what_they_name() {
+        assert!(regex_is_match(r"^env\d/", "env1/app.env.encrypted"));
+        assert!(!regex_is_match(r"^env\d/", "envd/app.env.encrypted"));
+        assert!(regex_is_match(r"^\w\w*\.encrypted$", "app_2.encrypted"));
+        assert!(!regex_is_match(r"^\w\w*\.encrypted$", "a-b.encrypted"));
+        assert!(regex_is_match(r"a\sb", "a b"));
+        assert!(regex_is_match(r"a\sb", "a\tb"));
+        assert!(!regex_is_match(r"a\sb", "asb"));
+        assert!(regex_is_match(r"^\D\W\S$", "x-y"));
+        assert!(!regex_is_match(r"^\D$", "7"));
+        assert!(!regex_is_match(r"^\W$", "_"));
+        assert!(!regex_is_match(r"^\S$", " "));
+        // A class repeats under `*` like any other atom.
+        assert!(regex_is_match(r"^v\d*\.encrypted$", "v2026.encrypted"));
+        assert!(!regex_is_match(r"^v\d*\.encrypted$", "vX.encrypted"));
+    }
+
+    /// Issue #77: a rule with `\d` selects the files sops would re-key.
+    #[test]
+    fn a_digit_class_rule_selects_its_files() {
+        let rules =
+            CreationRules::parse("creation_rules:\n  - path_regex: '^env\\d/.*\\.encrypted$'\n")
+                .unwrap();
+        assert_eq!(rules.unfollowable(), None);
+        let paths = ["env1/app.env.encrypted", "envd/app.env.encrypted"]
+            .map(PathBuf::from)
+            .to_vec();
+        assert_eq!(
+            rules.covered_artifacts(paths),
+            vec![PathBuf::from("env1/app.env.encrypted")]
+        );
+    }
+
+    /// Issue #77: any other escaped letter or digit (`\b`, `\A`, `\pL`,
+    /// `\1`) is syntax the matcher would read as a literal, so it makes the
+    /// rules unfollowable.
+    #[test]
+    fn other_letter_escapes_make_the_rules_unfollowable() {
+        for unsupported in [r"\bprod\.encrypted$", r"\Asecrets/", r"\pL", r"a\1"] {
+            let rules = CreationRules::parse(&format!(
+                "creation_rules:\n  - path_regex: '{unsupported}'\n"
+            ))
+            .unwrap();
+            assert!(rules.unfollowable().is_some(), "{unsupported}");
+        }
     }
 
     #[test]
