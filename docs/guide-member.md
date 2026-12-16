@@ -163,7 +163,7 @@ Always run the same gate CI will run:
 sopsy check
 ```
 
-It verifies, among other things, that `.env` isn't tracked, that every encrypted file is genuinely encrypted, and that a break-glass key exists. A non-zero exit means **do not commit** until it's green. See the [CI gate diagram in the README](../README.md#sopsy-check) for the full list of the seven invariants.
+It verifies, among other things, that `.env` isn't tracked, that every encrypted file is genuinely encrypted, and that a break-glass key exists. A non-zero exit means **do not commit** until it's green. See the [CI gate diagram in the README](../README.md#sopsy-check) for the full list of the eight invariants.
 
 > [!TIP]
 >
