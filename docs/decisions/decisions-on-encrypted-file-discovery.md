@@ -70,10 +70,10 @@ Issues #95 and #99.
 - Hard links are real files: commands accept them, and discovery skips a file with more than one link, with a note.
 - The rule covers files in the repository. A file outside it that only the user controls may be a symlink:
   - the per-user age keys file: dotfile managers link it, and it holds only non-secret hardware handles;
-  - a `.sops.yaml` above the git root, or any `.sops.yaml` outside a repository, such as a dotfile manager's `~/.sops.yaml`.
-- The git root that decides is that of the file being worked on, and also that of the working directory. A symlinked `.sops.yaml` sops would read is refused when it lies at or below either root:
-  - the file's own repository, because the rule protects the repository being worked on, and a path argument can name a file in another repository than the one you stand in;
-  - the working directory's repository, because sops finds `.sops.yaml` from there: a link in the repository you stand in is a repository file a pull request can plant, whichever file you name.
-- Each root is looked up (`git rev-parse --show-toplevel`) only when the config found is a symlink, so an ordinary run costs no git call. When git cannot tell (a broken repository, git missing), the link is refused rather than followed.
+  - a `.sops.yaml` outside every repository, such as a dotfile manager's `~/.sops.yaml` above the project.
+- Whether a symlinked `.sops.yaml` sops would read lies in a repository is asked of its own directory (`git rev-parse --show-toplevel`), not of the file worked on or the working directory. Those resolve to the nearest repository, so a link committed in an outer repository would be followed from a nested clone or a submodule. Any repository holding the link refuses it.
+- When git cannot tell, the link is refused rather than followed: git fails for another reason than "not a git repository" (git missing, an unsafe repository), or says "not a git repository" while a `.git` file or directory sits at or above the link (a gitfile pointing nowhere, a broken `.git`).
+- A home directory that is itself a git repository (a `~/.git` for dotfiles) refuses a symlinked `~/.sops.yaml`: the link is in a repository.
+- git is asked only when the config found is a symlink, so an ordinary run costs no git call.
 - One module enforces the rule: `fs_guard` (`require_real_file`, `require_real_repo_file`, `create_real_file`). `sops::refuse_linked_config` applies it to the `.sops.yaml` sops reads.
 - Pinned by `tests/real_files.rs` and by `a_tracked_symlinked_encrypted_file_makes_recipient_add_refuse_and_check_fail` in `tests/recipient.rs`.
