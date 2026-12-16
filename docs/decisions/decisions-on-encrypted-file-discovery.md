@@ -57,6 +57,7 @@ Issue #95.
   - a command's file argument: `encrypt`, `decrypt`, `edit`, `set`, `unset`, `run`, `rotate-data-key FILE`;
   - an `-o`/`-w` destination, so no plaintext or ciphertext and no backup lands through a link;
   - the repository's own files: `.sopsy.yml`, `.sopsy.sha`, `.sops.yaml`, and the `.gitignore` sopsy edits (`init` checks them all before it generates a key);
+  - the `.sops.yaml` sops would read, found as sops finds it (the working directory, then each one above), before every sops run, decrypt included, since sops reads its `stores:` settings every time; `sops::command` builds every such run;
   - every encrypted file discovery meets, tracked or not, and every symlinked directory a glob names.
 - The error says what to do: "use `X` itself" for an argument or destination, "replace the link with the file it points at" for a file sopsy finds by name, and "remove the link" when the link leads to nothing. Several links are one error, one line each.
 - A symlink refusal is never downgraded to a warning, a default or a fallback, and `-y` does not accept it.
