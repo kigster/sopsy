@@ -340,7 +340,8 @@ Examples:
     mut_arg("new_slot", |a| a.display_order(11)),
     mut_arg("yubikey_slot", |a| a.display_order(11)),
     mut_arg("skip_deps", |a| a.display_order(98)),
-    mut_arg("force", |a| a.display_order(12)),
+    mut_arg("overwrite", |a| a.display_order(12)),
+    mut_arg("allow_ancestor_repo", |a| a.display_order(13)),
 )]
 #[command(after_long_help = INIT_EXAMPLES)]
 pub struct InitArgs {
@@ -399,9 +400,15 @@ pub struct InitArgs {
     #[arg(long)]
     pub skip_deps: bool,
 
-    /// Proceed even if some doctor checks fail.
+    /// Replace an existing `.sops.yaml`, recreate `.env.encrypted`, and reset
+    /// `encrypted_globs` in `.sopsy.yml`.
     #[arg(long)]
-    pub force: bool,
+    pub overwrite: bool,
+
+    /// Proceed when the nearest git repository is a parent directory (for
+    /// example `$HOME`) rather than the current one.
+    #[arg(long)]
+    pub allow_ancestor_repo: bool,
 }
 
 /// Arguments for `sopsy edit`.
@@ -548,7 +555,7 @@ pub struct ApproveArgs {
 
     /// Approve even if a join request is older than the configured window.
     #[arg(long)]
-    pub force: bool,
+    pub allow_expired: bool,
 
     /// Skip running `sops updatekeys` after editing `.sops.yaml`.
     #[arg(long)]
@@ -731,7 +738,7 @@ pub struct RecipientBreakGlassArgs {
 
     /// Overwrite the `<output>.private` / `<output>.public` files if they exist.
     #[arg(long)]
-    pub force: bool,
+    pub overwrite: bool,
 
     /// Skip running `sops updatekeys` after editing `.sops.yaml`.
     #[arg(long)]
@@ -753,7 +760,7 @@ pub struct RecipientCiArgs {
 
     /// Overwrite the `<output>.private` / `<output>.public` files if they exist.
     #[arg(long)]
-    pub force: bool,
+    pub overwrite: bool,
 
     /// Skip running `sops updatekeys` after editing `.sops.yaml`.
     #[arg(long)]
@@ -866,7 +873,8 @@ mod tests {
         // clap always lists its default `Options:` group first.
         let order = [
             "Options:",
-            "--force",
+            "--overwrite",
+            "--allow-ancestor-repo",
             "Repository options",
             "--allow-stores",
             "--no-emergency-keys",

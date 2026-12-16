@@ -6,7 +6,7 @@
 //! SOPS-ready: `.sops.yaml` (creation rules), `.env.example`, an encrypted
 //! `.env.encrypted`, `.gitignore` safety rules, and sopsy's own `.sopsy.yml`.
 //!
-//! Every step is idempotent: existing files are preserved unless `--force` is
+//! Every step is idempotent: existing files are preserved unless `--overwrite` is
 //! given, so re-running `init` is always safe.
 
 use std::ffi::OsString;
@@ -64,7 +64,7 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     sops::ensure_available()?;
     ui.success("Found `sops`.");
     let sops_yaml = root.join(".sops.yaml");
-    if sops_yaml.exists() && !args.force {
+    if sops_yaml.exists() && !args.overwrite {
         check_existing_sops_yaml(&sops_yaml)?;
     }
 
@@ -88,9 +88,11 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
 
     // 5. `.sops.yaml` creation rules. An existing one keeps its rules and
     //    recipients, and gains the admin's key so the admin can decrypt.
-    if sops_yaml.exists() && !args.force {
+    if sops_yaml.exists() && !args.overwrite {
         if recipient::add_key_to_sops_yaml(&sops_yaml, &recipient.public_key)? > 0 {
-            ui.success("Added your key to the existing .sops.yaml (pass --force to replace it).");
+            ui.success(
+                "Added your key to the existing .sops.yaml (pass --overwrite to replace it).",
+            );
         } else {
             ui.info(".sops.yaml already lists your key; keeping it.");
         }
@@ -146,8 +148,10 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     //    `!*.encrypted` un-ignores that path, so a leak there would be
     //    committable). The ciphertext is written only on success.
     let env_encrypted = root.join(".env.encrypted");
-    if env_encrypted.exists() && !args.force {
-        ui.info(".env.encrypted already present; leaving it untouched (pass --force to recreate).");
+    if env_encrypted.exists() && !args.overwrite {
+        ui.info(
+            ".env.encrypted already present; leaving it untouched (pass --overwrite to recreate).",
+        );
     } else {
         let seed = read_seed(&root)?;
         // NamedTempFile is created 0600 in the system temp dir (outside the repo)
@@ -162,11 +166,11 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
         ui.success("Encrypted .env.encrypted.");
     }
 
-    // 9. Record sopsy's own state in `.sopsy.yml`. A re-run without --force
+    // 9. Record sopsy's own state in `.sopsy.yml`. A re-run without --overwrite
     //    keeps the globs an existing file selects (a legacy file without the
     //    key gets the legacy layout's), so files it managed stay managed.
     let encrypted_globs = match Config::load_from_dir(&root) {
-        Ok(existing) if !args.force => existing.encrypted_globs,
+        Ok(existing) if !args.overwrite => existing.encrypted_globs,
         _ => Config::default().encrypted_globs,
     };
     let config = Config {
@@ -230,7 +234,7 @@ fn maybe_setup_break_glass(ui: &Ui, root: &Path, args: &InitArgs) -> Result<bool
     let break_glass_args = RecipientBreakGlassArgs {
         output: root.join("break-glass"),
         name: None,
-        force: false,
+        overwrite: false,
         no_updatekeys: false,
     };
     crate::commands::recipient::run(ui, &RecipientCommand::BreakGlass(break_glass_args))?;
@@ -249,7 +253,7 @@ fn maybe_setup_break_glass(ui: &Ui, root: &Path, args: &InitArgs) -> Result<bool
 /// upward and finds the nearest enclosing repo — which can be your entire `$HOME`.
 /// sopsy would then write `.sops.yaml`/`.sopsy.yml` there and try to scan it.
 /// When the resolved root is not the current directory, warn (loudly if it is
-/// `$HOME`) and require confirmation (or `--force`).
+/// `$HOME`) and require confirmation (or `--allow-ancestor-repo`).
 /// Refuse an existing `.sops.yaml` that lists anything but age public keys:
 /// `sops` would reject it only after a key had been generated for it.
 fn check_existing_sops_yaml(path: &Path) -> Result<()> {
@@ -263,7 +267,7 @@ fn check_existing_sops_yaml(path: &Path) -> Result<()> {
         return Ok(());
     }
     Err(Error::Validation(format!(
-        "{} lists {}, which {} not an age public key; fix the file, or pass --force to replace it",
+        "{} lists {}, which {} not an age public key; fix the file, or pass --overwrite to replace it",
         path.display(),
         bad.join(", "),
         if bad.len() == 1 { "is" } else { "are" }
@@ -288,12 +292,12 @@ fn guard_repo_root(ui: &Ui, cwd: &Path, root: &Path, args: &InitArgs) -> Result<
     }
     ui.warn("If you meant to start a new repo here, run `git init` in this directory first.");
 
-    let proceed = if args.force {
+    let proceed = if args.allow_ancestor_repo {
         true
     } else if ui.is_interactive() {
         ui.confirm(
             &format!("Initialise sopsy in {} anyway?", root.display()),
-            "--force",
+            "--allow-ancestor-repo",
             false,
         )?
     } else {
@@ -926,7 +930,7 @@ mod tests {
             &Ui::new(false, false, false),
             &sub,
             dir.path(),
-            &init_args(&["--force"]),
+            &init_args(&["--allow-ancestor-repo"]),
         )
         .unwrap();
         assert!(guard_repo_root(&Ui::new(false, false, false), &sub, dir.path(), &args).is_err());

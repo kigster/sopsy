@@ -77,7 +77,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
             &member.name,
             member.requested_at.as_deref(),
             ttl,
-            args.force,
+            args.allow_expired,
             interactive,
         )? {
             continue;
@@ -217,13 +217,13 @@ fn resolve_candidates(
 
 /// Log a request's age and decide whether to proceed with it. Returns `Ok(false)`
 /// only in interactive mode for a stale request (it is skipped); in strict mode a
-/// stale request without `--force` is a hard error.
+/// stale request without `--allow-expired` is a hard error.
 fn check_freshness(
     ui: &Ui,
     name: &str,
     requested_at: Option<&str>,
     ttl: Duration,
-    force: bool,
+    allow_expired: bool,
     interactive: bool,
 ) -> Result<bool> {
     let Some(requested_at) = requested_at else {
@@ -239,22 +239,22 @@ fn check_freshness(
                 "`{name}` requested {} ago",
                 humantime::format_duration(Duration::from_secs(age.as_secs()))
             ));
-            if age > ttl && !force {
+            if age > ttl && !allow_expired {
                 if interactive {
                     ui.warn(format!(
-                        "`{name}` request is stale; skipping (pass --force to approve stale requests)"
+                        "`{name}` request is stale; skipping (pass --allow-expired to approve stale requests)"
                     ));
                     return Ok(false);
                 }
                 return Err(Error::Validation(format!(
                     "`{name}`'s request is older than the allowed window ({}); ask them to re-run \
-                     `sopsy join`, or pass --force to approve anyway",
+                     `sopsy join`, or pass --allow-expired to approve anyway",
                     humantime::format_duration(ttl)
                 )));
             }
             if age > ttl {
                 ui.warn(format!(
-                    "`{name}` request is stale, but --force was given; approving anyway"
+                    "`{name}` request is stale, but --allow-expired was given; approving anyway"
                 ));
             }
         }

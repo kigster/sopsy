@@ -267,7 +267,7 @@ fn break_glass_generates_registers_and_deletes_local_files() {
         &RecipientCommand::BreakGlass(RecipientBreakGlassArgs {
             output: out_prefix.clone(),
             name: None,
-            force: false,
+            overwrite: false,
             no_updatekeys: false,
         }),
     )
@@ -311,7 +311,7 @@ fn break_glass_generates_registers_and_deletes_local_files() {
 
 /// Review of #102: the public half is a destination too. A symlink there is
 /// refused before any key is written, never written through, and the link
-/// itself is left alone, even with `--force`.
+/// itself is left alone, even with `--overwrite`.
 #[cfg(unix)]
 #[test]
 #[serial]
@@ -333,7 +333,7 @@ fn ci_ceremony_refuses_a_symlinked_public_half() {
         &RecipientCommand::Ci(RecipientCiArgs {
             output: out_prefix.clone(),
             name: None,
-            force: true,
+            overwrite: true,
             no_updatekeys: false,
         }),
     );
@@ -377,7 +377,7 @@ fn break_glass_leaves_no_private_key_when_the_public_half_cannot_be_written() {
         &RecipientCommand::BreakGlass(RecipientBreakGlassArgs {
             output: out_prefix.clone(),
             name: None,
-            force: true,
+            overwrite: true,
             no_updatekeys: false,
         }),
     );
@@ -411,7 +411,7 @@ fn break_glass_non_interactive_without_optin_fails_before_writing() {
         &RecipientCommand::BreakGlass(RecipientBreakGlassArgs {
             output: out_prefix.clone(),
             name: None,
-            force: false,
+            overwrite: false,
             no_updatekeys: false,
         }),
     )
@@ -523,7 +523,7 @@ fn ci_ceremony_generates_registers_and_deletes_local_files() {
         &RecipientCommand::Ci(RecipientCiArgs {
             output: out_prefix.clone(),
             name: None,
-            force: false,
+            overwrite: false,
             no_updatekeys: false,
         }),
     )
@@ -580,7 +580,7 @@ fn ci_non_interactive_without_optin_fails_before_writing() {
         &RecipientCommand::Ci(RecipientCiArgs {
             output: out_prefix.clone(),
             name: None,
-            force: false,
+            overwrite: false,
             no_updatekeys: false,
         }),
     )
@@ -959,7 +959,7 @@ fn approve_proceeds_without_timestamp_and_warns_on_no_age_rule() {
             &test_ui(),
             &ApproveArgs {
                 names: vec!["bob".into()],
-                force: false,
+                allow_expired: false,
                 no_updatekeys: false,
             },
         )
@@ -985,7 +985,7 @@ fn approve_handles_unparseable_and_future_timestamps() {
             &test_ui(),
             &ApproveArgs {
                 names: vec!["bob".into()],
-                force: false,
+                allow_expired: false,
                 no_updatekeys: false,
             },
         )
@@ -1014,7 +1014,7 @@ fn approve_handles_unparseable_and_future_timestamps() {
             &test_ui(),
             &ApproveArgs {
                 names: vec!["bob".into()],
-                force: false,
+                allow_expired: false,
                 no_updatekeys: false,
             },
         )
@@ -1025,7 +1025,7 @@ fn approve_handles_unparseable_and_future_timestamps() {
 
 #[test]
 #[serial]
-fn approve_stale_request_with_force_proceeds() {
+fn approve_stale_request_with_allow_expired_proceeds() {
     with_repo(|dir| {
         set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
         flow_repo(
@@ -1039,11 +1039,11 @@ fn approve_stale_request_with_force_proceeds() {
             &test_ui(),
             &ApproveArgs {
                 names: vec!["bob".into()],
-                force: true,
+                allow_expired: true,
                 no_updatekeys: false,
             },
         )
-        .expect("--force should approve a stale request");
+        .expect("--allow-expired should approve a stale request");
         assert_eq!(
             Config::load_from_dir(dir)
                 .unwrap()
@@ -1070,7 +1070,7 @@ fn approve_non_interactive_without_optin_errors_at_vouch() {
             &test_ui(),
             &ApproveArgs {
                 names: vec!["bob".into()],
-                force: false,
+                allow_expired: false,
                 no_updatekeys: false,
             },
         )
@@ -1193,7 +1193,7 @@ fn approve_rolls_back_when_reencryption_fails() {
         &test_ui(),
         &ApproveArgs {
             names: vec!["bob".into()],
-            force: false,
+            allow_expired: false,
             no_updatekeys: false,
         },
     )
@@ -1322,7 +1322,7 @@ fn approve_activates_pending_member_and_rekeys() {
         &test_ui(),
         &ApproveArgs {
             names: vec!["bob".into()],
-            force: false,
+            allow_expired: false,
             no_updatekeys: false,
         },
     )
@@ -1405,7 +1405,7 @@ fn approve_bob() -> sopsy::error::Result<()> {
         &test_ui(),
         &ApproveArgs {
             names: vec!["bob".into()],
-            force: false,
+            allow_expired: false,
             no_updatekeys: false,
         },
     )
@@ -1508,7 +1508,7 @@ fn approve_rejects_stale_request() {
             &test_ui(),
             &ApproveArgs {
                 names: vec!["bob".into()],
-                force: false,
+                allow_expired: false,
                 no_updatekeys: false,
             },
         )
@@ -1529,7 +1529,7 @@ fn approve_unknown_and_already_active_error() {
             &test_ui(),
             &ApproveArgs {
                 names: vec!["ghost".into()],
-                force: false,
+                allow_expired: false,
                 no_updatekeys: false,
             },
         )
@@ -1541,7 +1541,7 @@ fn approve_unknown_and_already_active_error() {
             &test_ui(),
             &ApproveArgs {
                 names: vec!["alice".into()],
-                force: false,
+                allow_expired: false,
                 no_updatekeys: false,
             },
         )
@@ -1564,7 +1564,7 @@ fn approve_batch_marks_all_named_members_active() {
             &test_ui(),
             &ApproveArgs {
                 names: vec!["bob".into(), "colin".into()],
-                force: false,
+                allow_expired: false,
                 no_updatekeys: true,
             },
         )
@@ -1590,7 +1590,7 @@ fn approve_interactive_approves_every_pending_member() {
             &test_ui(),
             &ApproveArgs {
                 names: vec![],
-                force: false,
+                allow_expired: false,
                 no_updatekeys: true,
             },
         )
@@ -1606,7 +1606,7 @@ fn approve_interactive_approves_every_pending_member() {
 #[serial]
 fn approve_interactive_skips_stale_and_errors_when_nothing_approved() {
     with_repo(|dir| {
-        // bob's request is far older than the 1h window; with no --force the
+        // bob's request is far older than the 1h window; with no --allow-expired the
         // interactive walk skips him, leaving nothing to approve.
         let sopsy = "recipients:\n  - name: alice\n    public_key: age1alice\n  \
             - name: bob\n    public_key: age1bob\n    state: pending\n    \
@@ -1616,7 +1616,7 @@ fn approve_interactive_skips_stale_and_errors_when_nothing_approved() {
             &test_ui(),
             &ApproveArgs {
                 names: vec![],
-                force: false,
+                allow_expired: false,
                 no_updatekeys: true,
             },
         )
@@ -1643,7 +1643,7 @@ fn approve_deduplicates_repeated_names() {
             &test_ui(),
             &ApproveArgs {
                 names: vec!["bob".into(), "bob".into()],
-                force: false,
+                allow_expired: false,
                 no_updatekeys: true,
             },
         )
@@ -1690,7 +1690,7 @@ fn join_then_batch_approve_handles_multiword_names() {
             &test_ui(),
             &ApproveArgs {
                 names: vec!["Konstantin Gredeskoul".into(), "Colin Powell".into()],
-                force: false,
+                allow_expired: false,
                 no_updatekeys: true,
             },
         )
@@ -1766,7 +1766,7 @@ fn approve_records_approver_provenance() {
             &test_ui(),
             &ApproveArgs {
                 names: vec!["bob".into()],
-                force: false,
+                allow_expired: false,
                 no_updatekeys: true,
             },
         )
@@ -1857,7 +1857,7 @@ fn approve_with_no_pending_members_errors() {
             &test_ui(),
             &ApproveArgs {
                 names: vec![],
-                force: false,
+                allow_expired: false,
                 no_updatekeys: true,
             },
         )

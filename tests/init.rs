@@ -367,12 +367,90 @@ fn init_rescues_encrypted_artifacts_in_legacy_gitignore() {
 }
 
 // ----------------------------------------------------------------------------
+// The two init flags are independent
+// ----------------------------------------------------------------------------
+
+#[test]
+#[serial]
+fn overwrite_alone_still_refuses_an_ancestor_repo() {
+    let dir = TempDir::new().unwrap();
+    init_git_repo(dir.path());
+    let sub = dir.path().join("examples");
+    std::fs::create_dir(&sub).unwrap();
+
+    sopsy_in(&sub)
+        .args(["--non-interactive", "init", "--overwrite", "--skip-deps"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("run `git init` here first"));
+}
+
+#[test]
+#[serial]
+fn allow_ancestor_repo_lets_init_run_in_a_subdirectory() {
+    let dir = TempDir::new().unwrap();
+    init_git_repo(dir.path());
+    let (public_key, _key_file) = generate_age_key(dir.path());
+    let sub = dir.path().join("examples");
+    std::fs::create_dir(&sub).unwrap();
+
+    sopsy_in(&sub)
+        .args([
+            "--non-interactive",
+            "init",
+            "--allow-ancestor-repo",
+            "--allow-stores",
+            "any",
+            "--no-generate",
+            "--public-key",
+            public_key.as_str(),
+        ])
+        .assert()
+        .success();
+    assert!(dir.path().join(".sops.yaml").exists());
+}
+
+#[test]
+#[serial]
+fn allow_ancestor_repo_alone_still_refuses_to_overwrite() {
+    let dir = TempDir::new().unwrap();
+    init_git_repo(dir.path());
+    let (public_key, _key_file) = generate_age_key(dir.path());
+    let args = [
+        "--non-interactive",
+        "init",
+        "--allow-stores",
+        "any",
+        "--no-generate",
+        "--public-key",
+        public_key.as_str(),
+    ];
+    sopsy_in(dir.path()).args(args).assert().success();
+
+    let sops_yaml = dir.path().join(".sops.yaml");
+    let original = std::fs::read_to_string(&sops_yaml).unwrap();
+    std::fs::write(&sops_yaml, format!("{original}# SENTINEL\n")).unwrap();
+
+    sopsy_in(dir.path())
+        .args(args)
+        .arg("--allow-ancestor-repo")
+        .assert()
+        .success();
+    assert!(
+        std::fs::read_to_string(&sops_yaml)
+            .unwrap()
+            .contains("# SENTINEL"),
+        "--allow-ancestor-repo must not replace .sops.yaml"
+    );
+}
+
+// ----------------------------------------------------------------------------
 // Idempotency
 // ----------------------------------------------------------------------------
 
 #[test]
 #[serial]
-fn rerun_preserves_sops_yaml_unless_forced() {
+fn rerun_preserves_sops_yaml_unless_overwrite() {
     let dir = TempDir::new().unwrap();
     init_git_repo(dir.path());
     let (public_key, _key_file) = generate_age_key(dir.path());
@@ -394,26 +472,26 @@ fn rerun_preserves_sops_yaml_unless_forced() {
     let original = std::fs::read_to_string(&sops_yaml).unwrap();
     std::fs::write(&sops_yaml, format!("{original}# SENTINEL\n")).unwrap();
 
-    // Re-run without --force: sentinel survives (file left untouched).
+    // Re-run without --overwrite: sentinel survives (file left untouched).
     sopsy_in(dir.path()).args(args).assert().success();
     assert!(
         std::fs::read_to_string(&sops_yaml)
             .unwrap()
             .contains("# SENTINEL"),
-        "non-forced re-run must not clobber .sops.yaml"
+        "re-run without --overwrite must not clobber .sops.yaml"
     );
 
-    // Re-run with --force: file is rewritten and the sentinel is gone.
+    // Re-run with --overwrite: file is rewritten and the sentinel is gone.
     sopsy_in(dir.path())
         .args(args)
-        .arg("--force")
+        .arg("--overwrite")
         .assert()
         .success();
     assert!(
         !std::fs::read_to_string(&sops_yaml)
             .unwrap()
             .contains("# SENTINEL"),
-        "--force must rewrite .sops.yaml"
+        "--overwrite must rewrite .sops.yaml"
     );
 }
 
