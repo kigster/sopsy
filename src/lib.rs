@@ -57,14 +57,19 @@ pub fn run() -> Result<()> {
 }
 
 /// Whether a help screen of `kind` is colored: decided by the TTY state of the
-/// stream it is written to (stderr for bare `sopsy`, stdout otherwise).
+/// stream it is written to.
 fn help_color(kind: clap::error::ErrorKind, stdout_tty: bool, stderr_tty: bool) -> bool {
+    help::color_wanted(help_stream_tty(kind, stdout_tty, stderr_tty))
+}
+
+/// The TTY state of the stream a help screen of `kind` goes to: stderr for
+/// bare `sopsy`, stdout otherwise.
+fn help_stream_tty(kind: clap::error::ErrorKind, stdout_tty: bool, stderr_tty: bool) -> bool {
     use clap::error::ErrorKind;
-    let stream_tty = match kind {
+    match kind {
         ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => stderr_tty,
         _ => stdout_tty,
-    };
-    help::color_wanted(stream_tty)
+    }
 }
 
 fn stdout_tty() -> bool {
@@ -145,26 +150,24 @@ mod tests {
     }
 
     /// Help is colored by the stream it goes to: a terminal on the *other*
-    /// stream never turns it on.
+    /// stream never counts. Independent of `NO_COLOR` and `--no-color`, which
+    /// `help::color_wanted` applies afterwards.
     #[test]
     fn help_color_follows_the_stream_the_help_is_written_to() {
         use clap::error::ErrorKind;
         let bare = ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand;
-        assert!(!help_color(bare, true, false), "stderr help, stderr piped");
         assert!(
-            !help_color(ErrorKind::DisplayHelp, false, true),
-            "--help, stdout piped"
+            !help_stream_tty(bare, true, false),
+            "stderr help, stderr piped"
         );
-        if !ui::no_color_env() && !std::env::args_os().any(|a| a == "--no-color") {
-            assert!(
-                help_color(bare, false, true),
-                "stderr help, stderr a terminal"
-            );
-            assert!(
-                help_color(ErrorKind::DisplayHelp, true, false),
-                "--help, stdout a terminal"
-            );
-        }
+        assert!(
+            help_stream_tty(bare, false, true),
+            "stderr help, stderr a TTY"
+        );
+        let help = ErrorKind::DisplayHelp;
+        assert!(!help_stream_tty(help, false, true), "--help, stdout piped");
+        assert!(help_stream_tty(help, true, false), "--help, stdout a TTY");
+        assert!(!help_color(bare, true, false), "never colored off a pipe");
     }
 
     #[test]
