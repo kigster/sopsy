@@ -10,9 +10,9 @@
 //! 1. `.env` is **not** tracked by git.
 //! 2. `.env` **is** gitignored.
 //! 3. `.sops.yaml` exists and parses with at least one `creation_rules` entry.
-//! 4. Every encrypted file (matching `.sopsy.yml` `encrypted_globs`, or a
-//!    `*.encrypted` file git lists that a creation rule covers) matches at
-//!    least one `.sops.yaml` creation-rule `path_regex`.
+//! 4. Every encrypted file (matching `.sopsy.yml` `encrypted_globs`, or any
+//!    `*.encrypted` file git lists) matches at least one `.sops.yaml`
+//!    creation-rule `path_regex`.
 //! 5. No plaintext secrets are tracked (`.env`/`.env.*` that isn't
 //!    `.env.example`/`*.encrypted`, or any `*.key`/`*.pem`/`*.private`).
 //! 6. Every encrypted file carries sops metadata (`sops` section + `ENC[`).
@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::git;
-use crate::sops::CreationRules;
+use crate::sops::{CreationRules, suffix};
 use crate::ui::Ui;
 
 /// Record a simple boolean invariant: print a `✔`/`✗` line and remember the
@@ -94,7 +94,7 @@ pub fn run(ui: &Ui) -> Result<()> {
     // so without it invariants 4 and 6 would pass vacuously ("no encrypted
     // files to verify") even when the real artifact is broken.
     let tracked = git::tracked_files(&repo)?;
-    let encrypted_files = gather_encrypted_files(&repo, &config, &sops_rules, &tracked)?;
+    let encrypted_files = gather_encrypted_files(&repo, &config, &tracked)?;
 
     // 4. Every encrypted file must match at least one creation-rule path_regex.
     if encrypted_files.is_empty() {
@@ -162,9 +162,9 @@ pub fn run(ui: &Ui) -> Result<()> {
 /// Collect every file sopsy treats as an encrypted artifact: the union of
 /// git-tracked files and on-disk files (anywhere under `repo`, excluding
 /// `.git/`) whose repo-relative path matches one of `config.encrypted_globs`,
-/// and the files git lists, at any depth, that a creation rule covers and
-/// that are named `*.encrypted` (#40). The name filter keeps a catch-all rule
-/// such as `.*` from turning every file into a "missing sops metadata" failure.
+/// and every `*.encrypted` path git lists, at any depth (#40). The name filter
+/// keeps a catch-all rule such as `.*` from turning every file into a
+/// "missing sops metadata" failure.
 ///
 /// Tracked and on-disk paths are both repo-relative, so storing them in a
 /// [`BTreeSet`] both deduplicates the two sources and yields a deterministic
@@ -172,7 +172,6 @@ pub fn run(ui: &Ui) -> Result<()> {
 fn gather_encrypted_files(
     repo: &Path,
     config: &Config,
-    rules: &CreationRules,
     tracked: &[PathBuf],
 ) -> Result<Vec<PathBuf>> {
     use std::collections::BTreeSet;
@@ -217,13 +216,14 @@ fn gather_encrypted_files(
         }
     }
 
-    // Source 3: `*.encrypted` files git lists that a creation rule covers, at
-    // any depth.
-    if rules.has_followable_rule() {
-        for rel in rules.covered_artifacts(git::candidate_files(repo)?) {
-            if std::fs::symlink_metadata(repo.join(&rel)).is_ok_and(|m| m.is_file()) {
-                found.insert(rel);
-            }
+    // Source 3: every `*.encrypted` path git lists, at any depth, covered or
+    // not. Invariants 4 and 6 then judge each one, so a nested artifact no
+    // rule covers, or one that is plaintext, fails instead of going unseen.
+    // Like source 1, a tracked path missing from the working tree is kept.
+    // `run` has already listed the tracked files with git, so git works here.
+    for rel in git::candidate_files(repo)? {
+        if suffix::ends_with_encrypted(&rel) {
+            found.insert(rel);
         }
     }
 
@@ -356,7 +356,13 @@ mod tests {
         // A non-matching file is ignored.
         std::fs::write(repo.join("README.md"), "hello\n").unwrap();
         // `.git/` is skipped even if it contains a matching name.
-        std::fs::create_dir(repo.join(".git")).unwrap();
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        assert!(status.success());
         std::fs::write(repo.join(".git/HEAD.encrypted"), "z: ENC[v]\n").unwrap();
 
         let mut config = Config::default();
@@ -364,8 +370,7 @@ mod tests {
             .encrypted_globs
             .push("config/*.yaml.encrypted".into());
         let tracked = vec![PathBuf::from(".env.encrypted")];
-        let found =
-            gather_encrypted_files(repo, &config, &CreationRules::default(), &tracked).unwrap();
+        let found = gather_encrypted_files(repo, &config, &tracked).unwrap();
 
         assert_eq!(
             found,
@@ -377,10 +382,11 @@ mod tests {
         );
     }
 
-    /// #40: check also examines nested files a creation rule covers, but only
-    /// `*.encrypted` ones, so a catch-all rule does not flag every file.
+    /// #40: check also examines every nested `*.encrypted` path git lists,
+    /// covered or not, but nothing else, so a catch-all rule does not flag
+    /// every file.
     #[test]
-    fn gather_adds_nested_files_the_rules_cover() {
+    fn gather_adds_every_nested_encrypted_path_git_lists() {
         let dir = assert_fs::TempDir::new().unwrap();
         let repo = dir.path();
         let status = std::process::Command::new("git")
@@ -391,14 +397,18 @@ mod tests {
             .unwrap();
         assert!(status.success());
         std::fs::create_dir_all(repo.join("secrets/deep")).unwrap();
+        std::fs::create_dir_all(repo.join("staging")).unwrap();
         std::fs::write(repo.join("secrets/deep/prod.env.encrypted"), "plaintext\n").unwrap();
+        std::fs::write(repo.join("staging/creds.env.encrypted"), "plaintext\n").unwrap();
         std::fs::write(repo.join("secrets/README.md"), "hello\n").unwrap();
-        let rules = CreationRules::parse("creation_rules:\n  - path_regex: '.*'\n").unwrap();
 
-        let found = gather_encrypted_files(repo, &Config::default(), &rules, &[]).unwrap();
+        let found = gather_encrypted_files(repo, &Config::default(), &[]).unwrap();
         assert_eq!(
             found,
-            vec![PathBuf::from("secrets/deep/prod.env.encrypted")]
+            vec![
+                PathBuf::from("secrets/deep/prod.env.encrypted"),
+                PathBuf::from("staging/creds.env.encrypted"),
+            ]
         );
     }
 }

@@ -36,4 +36,4 @@ flowchart LR
   - `recipient add`, `approve`, break-glass and CI ceremonies: warn, re-key the glob matches, succeed.
   - `recipient remove`, `recipient rotate` (and `--new-data-key`), `rotate-data-key`: fail with an error, unless `-y/--yes` (or `SOPSY_ASSUME_YES`) accepts a glob-only re-key. A missed file there keeps a revoked key silently.
 - Regex matching is sopsy's small matcher (`^ $ . * \`), shared with `sopsy check` in `src/sops/rules.rs`. A rule without `path_regex` is not followed. Unsupported syntax (`( | ) [ ] ?`) matches literally, so such a rule selects nothing; the globs still apply.
-- `sopsy check` examines the glob matches plus the rule-covered `*.encrypted` files git lists. It skips the link rules and does not require ciphertext, because it reports files that lack it.
+- `sopsy check` examines the glob matches plus every `*.encrypted` path git lists, covered or not. Its coverage and metadata invariants then fail an uncovered or plaintext one. It skips the link rules and does not require ciphertext, because it reports files that lack it.
