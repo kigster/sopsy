@@ -171,7 +171,8 @@ pub struct Config {
     pub recipients: Vec<Recipient>,
 
     /// Globs identifying files that sopsy treats as encrypted artifacts
-    /// (e.g. `*.encrypted`, `.env.encrypted`, `config/*.encrypted.yaml`).
+    /// (e.g. `*.encrypted`, `.env.encrypted`, `config/*.yaml.encrypted`).
+    /// Every encrypted artifact ends in `.encrypted`.
     #[serde(default = "default_encrypted_globs")]
     pub encrypted_globs: Vec<String>,
 
@@ -214,11 +215,7 @@ fn default_request_ttl() -> Option<String> {
 
 /// Default set of globs treated as encrypted artifacts.
 fn default_encrypted_globs() -> Vec<String> {
-    vec![
-        "*.encrypted".to_string(),
-        ".env.encrypted".to_string(),
-        "config/*.encrypted.yaml".to_string(),
-    ]
+    vec!["*.encrypted".to_string(), ".env.encrypted".to_string()]
 }
 
 /// Why `pattern` cannot be one of `encrypted_globs`, or `None` when it can.
@@ -611,7 +608,7 @@ mod tests {
         for ok in [
             "*.encrypted",
             ".env.encrypted",
-            "config/*.encrypted.yaml",
+            "config/*.yaml.encrypted",
             "a..b/*.enc",
         ] {
             assert_eq!(encrypted_glob_problem(ok), None, "{ok}");
@@ -620,7 +617,7 @@ mod tests {
             ("../victim/*.encrypted", "climbs out"),
             ("config/../../x.encrypted", "climbs out"),
             ("./*.encrypted", "`.` segment"),
-            ("config/./db.encrypted.yaml", "`.` segment"),
+            ("config/./db.yaml.encrypted", "`.` segment"),
             ("/etc/*.encrypted", "absolute"),
         ] {
             assert!(

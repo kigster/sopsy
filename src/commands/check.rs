@@ -323,7 +323,7 @@ fn check_plaintext_secrets(ui: &Ui, tracked: &[PathBuf], failures: &mut Vec<Stri
 /// Supports `*` (any run of non-`/` characters) and `?` (a single non-`/`
 /// character); all other characters match literally. The whole `text` must be
 /// consumed. This is deliberately tiny — enough for `.sopsy.yml` encrypted
-/// globs like `*.encrypted` or `config/*.encrypted.yaml` without pulling in a
+/// globs like `*.encrypted` or `config/*.yaml.encrypted` without pulling in a
 /// glob dependency.
 fn glob_is_match(glob: &str, text: &str) -> bool {
     let pat: Vec<char> = glob.chars().collect();
@@ -425,8 +425,8 @@ mod tests {
         assert!(glob_is_match("*.encrypted", ".env.encrypted"));
         assert!(glob_is_match(".env.encrypted", ".env.encrypted"));
         assert!(glob_is_match(
-            "config/*.encrypted.yaml",
-            "config/db.encrypted.yaml"
+            "config/*.yaml.encrypted",
+            "config/db.yaml.encrypted"
         ));
         assert!(!glob_is_match("*.encrypted", "config/db.encrypted"));
         assert!(!glob_is_match("*.encrypted", ".env"));
@@ -481,14 +481,17 @@ mod tests {
         std::fs::write(repo.join(".env.encrypted"), "x: ENC[v]\n").unwrap();
         // A nested, *untracked* artifact only on disk.
         std::fs::create_dir(repo.join("config")).unwrap();
-        std::fs::write(repo.join("config/db.encrypted.yaml"), "y: ENC[v]\n").unwrap();
+        std::fs::write(repo.join("config/db.yaml.encrypted"), "y: ENC[v]\n").unwrap();
         // A non-matching file is ignored.
         std::fs::write(repo.join("README.md"), "hello\n").unwrap();
         // `.git/` is skipped even if it contains a matching name.
         std::fs::create_dir(repo.join(".git")).unwrap();
         std::fs::write(repo.join(".git/HEAD.encrypted"), "z: ENC[v]\n").unwrap();
 
-        let config = Config::default();
+        let mut config = Config::default();
+        config
+            .encrypted_globs
+            .push("config/*.yaml.encrypted".into());
         let tracked = vec![PathBuf::from(".env.encrypted")];
         let found = gather_encrypted_files(repo, &config, &tracked).unwrap();
 
@@ -496,7 +499,7 @@ mod tests {
             found,
             vec![
                 PathBuf::from(".env.encrypted"),
-                PathBuf::from("config/db.encrypted.yaml"),
+                PathBuf::from("config/db.yaml.encrypted"),
             ],
             "expected the deduped union of tracked + on-disk artifacts, .git skipped"
         );
