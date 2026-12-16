@@ -4,11 +4,33 @@ use std::path::{Path, PathBuf};
 
 /// Write an executable `#!/bin/sh` script named `name` in `dir` running
 /// `body`, and return its path. Tests point a `SOPSY_*_BIN` override at it.
+///
+/// A child `sh` writes the file, so this process never holds it open for
+/// writing. Written in-process, a child that another test thread forks in
+/// that window inherits the descriptor until it execs, and Linux refuses to
+/// run the script meanwhile (`ETXTBSY`, issue #86).
 pub(crate) fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
     let path = dir.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut writer = Command::new("/bin/sh")
+        .args(["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writer
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
+        .unwrap();
+    let status = writer.wait().unwrap();
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
+    );
     path
 }
 
