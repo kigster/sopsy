@@ -308,6 +308,153 @@ fn encrypt_warns_by_what_the_repository_rekeys() {
         .stdout(predicate::str::contains("git ignores"));
 }
 
+/// Review of #35/#40: a destination whose name reads as another format gets
+/// the `--type` hint even when sopsy manages it.
+#[test]
+fn encrypt_hints_the_type_when_the_name_reads_as_another_format() {
+    let (dir, _key_file) = legacy_repo();
+    std::fs::write(dir.path().join(".env"), "A=b\n").unwrap();
+    sopsy(dir.path())
+        .args(["encrypt", ".env", "-o", "backup.json.encrypted"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "--type dotenv backup.json.encrypted",
+        ));
+}
+
+/// Review of #40: encryption picks the rule re-keying will use. When a rule
+/// covers the destination's own name, sops uses that name; otherwise the
+/// `.encrypted` form, and sopsy says so.
+#[test]
+fn encrypt_picks_the_rule_rekeying_will_use() {
+    let dir = TempDir::new().unwrap();
+    let (suffix_key, _) = age_key(dir.path());
+    let (prefix_key, _) = {
+        let sub = dir.path().join("prefix-key");
+        std::fs::create_dir(&sub).unwrap();
+        age_key(&sub)
+    };
+    std::fs::write(
+        dir.path().join(".sops.yaml"),
+        format!(
+            "creation_rules:\n  - path_regex: ^prod/.*\\.encrypted$\n    age: {suffix_key}\n  \
+             - path_regex: ^prod/\n    age: {prefix_key}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir(dir.path().join("prod")).unwrap();
+    std::fs::write(dir.path().join("db.env"), "A=b\n").unwrap();
+
+    sopsy(dir.path())
+        .args(["encrypt", "db.env", "-o", "prod/db.env"])
+        .assert()
+        .success();
+    let enc = std::fs::read_to_string(dir.path().join("prod/db.env")).unwrap();
+    assert!(
+        enc.contains(&prefix_key),
+        "not encrypted by the ^prod/ rule"
+    );
+    assert!(!enc.contains(&suffix_key), "encrypted by the suffix rule");
+
+    // No rule covers `other/db.env`: the `.encrypted` name picks, visibly.
+    std::fs::write(
+        dir.path().join(".sops.yaml"),
+        format!("creation_rules:\n  - path_regex: \\.encrypted$\n    age: {suffix_key}\n"),
+    )
+    .unwrap();
+    std::fs::create_dir(dir.path().join("other")).unwrap();
+    sopsy(dir.path())
+        .args(["encrypt", "db.env", "-o", "other/db.env"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("other/db.env.encrypted"));
+}
+
+/// Review of #35: an uppercase `.ENCRYPTED` is not the `.encrypted` the
+/// rules match, so it encrypts by the appended lowercase name.
+#[test]
+fn encrypt_to_an_uppercase_suffix_finds_a_rule() {
+    let dir = TempDir::new().unwrap();
+    let (public_key, _key_file) = age_key(dir.path());
+    write_sops_yaml(dir.path(), &public_key);
+    std::fs::write(dir.path().join(".env"), "A=b\n").unwrap();
+    sopsy(dir.path())
+        .args(["encrypt", ".env", "-o", "backup.ENCRYPTED"])
+        .assert()
+        .success();
+}
+
+/// Review of #35: a `.sopsy.yml` sopsy cannot load is not "no repository".
+#[test]
+fn encrypt_says_when_the_config_cannot_be_loaded() {
+    let (dir, _key_file) = legacy_repo();
+    std::fs::write(dir.path().join(".sopsy.yml"), "recipients: [\n").unwrap();
+    sopsy(dir.path())
+        .args(["encrypt", "app.yaml", "-o", "app.yaml.encrypted"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("cannot tell"));
+}
+
+/// Review of #35/#40: discovery skips links its policy refuses, so a
+/// destination that is one draws a warning.
+#[test]
+fn encrypt_warns_when_discovery_would_skip_the_link() {
+    let (dir, _key_file) = legacy_repo();
+    let outside = TempDir::new().unwrap();
+    std::fs::write(outside.path().join("ext.yaml.encrypted"), "x").unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("ext.yaml.encrypted"),
+        dir.path().join("ext.yaml.encrypted"),
+    )
+    .unwrap();
+    sopsy(dir.path())
+        .env("SOPSY_ASSUME_YES", "1")
+        .args(["encrypt", "app.yaml", "-o", "ext.yaml.encrypted"])
+        .assert()
+        .stdout(predicate::str::contains("symlink"));
+
+    std::fs::write(dir.path().join("one.yaml.encrypted"), "x").unwrap();
+    std::fs::hard_link(
+        dir.path().join("one.yaml.encrypted"),
+        dir.path().join("two.yaml.encrypted"),
+    )
+    .unwrap();
+    sopsy(dir.path())
+        .env("SOPSY_ASSUME_YES", "1")
+        .args(["encrypt", "app.yaml", "-o", "two.yaml.encrypted"])
+        .assert()
+        .stdout(predicate::str::contains("hard link"));
+}
+
+/// Review of #35: a destination reached through a symlinked directory is
+/// matched by the path discovery uses, the alias, not its target.
+#[test]
+fn encrypt_matches_globs_through_a_directory_alias() {
+    let (dir, _key_file) = legacy_repo();
+    std::fs::write(
+        dir.path().join(".sopsy.yml"),
+        format!(
+            "recipients:\n  - name: admin\n    public_key: {}\n\
+             encrypted_globs:\n  - \"alias/*.yaml.encrypted\"\n",
+            "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+        ),
+    )
+    .unwrap();
+    let sops = std::fs::read_to_string(dir.path().join(".sops.yaml"))
+        .unwrap()
+        .replace("\\.encrypted$", "^alias/");
+    std::fs::write(dir.path().join(".sops.yaml"), sops).unwrap();
+    std::fs::create_dir(dir.path().join("shared")).unwrap();
+    std::os::unix::fs::symlink("shared", dir.path().join("alias")).unwrap();
+    sopsy(dir.path())
+        .args(["encrypt", "app.yaml", "-o", "alias/db.yaml.encrypted"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("⚠").not());
+}
+
 #[test]
 fn list_supported_types_lists_all_formats() {
     let dir = TempDir::new().unwrap();

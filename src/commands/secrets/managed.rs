@@ -142,6 +142,14 @@ mod tests {
     }
 
     #[test]
+    fn suggested_name_leaves_directories_alone() {
+        assert_eq!(
+            suggested_name(Path::new("archive.encrypted.v1/app.encrypted.yaml")),
+            PathBuf::from("archive.encrypted.v1/app.yaml.encrypted")
+        );
+    }
+
+    #[test]
     fn outside_a_repository_nothing_is_managed() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
