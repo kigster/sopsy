@@ -545,3 +545,61 @@ fn invalid_sopsy_yml_surfaces_error() {
     std::fs::write(repo.join(".sopsy.yml"), "recipients: [unterminated\n").unwrap();
     run_check(repo).failure();
 }
+
+/// Commit `content` at `rel` in `repo` (creating its directory).
+fn commit_file(repo: &Path, rel: &str, content: &str) {
+    let path = repo.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, content).unwrap();
+    git(repo, &["add", rel]);
+    git(repo, &["commit", "-qm", rel]);
+}
+
+/// Review of #40: a nested `*.encrypted` file that no creation rule covers
+/// fails the coverage invariant, and being plaintext, the metadata one.
+#[test]
+#[serial]
+fn an_uncovered_nested_artifact_fails_coverage_and_metadata() {
+    let dir = build_repo(FixtureOpts {
+        sops_yaml_override: Some(
+            "creation_rules:\n  - path_regex: ^\\.env\\.encrypted$\n    age: {KEY}\n  \
+             - path_regex: ^prod/.*\\.encrypted$\n    age: {KEY}\n"
+                .into(),
+        ),
+        ..Default::default()
+    });
+    commit_file(
+        dir.path(),
+        "staging/creds.env.encrypted",
+        "TOKEN=plaintext\n",
+    );
+    run_check(dir.path())
+        .failure()
+        .stdout(predicate::str::contains(
+            "encrypted file `staging/creds.env.encrypted` matches no .sops.yaml creation rule",
+        ))
+        .stdout(predicate::str::contains(
+            "encrypted file `staging/creds.env.encrypted` is missing sops metadata",
+        ));
+}
+
+/// A covered nested `*.encrypted` file that is plaintext fails the metadata
+/// invariant.
+#[test]
+#[serial]
+fn a_covered_nested_plaintext_artifact_fails_metadata() {
+    let dir = build_repo(FixtureOpts::default());
+    commit_file(
+        dir.path(),
+        "secrets/prod.env.encrypted",
+        "TOKEN=plaintext\n",
+    );
+    run_check(dir.path())
+        .failure()
+        .stdout(predicate::str::contains(
+            "encrypted file `secrets/prod.env.encrypted` matches a .sops.yaml creation rule",
+        ))
+        .stdout(predicate::str::contains(
+            "encrypted file `secrets/prod.env.encrypted` is missing sops metadata",
+        ));
+}

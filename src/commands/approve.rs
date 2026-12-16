@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::cli::ApproveArgs;
 use crate::commands::recipient::{
-    ConfigSnapshot, LinkPolicy, SOPS_CONFIG_FILE_NAME, add_key_to_sops_yaml,
+    ConfigSnapshot, Fallback, LinkPolicy, SOPS_CONFIG_FILE_NAME, add_key_to_sops_yaml,
     collect_encrypted_files, current_repo_root, load_config, membership_paths, run_updatekeys,
     sops_config_path,
 };
@@ -137,7 +137,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
     }
 
     // A single re-wrap for the whole batch; roll the whole thing back on failure.
-    if let Err(err) = run_updatekeys(ui, &repo, args.no_updatekeys) {
+    if let Err(err) = run_updatekeys(ui, &repo, args.no_updatekeys, Fallback::Warn) {
         return Err(snapshot.roll_back(ui, err, &format!("{names} were not approved")));
     }
 

@@ -782,7 +782,6 @@ fn init_writes_only_globs_the_generated_rules_cover() {
 /// #35: a nested secret in the suffix form encrypts, and `check` examines it.
 #[test]
 #[serial]
-#[ignore = "#40: check does not look below the repository root yet"]
 fn a_nested_secret_encrypts_and_check_examines_it() {
     let dir = TempDir::new().unwrap();
     init_checkable_repo(dir.path());
@@ -1046,4 +1045,39 @@ fn a_yaml_plaintext_backup_is_gitignored_and_private() {
             assert_eq!(mode, 0o600, "{}", path.display());
         }
     }
+}
+
+/// Review of #35: re-running `init` keeps the `encrypted_globs` an existing
+/// `.sopsy.yml` selects, including the legacy layout's.
+#[test]
+#[serial]
+fn rerun_keeps_the_existing_encrypted_globs() {
+    let dir = TempDir::new().unwrap();
+    init_git_repo(dir.path());
+    let (public_key, _key_file) = generate_age_key(dir.path());
+    let args = [
+        "--non-interactive",
+        "init",
+        "--allow-stores",
+        "any",
+        "--no-generate",
+        "--public-key",
+        public_key.as_str(),
+    ];
+    sopsy_in(dir.path()).args(args).assert().success();
+
+    // A pre-#35 `.sopsy.yml`: no `encrypted_globs` key, no checksum sidecar.
+    std::fs::write(
+        dir.path().join(".sopsy.yml"),
+        format!("recipients:\n  - name: admin\n    public_key: {public_key}\n"),
+    )
+    .unwrap();
+    std::fs::remove_file(dir.path().join(".sopsy.sha")).unwrap();
+
+    sopsy_in(dir.path()).args(args).assert().success();
+    let written = std::fs::read_to_string(dir.path().join(".sopsy.yml")).unwrap();
+    assert!(
+        written.contains("config/*.encrypted.yaml"),
+        "re-run dropped the legacy glob:\n{written}"
+    );
 }

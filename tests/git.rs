@@ -69,6 +69,31 @@ fn tracked_files_lists_added_files() {
 }
 
 #[test]
+fn candidate_files_lists_tracked_and_unignored_untracked_files() {
+    let dir = init_repo();
+    std::fs::create_dir_all(dir.path().join("nested/deep")).unwrap();
+    std::fs::create_dir(dir.path().join("ignored")).unwrap();
+    std::fs::write(dir.path().join(".gitignore"), "ignored/\n").unwrap();
+    std::fs::write(dir.path().join("tracked.txt"), "x").unwrap();
+    std::fs::write(dir.path().join("nested/deep/with space.txt"), "y").unwrap();
+    std::fs::write(dir.path().join("ignored/hidden.txt"), "z").unwrap();
+    run_git(dir.path(), &["add", "tracked.txt"]);
+
+    let files = git::candidate_files(dir.path()).unwrap();
+    assert_eq!(
+        files,
+        vec![
+            Path::new(".gitignore").to_path_buf(),
+            Path::new("nested/deep/with space.txt").to_path_buf(),
+            Path::new("tracked.txt").to_path_buf(),
+        ]
+    );
+
+    let outside = TempDir::new().unwrap();
+    assert!(git::candidate_files(outside.path()).is_err());
+}
+
+#[test]
 fn is_tracked_distinguishes_tracked_and_untracked() {
     let dir = init_repo();
     std::fs::write(dir.path().join("tracked.txt"), "x").unwrap();
@@ -375,4 +400,33 @@ fn changed_since_refuses_a_branch_with_no_shared_history() {
 
     let err = git::changed_since(dir.path(), "refs/heads/main").unwrap_err();
     assert!(err.to_string().contains("shares no history"), "{err}");
+}
+
+/// Review of #40: a path that starts with `-` is a path, not an option.
+#[test]
+fn is_ignored_treats_a_leading_dash_as_a_path() {
+    let dir = init_repo();
+    std::fs::write(dir.path().join(".gitignore"), "-private/\n").unwrap();
+    assert!(git::is_ignored(dir.path(), Path::new("-private/secret.env.encrypted")).unwrap());
+    assert!(!git::is_ignored(dir.path(), Path::new("-public/secret.env.encrypted")).unwrap());
+}
+
+/// Review of #40: `changed_since` keeps git's raw filename bytes, like
+/// `candidate_files`, so the two compare equal. Linux only: macOS refuses
+/// filenames that are not UTF-8.
+#[cfg(target_os = "linux")]
+#[test]
+fn changed_since_keeps_non_utf8_names() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = init_repo();
+    std::fs::write(dir.path().join("base.txt"), "x").unwrap();
+    run_git(dir.path(), &["add", "base.txt"]);
+    run_git(dir.path(), &["commit", "-qm", "base"]);
+    run_git(dir.path(), &["checkout", "-qb", "topic"]);
+    let name = std::ffi::OsStr::from_bytes(b"caf\xe9.env.encrypted");
+    std::fs::write(dir.path().join(name), "x").unwrap();
+    run_git(dir.path(), &["add", "-A"]);
+    run_git(dir.path(), &["commit", "-qm", "topic"]);
+    let changed = git::changed_since(dir.path(), "main").unwrap();
+    assert_eq!(changed, vec![std::path::PathBuf::from(name)]);
 }

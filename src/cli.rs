@@ -48,7 +48,10 @@ pub struct Cli {
 pub struct GlobalArgs {
     /// Never prompt: a question that needs an answer fails instead. On by
     /// default when stdout is not a TTY. As `--yes`/`-y` it also lets
-    /// `encrypt`/`decrypt` replace an existing output file. It never approves
+    /// `encrypt`/`decrypt` replace an existing output file, and lets
+    /// `recipient remove`/`rotate` and `rotate-data-key` re-key only the
+    /// `encrypted_globs` matches when the `.sops.yaml` rules cannot be
+    /// followed. It never approves
     /// a key or confirms a portable key is stored; automation sets
     /// `SOPSY_ASSUME_YES=1` for those.
     #[arg(
@@ -270,8 +273,9 @@ pub struct UnsetArgs {
 /// Arguments for `sopsy rotate-data-key`.
 #[derive(Debug, Args)]
 pub struct RotateDataKeyArgs {
-    /// Files to rotate. Defaults to every encrypted file in the repository
-    /// (`encrypted_globs` in `.sopsy.yml`).
+    /// Files to rotate. Defaults to every encrypted file in the repository:
+    /// those `encrypted_globs` in `.sopsy.yml` select, and those a `.sops.yaml`
+    /// creation rule covers.
     pub files: Vec<PathBuf>,
 }
 
@@ -593,7 +597,7 @@ pub struct SecretsEncryptArgs {
     /// Write the ciphertext to this file instead of stdout. Name it
     /// `<name>.<ext>.encrypted` (e.g. `-o .env.encrypted`) so it matches the
     /// `.sops.yaml` rule. Any name works; sopsy warns when membership changes
-    /// will not re-key the file (only `encrypted_globs` matches are re-keyed).
+    /// will not re-key the file.
     #[arg(short = 'o', long = "output")]
     pub output: Option<PathBuf>,
 

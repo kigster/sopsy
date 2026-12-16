@@ -1942,6 +1942,183 @@ fn add_does_not_rekey_through_a_symlink_to_ciphertext_outside_the_repo() {
     );
 }
 
+/// Issue #40: membership changes and data-key rotation reach a nested file the
+/// `.sops.yaml` creation rule covers, though no default glob does. A
+/// gitignored nested file is left alone. Runs real `sops`.
+#[test]
+#[serial]
+fn membership_and_rotation_reach_a_nested_file_the_creation_rule_covers() {
+    let original = std::env::current_dir().unwrap();
+    let dir = TempDir::new().unwrap();
+    let (repo, key_a, key_b) = setup_repo(dir.path());
+    set_age_key_file(Some(&key_a.file));
+
+    let encrypt_at = |rel: &str| {
+        let path = repo.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "NESTED=1\n").unwrap();
+        sops::encrypt_in_place(&path, FileType::Dotenv).unwrap();
+        path
+    };
+    let nested = encrypt_at("secrets/prod.env.encrypted");
+    let ignored = encrypt_at("ignored/local.env.encrypted");
+    std::fs::write(repo.join(".gitignore"), "ignored/\n").unwrap();
+    let ignored_before = std::fs::read(&ignored).unwrap();
+
+    let added = recipient::run(
+        &test_ui(),
+        &add_command("extra", &key_b.public, false, false),
+    );
+    let after_add = std::fs::read_to_string(&nested).unwrap();
+
+    let rotated = assert_cmd::Command::cargo_bin("sopsy")
+        .unwrap()
+        .current_dir(&repo)
+        .env("SOPS_AGE_KEY_FILE", &key_a.file)
+        .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
+        .arg("rotate-data-key")
+        .output()
+        .unwrap();
+    let after_rotate = std::fs::read_to_string(&nested).unwrap();
+
+    let removed = recipient::run(&test_ui(), &remove_command("extra", false));
+    let after_remove = std::fs::read_to_string(&nested).unwrap();
+
+    set_age_key_file(None);
+    restore_cwd(&original);
+
+    added.expect("adding a recipient should succeed");
+    assert!(
+        after_add.contains(&key_b.public),
+        "recipient add did not re-key the nested file:\n{after_add}"
+    );
+    assert!(
+        rotated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rotated.stderr)
+    );
+    assert_ne!(
+        after_add, after_rotate,
+        "rotate-data-key did not re-encrypt the nested file"
+    );
+    removed.expect("removing a recipient should succeed");
+    assert!(
+        !after_remove.contains(&key_b.public),
+        "recipient remove left the removed key's stanza in the nested file"
+    );
+    assert_eq!(
+        std::fs::read(&ignored).unwrap(),
+        ignored_before,
+        "a gitignored nested file must not be rewritten"
+    );
+}
+
+/// Replace `.sops.yaml` with a single rule for `public_key` whose regex uses
+/// alternation: sops still encrypts, but sopsy cannot follow the rule.
+fn write_unfollowable_sops_yaml(repo: &Path, public_key: &str) {
+    std::fs::write(
+        repo.join(".sops.yaml"),
+        format!(
+            "creation_rules:\n  - path_regex: '(\\.encrypted|\\.never)$'\n    age: {public_key}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// Owner decision on #40: when the creation rules cannot be followed,
+/// `recipient add` and `approve` warn and proceed, while `recipient remove`
+/// refuses unless `-y/--yes` accepts the glob-only re-key. Runs real `sops`.
+#[test]
+#[serial]
+fn remove_refuses_a_glob_only_rekey_without_yes_but_add_and_approve_proceed() {
+    let original = std::env::current_dir().unwrap();
+    let dir = TempDir::new().unwrap();
+    let (repo, key_a, key_b) = setup_repo(dir.path());
+    write_unfollowable_sops_yaml(&repo, &key_a.public);
+    set_age_key_file(Some(&key_a.file));
+    set_env("SOPSY_ASSUME_YES", None);
+
+    let added = recipient::run(
+        &test_ui(),
+        &add_command("extra", &key_b.public, false, false),
+    );
+    let removed = recipient::run(&test_ui(), &remove_command("extra", false));
+    let still_there = Config::load_from_dir(&repo)
+        .unwrap()
+        .recipient("extra")
+        .is_some();
+    let removed_with_yes = recipient::run(
+        &test_ui().with_yes_flag(true),
+        &remove_command("extra", false),
+    );
+    let gone = Config::load_from_dir(&repo)
+        .unwrap()
+        .recipient("extra")
+        .is_none();
+
+    bob_joins(&key_b);
+    set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+    let approved = approve_bob();
+    set_env("SOPSY_ASSUME_YES", None);
+
+    set_age_key_file(None);
+    restore_cwd(&original);
+
+    added.expect("recipient add warns and proceeds");
+    let err = removed.expect_err("recipient remove must refuse a glob-only re-key");
+    assert!(err.to_string().contains("--yes"), "{err}");
+    assert!(
+        !err.to_string().contains("--no-updatekeys"),
+        "a refusal before any change needs no rollback advice: {err}"
+    );
+    assert!(still_there, "a refused remove must roll back");
+    removed_with_yes.expect("recipient remove --yes proceeds with the globs");
+    assert!(gone, "remove --yes removes the recipient");
+    approved.expect("approve warns and proceeds");
+}
+
+/// Owner decision on #40: `rotate-data-key` refuses a glob-only rotation
+/// unless `-y/--yes` is given. Runs real `sops`.
+#[test]
+#[serial]
+fn rotate_data_key_refuses_a_glob_only_rotation_without_yes() {
+    let original = std::env::current_dir().unwrap();
+    let dir = TempDir::new().unwrap();
+    let (repo, key_a, _key_b) = setup_repo(dir.path());
+    write_unfollowable_sops_yaml(&repo, &key_a.public);
+    restore_cwd(&original);
+
+    let rotate = |yes: bool| {
+        let mut cmd = assert_cmd::Command::cargo_bin("sopsy").unwrap();
+        cmd.current_dir(&repo)
+            .env("SOPS_AGE_KEY_FILE", &key_a.file)
+            .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
+            .env_remove("SOPSY_ASSUME_YES")
+            .arg("rotate-data-key");
+        if yes {
+            cmd.arg("--yes");
+        }
+        cmd.output().unwrap()
+    };
+    let before = std::fs::read(repo.join(".env.encrypted")).unwrap();
+    let refused = rotate(false);
+    assert!(!refused.status.success(), "rotate-data-key must refuse");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("--yes"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert_eq!(std::fs::read(repo.join(".env.encrypted")).unwrap(), before);
+
+    let accepted = rotate(true);
+    assert!(
+        accepted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    assert_ne!(std::fs::read(repo.join(".env.encrypted")).unwrap(), before);
+}
+
 /// A symlink to a git-tracked file inside the repository is followed: the
 /// file it points at is re-keyed for the new recipient. Runs real `sops`.
 #[cfg(unix)]
@@ -2898,6 +3075,36 @@ fn rotate_swaps_the_key_and_rekeys_the_secrets() {
     assert!(with_new.unwrap().contains("FOO=bar"));
     assert!(with_old.is_err(), "the old key must no longer decrypt");
     assert_eq!(before, after, "without --new-data-key the data key is kept");
+}
+
+/// Review of #40: a refused glob-only rotation is refused before a new key is
+/// generated, so no unused identity is stored.
+#[test]
+#[serial]
+fn rotate_refuses_a_glob_only_rekey_before_generating_a_key() {
+    let original = std::env::current_dir().unwrap();
+    let dir = TempDir::new().unwrap();
+    let (repo, key_a, _key_b) = setup_repo(dir.path());
+    write_unfollowable_sops_yaml(&repo, &key_a.public);
+    let keys = repo.join("member-keys.txt");
+    std::fs::copy(&key_a.file, &keys).unwrap();
+    let keys_before = std::fs::read(&keys).unwrap();
+    set_age_key_file(None);
+    set_env("SOPSY_KEYS_FILE", Some(&keys));
+    set_env("SOPSY_ASSUME_YES", None);
+
+    let result = recipient::run(&test_ui(), &rotate_command("original"));
+    let keys_after = std::fs::read(&keys).unwrap();
+    set_env("SOPSY_KEYS_FILE", None);
+    restore_cwd(&original);
+
+    let err = result.expect_err("rotate must refuse a glob-only re-key");
+    assert!(err.to_string().contains("--yes"), "{err}");
+    // Compare without printing: the file holds private keys.
+    assert!(
+        keys_before == keys_after,
+        "no key may be generated or stored"
+    );
 }
 
 #[test]

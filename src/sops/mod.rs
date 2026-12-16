@@ -28,9 +28,11 @@ use std::process::Command;
 use crate::error::{Error, Result};
 
 mod probe;
+mod rules;
 mod status;
 pub(crate) mod suffix;
 
+pub(crate) use self::rules::{CreationRules, SOPS_CONFIG_FILE};
 pub use probe::{Ciphertext, probe_ciphertext};
 pub use status::ensure_encrypted;
 

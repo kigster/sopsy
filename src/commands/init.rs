@@ -160,11 +160,18 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
         ui.success("Encrypted .env.encrypted.");
     }
 
-    // 9. Record sopsy's own state in `.sopsy.yml`.
+    // 9. Record sopsy's own state in `.sopsy.yml`. A re-run without --force
+    //    keeps the globs an existing file selects (a legacy file without the
+    //    key gets the legacy layout's), so files it managed stay managed.
+    let encrypted_globs = match Config::load_from_dir(&root) {
+        Ok(existing) if !args.force => existing.encrypted_globs,
+        _ => Config::default().encrypted_globs,
+    };
     let config = Config {
         recipients: vec![recipient.clone()],
         sops_version: detect_sops_version(),
         key_policy: (!required.is_empty()).then_some(KeyPolicy { allowed: required }),
+        encrypted_globs,
         ..Config::default()
     };
     let config_path = config.save_to_dir(&root)?;

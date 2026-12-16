@@ -33,10 +33,11 @@ mod discovery;
 mod rotate;
 
 pub(crate) use discovery::{
-    LinkPolicy, collect_encrypted_files, discover_and_warn, globs_select, verify_before_rewrite,
+    Fallback, LinkPolicy, collect_encrypted_files, discover_and_warn, globs_select, link_problem,
+    refuse_incomplete_rekey, verify_before_rewrite,
 };
 
-pub(crate) const SOPS_CONFIG_FILE_NAME: &str = ".sops.yaml";
+pub(crate) use crate::sops::SOPS_CONFIG_FILE as SOPS_CONFIG_FILE_NAME;
 
 /// When set, interactive confirmations (`break-glass`'s press-ENTER, `approve`'s
 /// vouch prompt) are assumed. Intended for automation and tests; in real use the
@@ -225,7 +226,7 @@ fn add(ui: &Ui, args: &RecipientAddArgs) -> Result<()> {
         ui.info(format!("`{name}` is marked as the break-glass recipient"));
     }
 
-    if let Err(err) = run_updatekeys(ui, &repo, args.no_updatekeys) {
+    if let Err(err) = run_updatekeys(ui, &repo, args.no_updatekeys, Fallback::Warn) {
         return Err(snapshot.roll_back(ui, err, "no recipient was added"));
     }
 
@@ -275,6 +276,11 @@ fn remove(ui: &Ui, args: &RecipientRemoveArgs) -> Result<()> {
         ));
     }
 
+    // Refuse a re-key that would miss files before changing anything.
+    if !args.no_updatekeys {
+        refuse_incomplete_rekey(ui, &repo, &config.encrypted_globs)?;
+    }
+
     // Snapshot for rollback if re-encryption fails (see `add`).
     let snapshot = ConfigSnapshot::capture(&repo, &sops_config, LinkPolicy::from_ui(ui));
 
@@ -293,7 +299,7 @@ fn remove(ui: &Ui, args: &RecipientRemoveArgs) -> Result<()> {
         ));
     }
 
-    if let Err(err) = run_updatekeys(ui, &repo, args.no_updatekeys) {
+    if let Err(err) = run_updatekeys(ui, &repo, args.no_updatekeys, Fallback::RequireYes) {
         return Err(snapshot.roll_back(ui, err, "no recipient was removed"));
     }
 
@@ -580,7 +586,7 @@ fn keygen(ui: &Ui, args: &RecipientKeygenArgs) -> Result<()> {
 /// file-by-file: `sops updatekeys` (3.x) operates on a single file and has no
 /// recursive mode, so sopsy discovers the managed files itself and runs
 /// `sops updatekeys -y --input-type T <file>` for each.
-pub(crate) fn run_updatekeys(ui: &Ui, repo: &Path, skip: bool) -> Result<()> {
+pub(crate) fn run_updatekeys(ui: &Ui, repo: &Path, skip: bool, fallback: Fallback) -> Result<()> {
     if skip {
         ui.info("skipping re-encryption (`--no-updatekeys`)");
         return Ok(());
@@ -592,7 +598,7 @@ pub(crate) fn run_updatekeys(ui: &Ui, repo: &Path, skip: bool) -> Result<()> {
     let globs = load_config(repo)
         .map(|c| c.encrypted_globs)
         .unwrap_or_else(|_| Config::default().encrypted_globs);
-    let files = discover_and_warn(ui, repo, &globs);
+    let files = discover_and_warn(ui, repo, &globs, fallback)?;
     if !files.is_empty() {
         crate::commands::keys::prompt_for_yubikey_if_needed(ui)?;
     }

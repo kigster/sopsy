@@ -8,7 +8,7 @@ sopsy remains a security-conscious wrapper: it drives `sops`/`age`/`age-plugin-s
 
 | #   | Issue                                                                      | Severity                     | Status                         |
 | --- | -------------------------------------------------------------------------- | ---------------------------- | ------------------------------ |
-| 1   | Nested `*.encrypted` files skipped by re-key globs                         | Medium                       | Confirmed                      |
+| 1   | Nested `*.encrypted` files skipped by re-key globs                         | Medium                       | **Resolved** (#40)             |
 | 2   | `recipient remove` re-wraps but never rotates the data key                 | Medium                       | Confirmed (partly by design)   |
 | 3   | Mid-mutation failures (before `updatekeys`) bypass rollback                | Medium                       | Confirmed                      |
 | 4   | Approver is never checked to be an active member                           | Medium                       | Confirmed                      |
@@ -38,17 +38,11 @@ ______________________________________________________________________
 
 ## Medium
 
-### 1. Nested `*.encrypted` files are silently skipped during re-keying
+### 1. Nested `*.encrypted` files during re-keying
 
-*Was: Staff #3. Rated High; calibrated to Medium.*
+*Was: Staff #3. Rated High; calibrated to Medium. **Resolved** (#40).*
 
-`sops` matches by regex, so `.sops.yaml`'s `\.encrypted$` (`init.rs:367`) matches an artifact at **any** depth. sopsy re-keys by single-level globs (`expand_glob_into` in `recipient/discovery.rs`; defaults in `config.rs::default_encrypted_globs`): `*` never crosses `/` and there is no `**`. So a `secrets/prod.env.encrypted` that `sops` will happily create is never re-wrapped by `add`/`remove`/`approve`. `check` uses the same glob semantics, so CI passes vacuously.
-
-**Verified:** still present. Defaults cover top-level files only (`*.encrypted`, `.env.encrypted`); nesting is missed. `encrypt -o <path>` accepts any path and warns when it does not end in `.encrypted`.
-
-**Impact (calibrated):** A newly approved member can't decrypt nested files (confusing but visible); a *removed* member keeps a live key stanza in nested files (invisible — a revocation gap). Only bites repos that place encrypted files below the repository root without a glob for them.
-
-**Fix:** Derive the re-key/check file set from `.sops.yaml` itself — walk the tree (as `check` already does) and match repo-relative paths against the creation-rule regexes, exactly as `sops` will. Failing that, add `**` support, change defaults to `**/*.encrypted`, and make `secrets encrypt -o` warn when the output path matches no configured glob/rule.
+`sops` matches by regex, so `.sops.yaml`'s `\.encrypted$` matches an artifact at any depth, while `encrypted_globs` are single-level (`*` never crosses `/`). Membership and rotation discovery therefore also select every `*.encrypted` file git lists (tracked, or untracked and not ignored) that a creation rule covers, under the same link rules as glob matches. `check` examines every `*.encrypted` path git lists, covered or not. Without git, or with an unreadable `.sops.yaml` or a `path_regex` sopsy's matcher cannot read, discovery falls back to the globs and warns. See `docs/decisions/decisions-on-encrypted-file-discovery.md`.
 
 ### 2. `recipient remove` re-wraps but never rotates the data key
 
@@ -90,7 +84,7 @@ The `ConfigSnapshot` is only restored when `run_updatekeys` fails. Earlier falli
 
 *Was: Staff #11. Medium.*
 
-`regex_is_match` (`check.rs:359-398`) is a Kernighan/Pike matcher supporting only `^ $ . * \`. Real `.sops.yaml` files use `\.ya?ml$`, `(dev|prod)\.enc$`, `[^/]+\.encrypted$` — here `? ( | ) [ ]` all match as *literal characters*. So a valid rule can make invariant 4 report "encrypted file matches no creation rule" and fail CI, or an unsupported pattern that *should* flag a gap silently doesn't.
+`regex_is_match` (`src/sops/rules.rs`) is a Kernighan/Pike matcher supporting only `^ $ . * \`; it decides both `check` coverage and which nested files are re-keyed. Real `.sops.yaml` files use `\.ya?ml$`, `(dev|prod)\.enc$`, `[^/]+\.encrypted$` — here `? ( | ) [ ]` all match as *literal characters*. So a valid rule can make invariant 4 report "encrypted file matches no creation rule" and fail CI, or an unsupported pattern that *should* flag a gap silently doesn't.
 
 **Verified:** still literal-only for unsupported metacharacters; no "cannot evaluate this pattern" path.
 
