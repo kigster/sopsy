@@ -535,6 +535,23 @@ fn follow_link(canonical_repo: &Path, link: &Path, policy: LinkPolicy) -> Option
     }
 }
 
+/// Why discovery would skip the existing file at `path` for being a link, or
+/// `None` when it would not, or nothing is there yet. `encrypt -o` uses it to
+/// warn about a destination membership changes will leave alone.
+pub(crate) fn link_problem(
+    canonical_repo: &Path,
+    path: &Path,
+    policy: LinkPolicy,
+) -> Option<&'static str> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() {
+        return follow_link(canonical_repo, path, policy)
+            .map(|_| "a symlink that leads outside the repository, or nowhere");
+    }
+    (policy == LinkPolicy::RepoOnly && meta.is_file() && has_other_hard_links(&meta))
+        .then_some("a file with more than one hard link")
+}
+
 /// Whether one of `globs` selects the repository-relative path `rel`, as
 /// discovery would. A glob [`encrypted_glob_problem`] refuses selects nothing.
 pub(crate) fn globs_select(globs: &[String], rel: &str) -> bool {

@@ -33,7 +33,7 @@ mod discovery;
 mod rotate;
 
 pub(crate) use discovery::{
-    Fallback, LinkPolicy, collect_encrypted_files, discover_and_warn, globs_select,
+    Fallback, LinkPolicy, collect_encrypted_files, discover_and_warn, globs_select, link_problem,
     verify_before_rewrite,
 };
 

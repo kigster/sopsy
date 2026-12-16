@@ -56,12 +56,11 @@ fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
         args.write.write,
     )?;
 
-    // The name sops matches against `.sops.yaml` to pick recipients: the
-    // destination, with `.encrypted` appended when it lacks the suffix (so a
-    // path-scoped rule still applies), or `<file>.encrypted` for stdout.
+    // The name sops matches against `.sops.yaml` to pick recipients: for a
+    // destination, the name re-keying it will use (see `managed`), or
+    // `<file>.encrypted` for stdout.
     let override_name = match &destination {
-        Some(path) if suffix::ends_with_encrypted(path) => path.clone(),
-        Some(path) => suffix::with_encrypted_suffix(path),
+        Some(path) => managed::recipient_name(path),
         None => suffix::with_encrypted_suffix(&args.file),
     };
 
@@ -69,7 +68,7 @@ fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
     // Warn before writing, so a declined overwrite is not followed by advice
     // about a file sopsy never wrote.
     if let Some(path) = &destination {
-        managed::warn_if_unmanaged(ui, path, file_type);
+        managed::warn_if_unmanaged(ui, path, file_type, &override_name);
     }
     let sink = Sink {
         direction: Direction::Encrypt,

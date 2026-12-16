@@ -325,10 +325,18 @@ fn encrypt_hints_the_type_when_the_name_reads_as_another_format() {
 
 /// Review of #40: encryption picks the rule re-keying will use. When a rule
 /// covers the destination's own name, sops uses that name; otherwise the
-/// `.encrypted` form, and sopsy says so.
+/// `.encrypted` form, and sopsy says so. Re-keying happens in a repository.
 #[test]
 fn encrypt_picks_the_rule_rekeying_will_use() {
     let dir = TempDir::new().unwrap();
+    let ok = StdCommand::new("git")
+        .arg("-C")
+        .arg(dir.path())
+        .args(["init", "-q"])
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
     let (suffix_key, _) = age_key(dir.path());
     let (prefix_key, _) = {
         let sub = dir.path().join("prefix-key");
