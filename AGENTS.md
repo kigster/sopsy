@@ -138,7 +138,7 @@ When changing membership or rotation:
 - **Fully scriptable.** Every interactive prompt has an equivalent flag, so one tool serves a human at a terminal and an unattended CI job.
 - **Great diagnostics.** `sopsy doctor` output should be something people paste straight into a GitHub issue.
 - **Top-notch interaction.** Use color freely, and keep prompts clear and consistent. Output must degrade to plain text under `--no-color`, `NO_COLOR` or a pipe.
-- **Breaking changes are declared in the README.** All of them stay inside the `<details>` toggle under `## Latest Release` in `README.md`, never outside it: one `> [!WARNING]` block with a `**Breaking changes in version X.Y.Z**:` section per release, newest first. With each release, add its section and update the `<summary>` (`Sopsy 2.0.0 → X.Y.Z Backwards Incompatibility Notice`). Keep a blank line after `<summary>` so GitHub renders the Markdown inside. There is no separate changelog section.
+- **Breaking changes are declared in the README.** All of them go under `## Latest Release` in `README.md`, in one `> [!WARNING]` block with a `**Breaking changes in version X.Y.Z**:` section per release, newest first. Keep the alert at the top level: GitHub renders `[!WARNING]` as plain text inside a `<details>` toggle or any other HTML element. There is no separate changelog section.
 
 ## Plans
 
