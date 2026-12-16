@@ -174,7 +174,10 @@ pub struct Config {
     /// (defaults `*.encrypted` and `.env.encrypted`; a nested layout adds one
     /// such as `config/*.encrypted`). Encrypted artifacts should end in
     /// `.encrypted`, the suffix the generated creation rule covers.
-    #[serde(default = "default_encrypted_globs")]
+    /// A config without the key predates #35 and keeps that release's
+    /// defaults ([`legacy_encrypted_globs`]); [`Config::default`] writes the
+    /// current ones.
+    #[serde(default = "legacy_encrypted_globs")]
     pub encrypted_globs: Vec<String>,
 
     /// The `sops` version present when the repo was initialised, recorded for
@@ -217,6 +220,15 @@ fn default_request_ttl() -> Option<String> {
 /// Default set of globs treated as encrypted artifacts.
 fn default_encrypted_globs() -> Vec<String> {
     vec!["*.encrypted".to_string(), ".env.encrypted".to_string()]
+}
+
+/// The globs a `.sopsy.yml` without an `encrypted_globs` key gets: the
+/// current defaults plus the `config/*.encrypted.yaml` layout those configs
+/// were written for, so upgrading does not drop files from re-keying.
+fn legacy_encrypted_globs() -> Vec<String> {
+    let mut globs = default_encrypted_globs();
+    globs.push("config/*.encrypted.yaml".to_string());
+    globs
 }
 
 /// Why `pattern` cannot be one of `encrypted_globs`, or `None` when it can.

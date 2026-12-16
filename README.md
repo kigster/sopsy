@@ -1157,7 +1157,7 @@ sopsy encrypt config/app.yaml -o config/app.yaml.encrypted
 sopsy encrypt config.json > config.json.encrypted
 ```
 
-Name every encrypted artifact `<name>.<ext>.encrypted`. That is the name the generated `.sops.yaml` rule (`\.encrypted$`) covers. Membership changes and `rotate-data-key` re-key the files `.sopsy.yml`'s `encrypted_globs` select; the defaults (`*.encrypted`, `.env.encrypted`) cover the repository root only, so a nested file such as `config/app.yaml.encrypted` needs a glob like `config/*.encrypted`. `-o` accepts any name, and sopsy warns when membership changes will not re-key the file, or would fail on it, and when `sopsy decrypt` will need `--type`.
+Name every encrypted artifact `<name>.<ext>.encrypted`. That is the name the generated `.sops.yaml` rule (`\.encrypted$`) covers. Membership changes and `rotate-data-key` re-key the files `.sopsy.yml`'s `encrypted_globs` select; the defaults (`*.encrypted`, `.env.encrypted`) cover the repository root only, so a nested file such as `config/app.yaml.encrypted` needs a glob like `config/*.encrypted`. A `.sopsy.yml` with no `encrypted_globs` key also keeps the older `config/*.encrypted.yaml` layout. `-o` accepts any name, and sopsy warns when membership changes will not re-key the file, or would fail on it, and when `sopsy decrypt` will need `--type`.
 
 #### `decrypt`
 
