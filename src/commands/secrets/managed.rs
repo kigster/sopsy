@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::commands::recipient::{LinkPolicy, globs_select, link_problem};
 use crate::config::{CONFIG_FILE_NAME, Config};
+use crate::error::{Error, Result};
 use crate::git;
 use crate::sops::CreationRules;
 use crate::sops::{FileType, suffix};
@@ -42,7 +43,7 @@ enum Standing {
 /// still applies. The suffix check is case-sensitive, like the rules.
 pub(super) fn recipient_name(destination: &Path) -> PathBuf {
     let covered = || {
-        locate(destination).is_some_and(|place| {
+        locate(destination).ok().flatten().is_some_and(|place| {
             CreationRules::load(&place.repo)
                 .ok()
                 .flatten()
@@ -121,8 +122,10 @@ pub(super) fn warn_if_unmanaged(
 
 /// Classify `destination` against the repository it lands in.
 fn standing(destination: &Path, conventional: bool, policy: LinkPolicy) -> Standing {
-    let Some(Place { repo, rel, real }) = locate(destination) else {
-        return Standing::NoRepository;
+    let Place { repo, rel, real } = match locate(destination) {
+        Ok(Some(place)) => place,
+        Ok(None) => return Standing::NoRepository,
+        Err(err) => return Standing::Unknown(format!("git cannot read the repository ({err})")),
     };
     if !repo.join(CONFIG_FILE_NAME).exists() {
         return Standing::NoRepository;
@@ -179,14 +182,33 @@ struct Place {
     real: PathBuf,
 }
 
-/// The repository `destination` lands in, or `None` outside one.
-fn locate(destination: &Path) -> Option<Place> {
+/// The repository `destination` lands in, `None` outside one, or git's error
+/// when git cannot tell (an unreadable or untrusted repository).
+fn locate(destination: &Path) -> Result<Option<Place>> {
     let parent = match destination.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
-    let canonical_parent = std::fs::canonicalize(parent).ok()?;
-    let repo = std::fs::canonicalize(git::repo_root(&canonical_parent).ok()?).ok()?;
+    let Ok(canonical_parent) = std::fs::canonicalize(parent) else {
+        return Ok(None);
+    };
+    let root = match git::repo_root(&canonical_parent) {
+        Ok(root) => root,
+        Err(Error::NotAGitRepo) => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    Ok(place_in(destination, parent, &canonical_parent, &root))
+}
+
+/// Where `destination`, whose parent `parent` canonicalizes to
+/// `canonical_parent`, lands in the repository rooted at `root`.
+fn place_in(
+    destination: &Path,
+    parent: &Path,
+    canonical_parent: &Path,
+    root: &Path,
+) -> Option<Place> {
+    let repo = std::fs::canonicalize(root).ok()?;
     let name = destination.file_name()?;
     let real = canonical_parent.strip_prefix(&repo).ok()?.join(name);
     let written = std::env::current_dir().ok()?.join(parent);

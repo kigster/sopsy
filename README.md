@@ -1447,6 +1447,7 @@ ______________________________________________________________________
 | `SOPS_AGE_KEY_FILE`                | Standard `sops` var for the age identity file; unless `SOPSY_KEYS_FILE` is set, sopsy honors it and stores there.                     |
 | `SOPS_AGE_KEY`                     | Standard `sops` var holding a literal age identity — how CI decrypts (see [`recipient ci`](#recipient-ci)). sopsy never overrides it. |
 | `SOPSY_SOPS_BIN`                   | Override the `sops` binary path (primarily for testing).                                                                              |
+| `SOPSY_GIT_BIN`                    | Override the `git` binary path (for testing).                                                                                         |
 | `SOPSY_AGE_PLUGIN_SE_BIN`          | Override the `age-plugin-se` binary path (primarily for testing).                                                                     |
 | `SOPSY_AGE_PLUGIN_YUBIKEY_BIN`     | Override the `age-plugin-yubikey` binary path (for testing).                                                                          |
 | `SOPSY_YKMAN_BIN`                  | Override the `ykman` binary that sets a separate YubiKey PUK (for testing).                                                           |
