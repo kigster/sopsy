@@ -41,9 +41,6 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 
 ## Latest Release
 
-<details>
-  <summary>Sopsy 2.0.0 → 2.2.0 Backwards Incompatibility Notice</summary>
-
 > [!WARNING]
 >
 > **Breaking changes in version 2.2.0**:
@@ -64,7 +61,6 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 > - **Re-keying follows `.sops.yaml`.** When its rules cannot be followed, `recipient remove`, `recipient rotate` and `rotate-data-key` refuse without `-y`.
 > - **`sopsy check` judges every tracked `*.encrypted` file.** One that no creation rule covers fails `unmatched-rule`.
 > - **`set` refuses an empty value on piped stdin.** `set -y` with no value fails at once instead of waiting for input. `sopsy set KEY ""` still stores an empty value.
-</details>
 
 ______________________________________________________________________
 
