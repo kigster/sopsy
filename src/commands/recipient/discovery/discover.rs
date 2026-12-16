@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::admission::admit;
 use super::glob::expand_glob_into;
 use super::links::refuse_links;
-use super::rule_source::{rule_covered_paths, walk_literal};
+use super::rule_source::{RuleTrouble, rule_covered_paths, walk_literal};
 use super::skipped::relative;
 use super::{SkipReason, Skipped};
 use crate::config::encrypted_glob_problem;
@@ -38,8 +38,9 @@ pub(crate) struct Discovery {
     /// Real files that a glob or creation rule selects, carrying sops
     /// ciphertext and no other hard links.
     pub(crate) files: Vec<PathBuf>,
-    /// The symlinks a glob or creation rule met, to a file or a directory.
-    /// sopsy works on real files only, so any of them is a refusal.
+    /// The symlinks a glob or creation rule met, to a file or a directory,
+    /// and a symlinked `.sops.yaml`. sopsy works on real files only, so any
+    /// of them is a refusal.
     pub(crate) links: Vec<PathBuf>,
     /// Paths that were left alone, and why.
     pub(crate) skipped: Vec<Skipped>,
@@ -96,7 +97,8 @@ pub(crate) fn discover_encrypted_files(repo: &Path, globs: &[String]) -> Discove
                 candidates.extend(walk_literal(repo, rel, &mut links, &mut skipped));
             }
         }
-        Err(reason) => warnings.push(format!(
+        Err(RuleTrouble::Link(sops_yaml)) => links.push(sops_yaml),
+        Err(RuleTrouble::Unfollowable(reason)) => warnings.push(format!(
             "{reason}; re-keying only the files `encrypted_globs` select, \
              so nested files may be missed"
         )),

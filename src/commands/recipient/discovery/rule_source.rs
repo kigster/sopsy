@@ -5,27 +5,45 @@
 use std::path::{Path, PathBuf};
 
 use super::{SkipReason, Skipped};
-use crate::sops::CreationRules;
+use crate::error::Error;
+use crate::sops::{CreationRules, SOPS_CONFIG_FILE};
+
+/// Why the creation rules gave no paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum RuleTrouble {
+    /// `.sops.yaml` is a symlink, which sopsy refuses rather than reads: a
+    /// refusal, never a warning to accept with `-y`. Holds its path.
+    Link(PathBuf),
+    /// The rules cannot be followed, and why: a warning.
+    Unfollowable(String),
+}
 
 /// The repository-relative `*.encrypted` paths git lists that a `.sops.yaml`
-/// creation rule covers. Empty without a `.sops.yaml`; an error, explaining why
-/// the rules cannot be followed, when it is unreadable, has no rule, uses a
-/// regex sopsy cannot read, or git cannot list the files.
-pub(super) fn rule_covered_paths(repo: &Path) -> std::result::Result<Vec<PathBuf>, String> {
+/// creation rule covers. Empty without a `.sops.yaml`; [`RuleTrouble::Link`]
+/// when it is a symlink; [`RuleTrouble::Unfollowable`], explaining why, when
+/// it is unreadable, has no rule, uses a regex sopsy cannot read, or git
+/// cannot list the files.
+pub(super) fn rule_covered_paths(repo: &Path) -> Result<Vec<PathBuf>, RuleTrouble> {
     let rules = match CreationRules::load(repo) {
         Ok(Some(rules)) => rules,
         Ok(None) => return Ok(Vec::new()),
+        Err(Error::Symlink(_) | Error::Symlinks(_)) => {
+            return Err(RuleTrouble::Link(repo.join(SOPS_CONFIG_FILE)));
+        }
         Err(err) => {
-            return Err(format!(
+            return Err(RuleTrouble::Unfollowable(format!(
                 "cannot follow the .sops.yaml creation rules ({err})"
-            ));
+            )));
         }
     };
     if let Some(problem) = rules.unfollowable() {
-        return Err(problem);
+        return Err(RuleTrouble::Unfollowable(problem));
     }
-    let listed = crate::git::candidate_files(repo)
-        .map_err(|err| format!("cannot list the repository's files with git ({err})"))?;
+    let listed = crate::git::candidate_files(repo).map_err(|err| {
+        RuleTrouble::Unfollowable(format!(
+            "cannot list the repository's files with git ({err})"
+        ))
+    })?;
     Ok(rules.covered_artifacts(listed))
 }
 
