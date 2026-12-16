@@ -2,10 +2,13 @@
 //! (`sops filestatus`) before decrypting, whatever the output mode, and before
 //! any output file is touched.
 //!
-//! Runs **real** `sops`: `filestatus` needs no key, so no age key is set up.
-//! Every command gets its own cwd, so the tests run in parallel.
+//! Runs **real** `sops` (`filestatus` needs no key), except where a fake
+//! stands in for an old sops. Each test builds its own temp dir and passes the
+//! child its env explicitly, never mutating the test process's own, so the
+//! tests run in parallel.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command as StdCommand;
 
 use assert_cmd::Command;
 use assert_fs::TempDir;
@@ -104,4 +107,96 @@ fn run_refuses_a_plaintext_file() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(NOT_SOPS));
+}
+
+/// `binary` is the type for any name without a known extension; plaintext of
+/// that type still gets the plain "not SOPS-encrypted" answer.
+#[test]
+fn a_plaintext_binary_file_is_refused_clearly() {
+    let dir = repo_with("blob.encrypted", "just some bytes\n");
+    sopsy(dir.path())
+        .args(["decrypt", "blob.encrypted"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "blob.encrypted is not a SOPS-encrypted file",
+        ))
+        .stderr(predicate::str::contains("--type"));
+}
+
+/// A real age key, a `.sops.yaml` for `*.encrypted`, and a SOPS dotenv file
+/// `.env.encrypted` holding `A=1`; returns the key file.
+fn encrypted_repo(dir: &Path) -> PathBuf {
+    let key_file = dir.join("age.key");
+    let out = StdCommand::new("age-keygen")
+        .arg("-o")
+        .arg(&key_file)
+        .output()
+        .expect("age-keygen should be installed");
+    let public_key = String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .find_map(|l| l.split("Public key:").nth(1))
+        .map(|s| s.trim().to_string())
+        .expect("age-keygen should print the public key");
+    std::fs::write(
+        dir.join(".sops.yaml"),
+        format!("creation_rules:\n  - path_regex: \\.encrypted$\n    age: {public_key}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join(".env"), "A=1\n").unwrap();
+    sopsy(dir)
+        .args(["encrypt", ".env", "-o", ".env.encrypted"])
+        .assert()
+        .success();
+    key_file
+}
+
+/// A pipe (here `/dev/stdin`) can be read once; the check must not consume it.
+#[cfg(unix)]
+#[test]
+fn a_pipe_is_decrypted_without_being_checked() {
+    let dir = TempDir::new().unwrap();
+    let key_file = encrypted_repo(dir.path());
+    let ciphertext = std::fs::read(dir.path().join(".env.encrypted")).unwrap();
+    sopsy(dir.path())
+        .env("SOPS_AGE_KEY_FILE", &key_file)
+        .env_remove("SOPSY_KEYS_FILE")
+        .args(["decrypt", "/dev/stdin", "--type", "dotenv"])
+        .write_stdin(ciphertext)
+        .assert()
+        .success()
+        .stdout("A=1\n");
+}
+
+/// sops before 3.10 has no `filestatus --input-type`; asking an old sops
+/// would run its default (edit) action, so sopsy skips the check there.
+#[test]
+fn an_old_sops_is_never_asked_for_filestatus() {
+    let dir = repo_with(".env.encrypted", "ciphertext\n");
+    let fake = dir.path().join("fake-sops");
+    let marker = dir.path().join("filestatus-was-called");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\n\
+             [ \"$1\" = --version ] && {{ echo 'sops 3.9.4'; exit 0; }}\n\
+             [ \"$1\" = filestatus ] && {{ touch '{}'; exit 1; }}\n\
+             echo A=1\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    sopsy(dir.path())
+        .env("SOPSY_SOPS_BIN", &fake)
+        .args(["decrypt", ".env.encrypted"])
+        .write_stdin("")
+        .assert()
+        .success()
+        .stdout("A=1\n");
+    assert!(!marker.exists(), "sops filestatus must not run on sops 3.9");
 }
