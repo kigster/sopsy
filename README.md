@@ -792,7 +792,7 @@ The `.gitignore` rules `sopsy init` ensures are present:
 *.bak
 ```
 
-`*.private` and `*.public` cover a break-glass or CI key left behind by an interrupted ceremony; `*.bak` covers the plaintext backups `decrypt -w -O` makes.
+`*.private` and `*.public` cover a break-glass or CI key left behind by an interrupted ceremony; `*.bak` covers the plaintext backups that `decrypt -w -O`, and `encrypt -O` over plaintext, make.
 
 A minimal generated `.sops.yaml` looks like:
 
@@ -1148,7 +1148,7 @@ One-shot encrypt/decrypt of a single file, defaulting to **stdout** so it compos
 | `<file>`              | The plaintext file to encrypt (`.env`/`.yaml`/`.json`/`.ini`/…).                                  |
 | `-o, --output <FILE>` | Write ciphertext to a file instead of stdout. Name it `<name>.<ext>.encrypted`; see below.        |
 | `-w, --write`         | Write to `FILE.encrypted`, next to the input.                                                     |
-| `-O, --overwrite`     | Replace an existing output file without asking.                                                   |
+| `-O, --overwrite`     | Replace an existing output file without asking; one that is not SOPS ciphertext is backed up first. |
 | `--type <T>`          | Override the format (`dotenv`/`yaml`/`json`/`ini`/`binary`) if the name lacks a usable extension. |
 
 ```bash
@@ -1158,6 +1158,8 @@ sopsy encrypt config.json > config.json.encrypted
 ```
 
 Name every encrypted artifact `<name>.<ext>.encrypted`. That is the name the generated `.sops.yaml` rule (`\.encrypted$`) covers. Membership changes and `rotate-data-key` re-key the files `.sopsy.yml`'s `encrypted_globs` select, plus every file git lists (tracked, or untracked and not ignored) that a `.sops.yaml` creation rule covers, at any depth. A `.sopsy.yml` with no `encrypted_globs` key also keeps the older `config/*.encrypted.yaml` layout. So `config/app.yaml.encrypted` is re-keyed and checked like `.env.encrypted`; a gitignored one is not. `-o` accepts any name, and sopsy warns when membership changes will not re-key the file, or would fail on it, and when `sopsy decrypt` will need `--type`.
+
+When `-O`, `-y` or `SOPSY_ASSUME_YES` replaces an output file that `sops filestatus` does not confirm is SOPS ciphertext (say, plaintext saved under the `.encrypted` name), encrypt first keeps it as `FILE.YYYY-MM-DD.HHMMSS.bak`, as decrypt does: mode `0600`, and inside a git repository `*.bak` is added to `.gitignore`. An output that sops 3.10+ confirms is ciphertext, of any type, is replaced without a backup. When sops cannot tell (an older sops, or a file it cannot read), sopsy backs the file up and says why.
 
 #### `decrypt`
 
