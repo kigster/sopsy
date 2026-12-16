@@ -28,6 +28,10 @@ pub fn rotate_data_key(ui: &Ui, args: &RotateDataKeyArgs) -> Result<()> {
         let repo = current_repo_root()?;
         (repository_files(ui, &repo)?, Some(repo))
     } else {
+        // Every named file is vetted before any is rotated.
+        for file in &args.files {
+            crate::fs_guard::require_real_file(file)?;
+        }
         (args.files.clone(), None)
     };
     if files.is_empty() {

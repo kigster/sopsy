@@ -23,7 +23,22 @@ pub(super) enum Direction {
 /// Resolve the destination: `None` means stdout, `Some` a file.
 ///
 /// `-o -` and no flag both mean stdout. `-w` derives the name from `input`.
+/// A destination that is a symlink is refused: sopsy writes real files only.
 pub(super) fn destination(
+    direction: Direction,
+    input: &Path,
+    output: Option<&Path>,
+    write: bool,
+) -> Result<Option<PathBuf>> {
+    let destination = chosen(direction, input, output, write)?;
+    if let Some(path) = &destination {
+        crate::fs_guard::require_real_file(path)?;
+    }
+    Ok(destination)
+}
+
+/// The destination the flags name, before it is vetted.
+fn chosen(
     direction: Direction,
     input: &Path,
     output: Option<&Path>,
@@ -44,7 +59,8 @@ pub(super) fn destination(
     Ok(Some(path.to_path_buf()))
 }
 
-/// Whether `a` and `b` name one existing file, through `..`, `.` or symlinks.
+/// Whether `a` and `b` name one existing file, through `..`, `.` or a linked
+/// directory.
 fn same_file(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,

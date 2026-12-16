@@ -20,16 +20,31 @@ use crate::error::{Error, Result};
 const MAX_LINK_HOPS: usize = 40;
 
 /// Refuse `path` when it is a symbolic link, dangling or not, with
-/// [`Error::Symlink`] naming the link and the real file it leads to. A missing
-/// path is fine: it is a destination sopsy will create.
+/// [`Error::Symlink`] naming the link and the real file it leads to, both
+/// relative to the current directory when they are below it. A missing path
+/// is fine: it is a destination sopsy will create.
 pub(crate) fn require_real_file(path: &Path) -> Result<()> {
     match symlink_target(path) {
         Some(target) => Err(Error::Symlink {
-            link: path.to_path_buf(),
-            target,
+            link: below_cwd(path),
+            target: below_cwd(&target),
         }),
         None => Ok(()),
     }
+}
+
+/// `path` relative to the current directory when it lies below it, so a
+/// repository file reads `.sops.yaml` rather than its absolute path.
+fn below_cwd(path: &Path) -> PathBuf {
+    let Ok(cwd) = std::env::current_dir() else {
+        return path.to_path_buf();
+    };
+    let canonical = std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
+    [cwd, canonical]
+        .iter()
+        .find_map(|base| path.strip_prefix(base).ok())
+        .filter(|rel| !rel.as_os_str().is_empty())
+        .map_or_else(|| path.to_path_buf(), Path::to_path_buf)
 }
 
 /// The file at the end of the symlink `path`, or `None` when `path` is not a

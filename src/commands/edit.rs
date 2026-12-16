@@ -22,7 +22,9 @@ pub fn run(ui: &Ui, args: &EditArgs) -> Result<()> {
     // Fail early with a friendly message if `sops` isn't installed.
     sops::ensure_available()?;
 
-    // Refuse to hand a non-existent path to sops; its raw error is cryptic.
+    // sopsy works on real files only; and refuse to hand a non-existent path
+    // to sops, whose raw error is cryptic.
+    crate::fs_guard::require_real_file(&args.file)?;
     if !args.file.exists() {
         return Err(Error::FileNotFound(args.file.clone()));
     }

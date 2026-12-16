@@ -23,8 +23,9 @@ pub use run::run;
 pub use values::{set, unset};
 
 /// The type of an existing encrypted `file`: `explicit`, else detected from
-/// its name.
+/// its name. A symlink is refused: sopsy works on real files only.
 fn encrypted_file_type(file: &Path, explicit: Option<FileType>) -> Result<FileType> {
+    crate::fs_guard::require_real_file(file)?;
     if !file.exists() {
         return Err(Error::FileNotFound(file.to_path_buf()));
     }

@@ -14,6 +14,9 @@
 //! file target already exists, [`existing`] decides whether to replace it, back
 //! it up first, or ask.
 //!
+//! sopsy works on real files only: a symlinked input or destination is
+//! refused before anything is decrypted or written.
+//!
 //! The secret payload goes to **stdout** so it stays pipe-clean; status messages
 //! are only printed when writing to a file (`-o`/`-w`), where they cannot corrupt the
 //! output.
@@ -30,6 +33,7 @@ use self::sink::Sink;
 use self::target::Direction;
 use crate::cli::{SecretsCommand, SecretsDecryptArgs, SecretsEncryptArgs};
 use crate::error::{Error, Result};
+use crate::fs_guard::require_real_file;
 use crate::sops::{self, FileType, suffix};
 use crate::ui::Ui;
 
@@ -43,6 +47,7 @@ pub fn run(ui: &Ui, command: &SecretsCommand) -> Result<()> {
 
 /// Encrypt a plaintext file to stdout, `-o <file>` or `FILE.encrypted` (`-w`).
 fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
+    require_real_file(&args.file)?;
     if !args.file.exists() {
         return Err(Error::FileNotFound(args.file.clone()));
     }
@@ -83,6 +88,7 @@ fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
 /// The whole plaintext is decrypted into memory before the target is touched,
 /// so a failed decrypt never truncates an existing file.
 fn decrypt(ui: &Ui, args: &SecretsDecryptArgs) -> Result<()> {
+    require_real_file(&args.file)?;
     if !args.file.exists() {
         return Err(Error::FileNotFound(args.file.clone()));
     }
