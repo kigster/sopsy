@@ -25,6 +25,8 @@ pub mod hardware;
 pub mod help;
 pub mod keystore;
 pub mod sops;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod ui;
 
 use std::io::IsTerminal;
