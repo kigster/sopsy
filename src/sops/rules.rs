@@ -396,6 +396,75 @@ mod tests {
         }
     }
 
+    fn is_unfollowable(path_regex: &str) -> bool {
+        // A YAML literal block keeps every character of the regex as written.
+        let raw = format!("creation_rules:\n  - path_regex: |-\n      {path_regex}\n");
+        CreationRules::parse(&raw).unwrap().unfollowable().is_some()
+    }
+
+    /// Issue #85: Go reads a `^` or `$` away from the pattern's start or end
+    /// as an anchor (which cannot match mid-path), and `^*` as a repeated
+    /// anchor; the matcher would read them as literals.
+    #[test]
+    fn misplaced_anchors_make_the_rules_unfollowable() {
+        for unsupported in [
+            "a^b",
+            "^^secrets/",
+            "secrets/^",
+            "a$b",
+            r"\.encrypted$$",
+            "^*x",
+            "a$*",
+        ] {
+            assert!(is_unfollowable(unsupported), "{unsupported}");
+        }
+    }
+
+    /// Issue #85: patterns Go's `regexp` refuses to compile, so sops would
+    /// fail on them, make the rules unfollowable.
+    #[test]
+    fn patterns_go_cannot_compile_make_the_rules_unfollowable() {
+        for unsupported in [
+            r"*\.encrypted$",
+            "a**",
+            r"x\.**y",
+            r"secrets\",
+            r"\é\.encrypted$",
+        ] {
+            assert!(is_unfollowable(unsupported), "{unsupported}");
+        }
+    }
+
+    /// Issue #85: anchors and escapes where Go reads them as sopsy does stay
+    /// followable.
+    #[test]
+    fn well_placed_anchors_and_escapes_stay_followable() {
+        for supported in [
+            "^$",
+            r"^secrets/.*\.encrypted$",
+            r"\$HOME",
+            r"a\^b",
+            r"a\$",
+            r"\\$",
+            r"a*b*",
+            "é",
+            "",
+        ] {
+            assert!(!is_unfollowable(supported), "{supported}");
+        }
+        assert!(regex_is_match(r"\\$", r"dir\"));
+        assert!(regex_is_match(r"a\$", "a$"));
+        assert!(regex_is_match(r"a\^b", "xa^b"));
+    }
+
+    /// Issue #85: Go's `.` does not match a newline (no `s` flag).
+    #[test]
+    fn dot_does_not_match_a_newline() {
+        assert!(!regex_is_match("^a.b$", "a\nb"));
+        assert!(!regex_is_match("^a.*b$", "a\nb"));
+        assert!(regex_is_match("^a.b$", "a b"));
+    }
+
     #[test]
     fn load_reports_a_missing_and_an_invalid_file() {
         let dir = assert_fs::TempDir::new().unwrap();
