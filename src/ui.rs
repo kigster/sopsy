@@ -193,6 +193,13 @@ impl Ui {
         self.yes_flag || self.assumes_yes()
     }
 
+    /// Whether the user accepted, with `-y/--yes` or [`ASSUME_YES_ENV`], that
+    /// a revoking or rotating command re-keys only the `encrypted_globs`
+    /// matches when the `.sops.yaml` creation rules cannot be followed.
+    pub fn accepts_fallback(&self) -> bool {
+        self.yes_flag || self.assumes_yes()
+    }
+
     /// A clone of this handle with `--git` disabled, for nested command calls
     /// that must not emit their own staging advice — e.g. `sopsy init` invoking
     /// the break-glass ceremony, since `init` stages the whole file set once at

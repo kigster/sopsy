@@ -6,7 +6,8 @@ Issues #35 and #40.
 
 - Every encrypted artifact ends in `.encrypted`: `<name>.<ext>.encrypted`, at any depth (`.env.encrypted`, `config/app.yaml.encrypted`).
 - The `config/*.encrypted.yaml` layout is gone: no default glob, no docs. Init's creation rule (`\.encrypted$`) never covered it.
-- Default `encrypted_globs`: `*.encrypted`, `.env.encrypted`.
+- Default `encrypted_globs`: `*.encrypted`, `.env.encrypted`. `init` writes them.
+- A `.sopsy.yml` with no `encrypted_globs` key also keeps `config/*.encrypted.yaml`, so older repositories do not drop those files on upgrade. An explicit key means exactly what it lists.
 - `encrypt -o` writes any name. Recipients come from the destination (`.encrypted` appended when missing), so path-scoped rules apply.
 - `encrypt -o` warns when the destination is outside the managed set below (not re-keyed; `decrypt` may need `--type`), when git ignores it, and when a glob selects a name no creation rule covers (re-keying would fail).
 
@@ -30,6 +31,9 @@ flowchart LR
 ```
 
 - Both sources go through the same link rules: no symlink out of the repository, no untracked symlink target, no hard links, canonical path inside the repository, and the re-check right before each rewrite.
-- No `.sops.yaml`: globs only, silently. Unreadable `.sops.yaml`, no rule with a `path_regex`, or a git failure: globs only, with a warning; the command still succeeds.
+- No `.sops.yaml`: globs only, silently.
+- Unreadable `.sops.yaml`, no rule with a `path_regex`, or a git failure: the rules cannot be followed.
+  - `recipient add`, `approve`, break-glass and CI ceremonies: warn, re-key the glob matches, succeed.
+  - `recipient remove`, `recipient rotate` (and `--new-data-key`), `rotate-data-key`: fail with an error, unless `-y/--yes` (or `SOPSY_ASSUME_YES`) accepts a glob-only re-key. A missed file there keeps a revoked key silently.
 - Regex matching is sopsy's small matcher (`^ $ . * \`), shared with `sopsy check` in `src/sops/rules.rs`. A rule without `path_regex` is not followed. Unsupported syntax (`( | ) [ ] ?`) matches literally, so such a rule selects nothing; the globs still apply.
 - `sopsy check` examines the glob matches plus the rule-covered `*.encrypted` files git lists. It skips the link rules and does not require ciphertext, because it reports files that lack it.

@@ -74,7 +74,7 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
         "replaced `{name}`'s key in {CONFIG_FILE_NAME} and {SOPS_CONFIG_FILE_NAME}"
     ));
 
-    if let Err(err) = run_updatekeys(ui, &repo, false) {
+    if let Err(err) = run_updatekeys(ui, &repo, false, Fallback::RequireYes) {
         return Err(snapshot.roll_back(ui, err, "the old key is still in use"));
     }
     ui.success(format!(
@@ -158,7 +158,7 @@ fn check_owner(old: &Recipient, me: Option<&str>, skip: bool) -> Result<()> {
 fn new_data_key(ui: &Ui, repo: &Path) -> Result<()> {
     let globs = load_config(repo)?.encrypted_globs;
     let policy = LinkPolicy::from_ui(ui);
-    for file in discover_and_warn(ui, repo, &globs) {
+    for file in discover_and_warn(ui, repo, &globs, Fallback::RequireYes)? {
         verify_before_rewrite(repo, &file, policy)?;
         sops::rotate_in_place(&file, sops::FileType::from_path(&file))?;
         ui.success(format!(

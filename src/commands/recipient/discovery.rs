@@ -140,9 +140,28 @@ pub(crate) fn collect_encrypted_files(
     Ok(discover_encrypted_files(repo, globs, policy).files)
 }
 
+/// What a rewriting command does when discovery cannot follow the
+/// `.sops.yaml` creation rules and falls back to the globs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fallback {
+    /// Warn and re-key the glob matches. For commands that grant access
+    /// (`recipient add`, `approve`): a missed file is visible, since the new
+    /// member cannot open it.
+    Warn,
+    /// Refuse unless `-y/--yes` accepts the glob-only re-key. For commands
+    /// that revoke or rotate (`recipient remove`, `rotate-data-key`): a missed
+    /// file keeps the old keys without anyone noticing.
+    RequireYes,
+}
+
 /// [`discover_encrypted_files`], warning about every skipped path on `ui`.
 /// For the commands that are about to rewrite the files it returns.
-pub(crate) fn discover_and_warn(ui: &Ui, repo: &Path, globs: &[String]) -> Vec<PathBuf> {
+pub(crate) fn discover_and_warn(
+    ui: &Ui,
+    repo: &Path,
+    globs: &[String],
+    fallback: Fallback,
+) -> Result<Vec<PathBuf>> {
     let Discovery {
         files,
         skipped,
@@ -151,10 +170,17 @@ pub(crate) fn discover_and_warn(ui: &Ui, repo: &Path, globs: &[String]) -> Vec<P
     for warning in &warnings {
         ui.warn(warning);
     }
+    if !warnings.is_empty() && fallback == Fallback::RequireYes && !ui.accepts_fallback() {
+        return Err(Error::Validation(format!(
+            "{}; nested secrets could keep the old keys. Fix .sops.yaml or git, or pass \
+             -y/--yes to re-key only the files `encrypted_globs` select",
+            warnings.join("; ")
+        )));
+    }
     for skip in &skipped {
         ui.warn(skip.describe(repo));
     }
-    files
+    Ok(files)
 }
 
 /// What [`discover_encrypted_files`] found under a repository.
