@@ -81,10 +81,17 @@ fn binary_round_trip_with_real_sops_keeps_every_byte() {
     assert_eq!(std::fs::read(dir.path().join("copy.bin")).unwrap(), BYTES);
 }
 
-/// A fake `sops` whose every output is [`BYTES`].
+/// A fake `sops` that calls every file encrypted (`filestatus`) and answers
+/// everything else with [`BYTES`].
 fn raw_bytes_sops(dir: &Path) -> PathBuf {
     let fake = dir.join("fake-sops");
-    std::fs::write(&fake, "#!/bin/sh\nprintf '\\000\\001\\377\\200A\\n'\n").unwrap();
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\n\
+         if [ \"$1\" = filestatus ]; then echo '{\"encrypted\":true}'; exit 0; fi\n\
+         printf '\\000\\001\\377\\200A\\n'\n",
+    )
+    .unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

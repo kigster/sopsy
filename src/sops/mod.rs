@@ -27,7 +27,10 @@ use std::process::Command;
 
 use crate::error::{Error, Result};
 
+mod status;
 pub(crate) mod suffix;
+
+pub use status::ensure_encrypted;
 
 /// The default name of the external binary this module drives.
 pub const SOPS_BIN: &str = "sops";
@@ -236,9 +239,11 @@ pub fn encrypt_to_bytes(
 
 /// Decrypt `file` and return its plaintext bytes.
 ///
-/// Runs `sops --decrypt --input-type T --output-type T <file>` and returns
-/// stdout untouched: a `binary` payload need not be UTF-8.
+/// First checks the file is SOPS-encrypted ([`ensure_encrypted`]), then runs
+/// `sops --decrypt --input-type T --output-type T <file>` and returns stdout
+/// untouched: a `binary` payload need not be UTF-8.
 pub fn decrypt_bytes(file: &Path, file_type: FileType) -> Result<Vec<u8>> {
+    ensure_encrypted(file, file_type)?;
     let ty = file_type.as_sops_type();
     let mut command = Command::new(sops_bin());
     crate::keystore::configure_sops_env(&mut command);
@@ -323,8 +328,10 @@ fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
 /// `sopsy run` reads its variables from. (sops's dotenv output writes a newline
 /// and a literal backslash-n the same way, so it cannot be decoded losslessly.)
 ///
-/// Fails, rather than replacing bytes, if sops's output is not UTF-8.
+/// Checks the file is SOPS-encrypted first ([`ensure_encrypted`]), and fails,
+/// rather than replacing bytes, if sops's output is not UTF-8.
 pub fn decrypt_as_json(file: &Path, file_type: FileType) -> Result<String> {
+    ensure_encrypted(file, file_type)?;
     let mut command = Command::new(sops_bin());
     crate::keystore::configure_sops_env(&mut command);
     let output = command
