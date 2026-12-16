@@ -2,8 +2,8 @@
 //! when the parent shell already exports a different `SOPS_AGE_KEY_FILE`.
 //!
 //! A fake `sops` (via `SOPSY_SOPS_BIN`) prints the `SOPS_AGE_KEY_FILE` it was
-//! started with, so each test sees exactly what sopsy handed the child. Every
-//! command gets its own env, so nothing global is mutated.
+//! started with, so each test sees exactly what sopsy handed the child. The
+//! test process's own environment is never mutated.
 
 use std::path::{Path, PathBuf};
 
@@ -85,14 +85,35 @@ fn an_inherited_sops_age_key_file_is_honored_without_sopsy_keys_file() {
     );
 }
 
-/// A `SOPSY_KEYS_FILE` that does not exist yet (keys kept in the keyring only)
-/// still keeps the inherited file away from sops.
+/// A `SOPSY_KEYS_FILE` that does not exist (a typo, a vanished temp dir) is
+/// still what sops gets, so it fails loudly rather than reading another file.
 #[test]
 fn a_missing_sopsy_keys_file_still_overrides_the_inherited_one() {
     let dir = TempDir::new().unwrap();
     let inherited = key_file(dir.path(), "b.txt");
+    let missing = dir.path().join("missing.txt");
     let mut cmd = decrypt(dir.path());
-    cmd.env("SOPSY_KEYS_FILE", dir.path().join("missing.txt"))
+    cmd.env("SOPSY_KEYS_FILE", &missing)
         .env("SOPS_AGE_KEY_FILE", &inherited);
-    assert_eq!(child_key_file(&mut cmd), "KEYFILE=<unset>");
+    assert_eq!(
+        child_key_file(&mut cmd),
+        format!("KEYFILE={}", missing.display())
+    );
+}
+
+/// A user's literal `SOPS_AGE_KEY` (break-glass, CI) turns sopsy's key setup
+/// off entirely, so the inherited `SOPS_AGE_KEY_FILE` reaches sops untouched.
+#[test]
+fn a_user_sops_age_key_leaves_the_inherited_key_file_alone() {
+    let dir = TempDir::new().unwrap();
+    let ours = key_file(dir.path(), "a.txt");
+    let inherited = key_file(dir.path(), "b.txt");
+    let mut cmd = decrypt(dir.path());
+    cmd.env("SOPSY_KEYS_FILE", &ours)
+        .env("SOPS_AGE_KEY_FILE", &inherited)
+        .env("SOPS_AGE_KEY", "AGE-SECRET-KEY-1PLACEHOLDER");
+    assert_eq!(
+        child_key_file(&mut cmd),
+        format!("KEYFILE={}", inherited.display())
+    );
 }
