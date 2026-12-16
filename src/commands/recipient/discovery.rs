@@ -237,21 +237,15 @@ pub(crate) fn discover_encrypted_files(
 /// covers. Empty without a `.sops.yaml`; an error, explaining why the rules
 /// cannot be followed, when it is unreadable or git cannot list the files.
 fn rule_covered_paths(repo: &Path) -> std::result::Result<Vec<PathBuf>, String> {
-    let rules = match CreationRules::load(repo) {
-        Ok(Some(rules)) => rules,
-        Ok(None) => return Ok(Vec::new()),
-        Err(err) => {
-            return Err(format!(
-                "cannot follow the .sops.yaml creation rules ({err})"
-            ));
-        }
-    };
-    let listed = crate::git::candidate_files(repo)
-        .map_err(|err| format!("cannot list the repository's files with git ({err})"))?;
-    Ok(listed
-        .into_iter()
-        .filter(|rel| rules.covers(&rel.to_string_lossy()))
-        .collect())
+    match CreationRules::load(repo) {
+        Ok(Some(rules)) => rules
+            .covered_files(repo)
+            .map_err(|err| format!("cannot list the repository's files with git ({err})")),
+        Ok(None) => Ok(Vec::new()),
+        Err(err) => Err(format!(
+            "cannot follow the .sops.yaml creation rules ({err})"
+        )),
+    }
 }
 
 /// Walk the repository-relative path `rel` one segment at a time, crossing a

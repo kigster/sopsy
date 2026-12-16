@@ -7,7 +7,7 @@
 //! sops matches a rule's `path_regex` against the file's path relative to the
 //! directory holding `.sops.yaml`; callers pass repository-relative paths.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -63,6 +63,19 @@ impl CreationRules {
     /// Whether there are no rules at all.
     pub(crate) fn is_empty(&self) -> bool {
         self.rules.is_empty()
+    }
+
+    /// The files git lists in `repo` (tracked, or untracked and not ignored)
+    /// that a rule covers, relative to `repo`, at any depth.
+    /// Without a rule that has a `path_regex`, git is not asked.
+    pub(crate) fn covered_files(&self, repo: &Path) -> Result<Vec<PathBuf>> {
+        if self.rules.iter().all(Option::is_none) {
+            return Ok(Vec::new());
+        }
+        Ok(crate::git::candidate_files(repo)?
+            .into_iter()
+            .filter(|rel| self.covers(&rel.to_string_lossy()))
+            .collect())
     }
 
     /// Whether a rule's `path_regex` matches the repository-relative `path`.

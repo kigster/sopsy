@@ -1157,7 +1157,7 @@ sopsy encrypt config/app.yaml -o config/app.yaml.encrypted
 sopsy encrypt config.json > config.json.encrypted
 ```
 
-Name every encrypted artifact `<name>.<ext>.encrypted`. That is the name the generated `.sops.yaml` rule (`\.encrypted$`) covers. Membership changes and `rotate-data-key` re-key the files `.sopsy.yml`'s `encrypted_globs` select; the defaults (`*.encrypted`, `.env.encrypted`) cover the repository root only, so a nested file such as `config/app.yaml.encrypted` needs a glob like `config/*.encrypted`. `-o` accepts any name, and sopsy warns when membership changes will not re-key the file, or would fail on it, and when `sopsy decrypt` will need `--type`.
+Name every encrypted artifact `<name>.<ext>.encrypted`. That is the name the generated `.sops.yaml` rule (`\.encrypted$`) covers. Membership changes and `rotate-data-key` re-key the files `.sopsy.yml`'s `encrypted_globs` select, plus every file git lists (tracked, or untracked and not ignored) that a `.sops.yaml` creation rule covers, at any depth. So `config/app.yaml.encrypted` is re-keyed and checked like `.env.encrypted`; a gitignored one is not. `-o` accepts any name, and sopsy warns when membership changes will not re-key the file, or would fail on it, and when `sopsy decrypt` will need `--type`.
 
 #### `decrypt`
 
@@ -1215,7 +1215,7 @@ The seven invariants:
 1. `.env` is **not** tracked by git.
 1. `.env` **is** gitignored.
 1. `.sops.yaml` exists and parses with at least one `creation_rules` entry.
-1. Every encrypted file (matching `.sopsy.yml`'s `encrypted_globs`) matches at least one `.sops.yaml` `path_regex`.
+1. Every encrypted file (matching `.sopsy.yml`'s `encrypted_globs`, or a `*.encrypted` file at any depth that git lists and a creation rule covers) matches at least one `.sops.yaml` `path_regex`.
 1. No plaintext secrets are tracked (`.env`/`.env.*` that isn't `.env.example`/`*.encrypted`, or any `*.key`/`*.pem`/`*.private`).
 1. Every encrypted file carries sops metadata (`sops` section + `ENC[`).
 1. A break-glass recipient exists in `.sopsy.yml`.

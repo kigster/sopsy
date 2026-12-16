@@ -2,7 +2,8 @@
 //! user when it will not.
 //!
 //! Membership changes and `rotate-data-key` re-key the files `.sopsy.yml`'s
-//! `encrypted_globs` select. `encrypt -o` writes any name, so it compares the
+//! `encrypted_globs` select, and the files git lists that a `.sops.yaml`
+//! creation rule covers. `encrypt -o` writes any name, so it compares the
 //! destination with that set and warns when the two disagree.
 
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::commands::recipient::globs_select;
 use crate::config::Config;
 use crate::git;
+use crate::sops::rules::CreationRules;
 use crate::sops::{FileType, suffix};
 use crate::ui::Ui;
 
@@ -18,8 +20,8 @@ use crate::ui::Ui;
 enum Standing {
     /// Selected, and named `<name>.<ext>.encrypted`: nothing to say.
     Managed,
-    /// Selected by a glob, but the name lacks the `.encrypted` suffix the
-    /// generated creation rule needs, so re-keying it would fail.
+    /// Selected by a glob, but no creation rule covers the name, so re-keying
+    /// it would fail.
     SelectedButMisnamed,
     /// Not selected: membership changes will not re-key it.
     Unmanaged { ignored: bool },
@@ -35,8 +37,8 @@ pub(super) fn warn_if_unmanaged(ui: &Ui, destination: &Path, file_type: FileType
     match standing {
         Standing::Managed => {}
         Standing::SelectedButMisnamed => ui.warn(format!(
-            "`.sopsy.yml` encrypted_globs select `{shown}`, but no generated creation rule \
-             covers that name, so membership changes will fail on it; name it `{}`",
+            "`.sopsy.yml` encrypted_globs select `{shown}`, but no `.sops.yaml` creation \
+             rule covers that name, so membership changes will fail on it; name it `{}`",
             suggested_name(destination).display()
         )),
         Standing::NoRepository if conventional => {}
@@ -69,13 +71,22 @@ fn standing(destination: &Path, conventional: bool) -> Standing {
     let Ok(config) = Config::load_from_dir(&repo) else {
         return Standing::NoRepository;
     };
-    let selected = globs_select(&config.encrypted_globs, &rel.to_string_lossy());
-    match (selected, conventional) {
+    let rel_text = rel.to_string_lossy();
+    let ignored = git::is_ignored(&repo, &rel).unwrap_or(false);
+    let covered = !ignored
+        && CreationRules::load(&repo)
+            .ok()
+            .flatten()
+            .is_some_and(|rules| rules.covers(&rel_text));
+    match (
+        globs_select(&config.encrypted_globs, &rel_text),
+        conventional,
+    ) {
         (true, true) => Standing::Managed,
+        (true, false) if covered => Standing::Managed,
         (true, false) => Standing::SelectedButMisnamed,
-        (false, _) => Standing::Unmanaged {
-            ignored: git::is_ignored(&repo, &rel).unwrap_or(false),
-        },
+        (false, _) if covered => Standing::Managed,
+        (false, _) => Standing::Unmanaged { ignored },
     }
 }
 
