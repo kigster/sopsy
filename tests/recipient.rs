@@ -2013,6 +2013,106 @@ fn membership_and_rotation_reach_a_nested_file_the_creation_rule_covers() {
     );
 }
 
+/// Replace `.sops.yaml` with a single catch-all rule (no `path_regex`) for
+/// `public_key`: sops still encrypts, but sopsy cannot follow the rule.
+fn write_unfollowable_sops_yaml(repo: &Path, public_key: &str) {
+    std::fs::write(
+        repo.join(".sops.yaml"),
+        format!("creation_rules:\n  - age: {public_key}\n"),
+    )
+    .unwrap();
+}
+
+/// Owner decision on #40: when the creation rules cannot be followed,
+/// `recipient add` and `approve` warn and proceed, while `recipient remove`
+/// refuses unless `-y/--yes` accepts the glob-only re-key. Runs real `sops`.
+#[test]
+#[serial]
+fn remove_refuses_a_glob_only_rekey_without_yes_but_add_and_approve_proceed() {
+    let original = std::env::current_dir().unwrap();
+    let dir = TempDir::new().unwrap();
+    let (repo, key_a, key_b) = setup_repo(dir.path());
+    write_unfollowable_sops_yaml(&repo, &key_a.public);
+    set_age_key_file(Some(&key_a.file));
+    set_env("SOPSY_ASSUME_YES", None);
+
+    let added = recipient::run(
+        &test_ui(),
+        &add_command("extra", &key_b.public, false, false),
+    );
+    let removed = recipient::run(&test_ui(), &remove_command("extra", false));
+    let still_there = Config::load_from_dir(&repo)
+        .unwrap()
+        .recipient("extra")
+        .is_some();
+    let removed_with_yes = recipient::run(
+        &test_ui().with_yes_flag(true),
+        &remove_command("extra", false),
+    );
+    let gone = Config::load_from_dir(&repo)
+        .unwrap()
+        .recipient("extra")
+        .is_none();
+
+    bob_joins(&key_b);
+    set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+    let approved = approve_bob();
+    set_env("SOPSY_ASSUME_YES", None);
+
+    set_age_key_file(None);
+    restore_cwd(&original);
+
+    added.expect("recipient add warns and proceeds");
+    let err = removed.expect_err("recipient remove must refuse a glob-only re-key");
+    assert!(err.to_string().contains("--yes"), "{err}");
+    assert!(still_there, "a refused remove must roll back");
+    removed_with_yes.expect("recipient remove --yes proceeds with the globs");
+    assert!(gone, "remove --yes removes the recipient");
+    approved.expect("approve warns and proceeds");
+}
+
+/// Owner decision on #40: `rotate-data-key` refuses a glob-only rotation
+/// unless `-y/--yes` is given. Runs real `sops`.
+#[test]
+#[serial]
+fn rotate_data_key_refuses_a_glob_only_rotation_without_yes() {
+    let original = std::env::current_dir().unwrap();
+    let dir = TempDir::new().unwrap();
+    let (repo, key_a, _key_b) = setup_repo(dir.path());
+    write_unfollowable_sops_yaml(&repo, &key_a.public);
+    restore_cwd(&original);
+
+    let rotate = |yes: bool| {
+        let mut cmd = assert_cmd::Command::cargo_bin("sopsy").unwrap();
+        cmd.current_dir(&repo)
+            .env("SOPS_AGE_KEY_FILE", &key_a.file)
+            .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
+            .env_remove("SOPSY_ASSUME_YES")
+            .arg("rotate-data-key");
+        if yes {
+            cmd.arg("--yes");
+        }
+        cmd.output().unwrap()
+    };
+    let before = std::fs::read(repo.join(".env.encrypted")).unwrap();
+    let refused = rotate(false);
+    assert!(!refused.status.success(), "rotate-data-key must refuse");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("--yes"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert_eq!(std::fs::read(repo.join(".env.encrypted")).unwrap(), before);
+
+    let accepted = rotate(true);
+    assert!(
+        accepted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    assert_ne!(std::fs::read(repo.join(".env.encrypted")).unwrap(), before);
+}
+
 /// A symlink to a git-tracked file inside the repository is followed: the
 /// file it points at is re-keyed for the new recipient. Runs real `sops`.
 #[cfg(unix)]
