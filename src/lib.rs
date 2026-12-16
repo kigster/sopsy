@@ -27,6 +27,8 @@ pub mod keystore;
 pub mod sops;
 pub mod ui;
 
+use std::io::IsTerminal;
+
 use clap::Parser;
 
 use crate::cli::{Cli, Command, SecretsCommand};
@@ -54,6 +56,30 @@ pub fn run() -> Result<()> {
     dispatch(&ui, cli.command)
 }
 
+/// Whether a help screen of `kind` is colored: decided by the TTY state of the
+/// stream it is written to.
+fn help_color(kind: clap::error::ErrorKind, stdout_tty: bool, stderr_tty: bool) -> bool {
+    help::color_wanted(help_stream_tty(kind, stdout_tty, stderr_tty))
+}
+
+/// The TTY state of the stream a help screen of `kind` goes to: stderr for
+/// bare `sopsy`, stdout otherwise.
+fn help_stream_tty(kind: clap::error::ErrorKind, stdout_tty: bool, stderr_tty: bool) -> bool {
+    use clap::error::ErrorKind;
+    match kind {
+        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => stderr_tty,
+        _ => stdout_tty,
+    }
+}
+
+fn stdout_tty() -> bool {
+    std::io::stdout().is_terminal()
+}
+
+fn stderr_tty() -> bool {
+    std::io::stderr().is_terminal()
+}
+
 /// Handle a clap parse error, routing help screens through the
 /// [`help`] colorizer while preserving clap's exit semantics.
 ///
@@ -64,13 +90,16 @@ fn handle_parse_error(err: clap::Error) -> Result<()> {
     match err.kind() {
         // `--help` / `help <cmd>`: colorized help on stdout, exit 0.
         ErrorKind::DisplayHelp => {
-            print!("{}", help::render(&err.to_string(), help::color_wanted()));
+            let color = help_color(err.kind(), stdout_tty(), stderr_tty());
+            print!("{}", help::render(&err.to_string(), color));
             Ok(())
         }
         // Bare `sopsy` (or a bare subcommand group): clap prints help to
-        // stderr and exits 2 — keep that contract, but colorized.
+        // stderr and exits 2 — keep that contract, but colorized when stderr
+        // is a terminal.
         ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
-            eprint!("{}", help::render(&err.to_string(), help::color_wanted()));
+            let color = help_color(err.kind(), stdout_tty(), stderr_tty());
+            eprint!("{}", help::render(&err.to_string(), color));
             std::process::exit(2);
         }
         // Version requests and genuine usage errors keep clap's rendering,
@@ -118,6 +147,27 @@ mod tests {
 
     fn test_ui() -> Ui {
         Ui::new(false, false, false)
+    }
+
+    /// Help is colored by the stream it goes to: a terminal on the *other*
+    /// stream never counts. Independent of `NO_COLOR` and `--no-color`, which
+    /// `help::color_wanted` applies afterwards.
+    #[test]
+    fn help_color_follows_the_stream_the_help_is_written_to() {
+        use clap::error::ErrorKind;
+        let bare = ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand;
+        assert!(
+            !help_stream_tty(bare, true, false),
+            "stderr help, stderr piped"
+        );
+        assert!(
+            help_stream_tty(bare, false, true),
+            "stderr help, stderr a TTY"
+        );
+        let help = ErrorKind::DisplayHelp;
+        assert!(!help_stream_tty(help, false, true), "--help, stdout piped");
+        assert!(help_stream_tty(help, true, false), "--help, stdout a TTY");
+        assert!(!help_color(bare, true, false), "never colored off a pipe");
     }
 
     #[test]

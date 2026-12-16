@@ -52,7 +52,10 @@ fn write_sops_config(dir: &Path, public_key: &str) {
     std::fs::write(dir.join(".sops.yaml"), config).unwrap();
 }
 
+/// `#[serial]`: the fake-sops tests point `SOPSY_SOPS_BIN` at a temp file that
+/// is deleted when they finish, so this must not run alongside them.
 #[test]
+#[serial]
 fn ensure_available_succeeds_when_sops_present() {
     sops::ensure_available().unwrap();
 }
@@ -207,7 +210,11 @@ fn encrypt_maps_nonzero_exit_to_process_failed() {
 #[serial]
 fn decrypt_maps_nonzero_exit_to_process_failed() {
     let dir = TempDir::new().unwrap();
-    let fake = write_fake_sops(dir.path(), "echo 'decrypt nope' 1>&2\nexit 5\n");
+    let fake = write_fake_sops(
+        dir.path(),
+        "if [ \"$1\" = filestatus ]; then echo '{\"encrypted\":true}'; exit 0; fi\n\
+         echo 'decrypt nope' 1>&2\nexit 5\n",
+    );
     // SAFETY: serialized via `#[serial]`.
     unsafe {
         std::env::set_var(sops::SOPS_BIN_ENV, &fake);

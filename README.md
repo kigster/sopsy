@@ -1172,6 +1172,8 @@ sopsy decrypt config.json.encrypted -o config.json
 sopsy decrypt config.yaml.encrypted -w -O    # → config.yaml, old copy kept as a .bak
 ```
 
+Before decrypting, sopsy asks `sops filestatus` whether the input is SOPS-encrypted (no key needed), whatever the output mode, and before any output file is touched. A plaintext file, a raw `age` file, or a file sops can't read as its type fails with a clear message instead of a low-level sops error; `sopsy run` does the same check. The check needs sops 3.10 or newer and a regular file: with an older sops, or a pipe such as `<(…)`, the file goes straight to `sops --decrypt` as before.
+
 When the output file already exists, a terminal asks first; a script fails unless it passes `-O` or `-y`. Decrypt keeps the old plaintext as `FILE.YYYY-MM-DD.HHMMSS.bak` before replacing it. The plaintext and every backup are written mode `0600`, and `init`'s `*.bak` rule keeps backups out of git.
 
 > [!TIP]
