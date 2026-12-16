@@ -90,7 +90,7 @@ pub(crate) fn verify_before_rewrite(repo: &Path, file: &Path, policy: LinkPolicy
 /// Under [`LinkPolicy::RepoOnly`] the link must resolve inside the repository.
 /// Whether a file it reaches is tracked is decided later, in [`admit`].
 ///
-/// [`admit`]: super::admit
+/// [`admit`]: super::admission::admit
 fn follow_link(canonical_repo: &Path, link: &Path, policy: LinkPolicy) -> Option<SkipReason> {
     let Ok(target) = std::fs::canonicalize(link) else {
         return Some(SkipReason::BrokenSymlink);
