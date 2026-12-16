@@ -189,7 +189,7 @@ fn portable_key_ceremony(
     for path in [&private_path, &public_path] {
         if path.exists() && !overwrite {
             return Err(Error::Validation(format!(
-                "{} already exists (pass --overwrite to replace them)",
+                "{} already exists (pass --overwrite to replace it)",
                 path.display()
             )));
         }
