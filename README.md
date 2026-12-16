@@ -1172,6 +1172,8 @@ sopsy decrypt config.json.encrypted -o config.json
 sopsy decrypt config.yaml.encrypted -w -O    # → config.yaml, old copy kept as a .bak
 ```
 
+Before decrypting, sopsy asks `sops filestatus` whether the input is SOPS-encrypted (no key needed), whatever the output mode, and before any output file is touched. A plaintext file, a raw `age` file, or a file sops can't read as its type fails with a clear message instead of a low-level sops error; `sopsy run` does the same check. The check needs sops 3.10 or newer and a regular file: with an older sops, or a pipe such as `<(…)`, the file goes straight to `sops --decrypt` as before.
+
 When the output file already exists, a terminal asks first; a script fails unless it passes `-O` or `-y`. Decrypt keeps the old plaintext as `FILE.YYYY-MM-DD.HHMMSS.bak` before replacing it. The plaintext and every backup are written mode `0600`, and `init`'s `*.bak` rule keeps backups out of git.
 
 > [!TIP]
@@ -1260,7 +1262,7 @@ Change one value in an encrypted file without opening an editor. The value reach
 | Argument / Flag | Description |
 | --- | --- |
 | `KEY` | A top-level name (`API_KEY`), or a full sops path for nested files (`'["db"]["password"]'`). A key that starts with `[` is passed to sops as a path, unchecked. An empty or blank key is refused, and the file is left unchanged. |
-| `[VALUE]` | `set` only. Omit it to be asked with hidden input, or, without a terminal, to read it from stdin. With prompts off (`-y`) and stdin still a terminal, `set` fails at once rather than wait for input; pipe the value in (`printf %s "$TOKEN" \| sopsy -y set API_KEY`). A value typed on the command line lands in your shell history. |
+| `[VALUE]` | `set` only. Omit it to be asked with hidden input, or, without a terminal, to read it from stdin. With prompts off (`-y`) and stdin still a terminal, `set` fails at once rather than wait for input; pipe the value in (`printf %s "$TOKEN" \| sopsy -y set API_KEY`). An empty pipe is refused, so an unset variable cannot blank a secret; store an empty value explicitly with `sopsy set API_KEY ""`. A value typed on the command line lands in your shell history. |
 | `-f, --file <FILE>` | The encrypted file. Default `.env.encrypted`. |
 | `--type <TYPE>` | Override the detected file type. |
 

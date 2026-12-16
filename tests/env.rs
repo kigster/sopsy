@@ -343,13 +343,15 @@ fn set_refuses_a_sops_without_value_stdin() {
         .stderr(predicate::str::contains("3.9.4 is installed"));
 }
 
-/// A fake `sops` that reports a recent version and fails everything else, to
-/// drive sopsy's handling of sops errors.
+/// A fake `sops` that reports a recent version, calls every file encrypted
+/// (`filestatus`) and fails everything else, to drive sopsy's handling of sops
+/// errors.
 fn failing_sops(dir: &Path) -> std::path::PathBuf {
     let fake = dir.join("fake-sops");
     std::fs::write(
         &fake,
         "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'sops 3.13.2'; exit 0; }\n\
+         [ \"$1\" = filestatus ] && { echo '{\"encrypted\":true}'; exit 0; }\n\
          echo 'sops: simulated failure' >&2\nexit 3\n",
     )
     .unwrap();
@@ -527,4 +529,29 @@ fn run_type_overrides_the_detected_type() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "bar");
+}
+
+/// An empty pipe is a mistake (a variable that was never set, a closed
+/// stdin), not a request for an empty value: `set` refuses it and leaves the
+/// file alone. An empty value given on the command line is still stored.
+#[test]
+fn set_refuses_empty_stdin_but_stores_an_explicit_empty_value() {
+    let dir = fixture();
+    let before = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
+    for input in ["", "\n", "\r\n"] {
+        sopsy(dir.path())
+            .args(["set", "TOKEN"])
+            .write_stdin(input)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("no value for TOKEN on stdin"));
+    }
+    let after = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
+    assert_eq!(before, after, "the ciphertext changed");
+
+    sopsy(dir.path())
+        .args(["set", "TOKEN", ""])
+        .assert()
+        .success();
+    assert_eq!(run_echo(dir.path(), "[${TOKEN-unset}]"), "[]");
 }
