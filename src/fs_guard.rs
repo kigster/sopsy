@@ -110,12 +110,15 @@ fn refuse_one(path: &Path, fix: SymlinkFix) -> Result<()> {
 }
 
 /// `fix`, unless the link at `link` leads to nothing, when the only fix is to
-/// remove it.
+/// remove it, or is a repository link to a directory, which is replaced with
+/// the directory rather than a file.
 fn fix_for(link: &Path, fix: SymlinkFix) -> SymlinkFix {
-    if std::fs::metadata(link).is_err() {
-        SymlinkFix::RemoveLink
-    } else {
-        fix
+    match std::fs::metadata(link) {
+        Err(_) => SymlinkFix::RemoveLink,
+        Ok(target) if target.is_dir() && fix == SymlinkFix::ReplaceLink => {
+            SymlinkFix::ReplaceDirectoryLink
+        }
+        Ok(_) => fix,
     }
 }
 
