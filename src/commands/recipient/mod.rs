@@ -36,7 +36,7 @@ pub(crate) use discovery::{
     LinkPolicy, collect_encrypted_files, discover_and_warn, globs_select, verify_before_rewrite,
 };
 
-pub(crate) const SOPS_CONFIG_FILE_NAME: &str = ".sops.yaml";
+pub(crate) use crate::sops::SOPS_CONFIG_FILE as SOPS_CONFIG_FILE_NAME;
 
 /// When set, interactive confirmations (`break-glass`'s press-ENTER, `approve`'s
 /// vouch prompt) are assumed. Intended for automation and tests; in real use the

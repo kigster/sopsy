@@ -23,8 +23,7 @@ use std::path::{Path, PathBuf};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::git;
-use crate::sops::rules::CreationRules;
-use crate::sops::suffix;
+use crate::sops::CreationRules;
 use crate::ui::Ui;
 
 /// Record a simple boolean invariant: print a `✔`/`✗` line and remember the
@@ -218,11 +217,13 @@ fn gather_encrypted_files(
         }
     }
 
-    // Source 3: files git lists that a creation rule covers, at any depth.
-    for rel in rules.covered_files(repo)? {
-        let is_file = std::fs::symlink_metadata(repo.join(&rel)).is_ok_and(|m| m.is_file());
-        if is_file && suffix::ends_with_encrypted(&rel) {
-            found.insert(rel);
+    // Source 3: `*.encrypted` files git lists that a creation rule covers, at
+    // any depth.
+    if rules.has_followable_rule() {
+        for rel in rules.covered_artifacts(git::candidate_files(repo)?) {
+            if std::fs::symlink_metadata(repo.join(&rel)).is_ok_and(|m| m.is_file()) {
+                found.insert(rel);
+            }
         }
     }
 
@@ -237,11 +238,12 @@ fn load_sops_rules(ui: &Ui, repo: &Path, failures: &mut Vec<String>) -> Creation
             ui.success(".sops.yaml is valid and defines creation rules");
             return rules;
         }
-        Ok(Some(_)) => ".sops.yaml has no creation_rules",
-        Ok(None) => ".sops.yaml is missing",
-        Err(_) => ".sops.yaml is not valid YAML",
+        Ok(Some(_)) => ".sops.yaml has no creation_rules".to_string(),
+        Ok(None) => ".sops.yaml is missing".to_string(),
+        Err(Error::Validation(detail)) => format!(".sops.yaml is not valid YAML ({detail})"),
+        Err(err) => format!(".sops.yaml cannot be read: {err}"),
     };
-    report(ui, false, "", problem, "sops.yaml", failures);
+    report(ui, false, "", &problem, "sops.yaml", failures);
     CreationRules::default()
 }
 

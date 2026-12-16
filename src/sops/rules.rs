@@ -65,17 +65,21 @@ impl CreationRules {
         self.rules.is_empty()
     }
 
-    /// The files git lists in `repo` (tracked, or untracked and not ignored)
-    /// that a rule covers, relative to `repo`, at any depth.
-    /// Without a rule that has a `path_regex`, git is not asked.
-    pub(crate) fn covered_files(&self, repo: &Path) -> Result<Vec<PathBuf>> {
-        if self.rules.iter().all(Option::is_none) {
-            return Ok(Vec::new());
-        }
-        Ok(crate::git::candidate_files(repo)?
+    /// Whether at least one rule has a `path_regex` sopsy can follow.
+    pub(crate) fn has_followable_rule(&self) -> bool {
+        self.rules.iter().any(Option::is_some)
+    }
+
+    /// The `paths` (repository-relative) a rule covers and that are named
+    /// `*.encrypted`, the suffix every encrypted artifact carries. The name
+    /// filter keeps a broad rule (`.*`, `^secrets/`) from selecting a README
+    /// or fixture that merely contains `ENC[`.
+    pub(crate) fn covered_artifacts(&self, paths: Vec<PathBuf>) -> Vec<PathBuf> {
+        paths
             .into_iter()
+            .filter(|rel| super::suffix::ends_with_encrypted(rel))
             .filter(|rel| self.covers(&rel.to_string_lossy()))
-            .collect())
+            .collect()
     }
 
     /// Whether a rule's `path_regex` matches the repository-relative `path`.
@@ -199,6 +203,22 @@ mod tests {
             !rules.covers("notes.txt"),
             "a rule without path_regex is ignored"
         );
+    }
+
+    #[test]
+    fn covered_artifacts_keep_only_encrypted_names_a_rule_covers() {
+        let rules = CreationRules::parse("creation_rules:\n  - path_regex: '.*'\n").unwrap();
+        assert!(rules.has_followable_rule());
+        let paths = ["docs/notes.md", "a/b.env.encrypted", ".sops.yaml"]
+            .map(PathBuf::from)
+            .to_vec();
+        assert_eq!(
+            rules.covered_artifacts(paths),
+            vec![PathBuf::from("a/b.env.encrypted")]
+        );
+        let bare = CreationRules::parse("creation_rules:\n  - age: age1x\n").unwrap();
+        assert!(!bare.is_empty());
+        assert!(!bare.has_followable_rule());
     }
 
     #[test]

@@ -23,8 +23,10 @@ use std::process::Command;
 
 use crate::error::{Error, Result};
 
-pub(crate) mod rules;
+mod rules;
 pub(crate) mod suffix;
+
+pub(crate) use self::rules::{CreationRules, SOPS_CONFIG_FILE};
 
 /// The default name of the external binary this module drives.
 pub const SOPS_BIN: &str = "sops";
