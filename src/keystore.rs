@@ -13,8 +13,9 @@
 //! 1. [`store_identity`] appends a freshly generated identity to the per-user
 //!    `keys.txt` that `sops` auto-discovers.
 //! 2. [`configure_sops_env`] points every `sops` invocation at that file via
-//!    `SOPS_AGE_KEY_FILE` (unless the user already set their own), so discovery
-//!    is deterministic across `sops`/`age` versions and platforms. Secrets
+//!    `SOPS_AGE_KEY_FILE`, so discovery is deterministic across `sops`/`age`
+//!    versions and platforms. `SOPSY_KEYS_FILE` wins over an inherited
+//!    `SOPS_AGE_KEY_FILE`; without it, the user's `SOPS_AGE_KEY_FILE` is used. Secrets
 //!    listed in the [`keychain_index`] are read from the OS keyring and
 //!    passed via `SOPS_AGE_KEY`.
 //!
@@ -145,8 +146,12 @@ fn keychain_keys_in(contents: &str) -> Vec<String> {
 /// already supplied a literal key.
 ///
 /// - `SOPS_AGE_KEY_FILE` is set to the [`keys_file`] (hardware handles and
-///   `file`-store keys), unless the user set it, which removes any ambiguity
-///   about the platform default path across `sops`/`age` versions.
+///   `file`-store keys), which removes any ambiguity about the platform default
+///   path across `sops`/`age` versions. Since [`keys_file`] prefers
+///   [`KEYS_FILE_ENV`], `SOPSY_KEYS_FILE` replaces an inherited
+///   `SOPS_AGE_KEY_FILE`. When `SOPSY_KEYS_FILE` names a file that does not
+///   exist yet (keys kept only in the keyring), the inherited variable is
+///   removed from the child rather than left to win.
 /// - Keys kept in the OS keyring are read and handed to this child process
 ///   only, via `SOPS_AGE_KEY`; `sops` merges them with the key file.
 ///
@@ -157,8 +162,10 @@ pub fn configure_sops_env(cmd: &mut Command) {
         return;
     }
     let path = keys_file();
-    if path.exists() && std::env::var_os(SOPS_AGE_KEY_FILE_ENV).is_none() {
+    if path.exists() {
         cmd.env(SOPS_AGE_KEY_FILE_ENV, &path);
+    } else if std::env::var_os(KEYS_FILE_ENV).is_some() {
+        cmd.env_remove(SOPS_AGE_KEY_FILE_ENV);
     }
     let secrets: Vec<String> =
         keychain_keys_in(&std::fs::read_to_string(keychain_index()).unwrap_or_default())
