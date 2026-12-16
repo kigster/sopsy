@@ -74,10 +74,11 @@ pub fn repo_root(start: &Path) -> Result<PathBuf> {
 
 /// List files tracked by git under `repo`.
 ///
-/// Runs `git -C <repo> ls-files`, returning one [`PathBuf`] per tracked path
-/// (relative to `repo`).
+/// Runs `git -C <repo> ls-files -z`, returning one [`PathBuf`] per tracked
+/// path (relative to `repo`). NUL separation keeps git from C-quoting a
+/// non-ASCII or unusual name, which would hide it from `check`.
 pub fn tracked_files(repo: &Path) -> Result<Vec<PathBuf>> {
-    let output = git(repo, &["ls-files"])?;
+    let output = git(repo, &["ls-files", "-z"])?;
     if !output.status.success() {
         return Err(Error::ProcessFailed {
             tool: GIT_BIN.to_string(),
@@ -85,11 +86,7 @@ pub fn tracked_files(repo: &Path) -> Result<Vec<PathBuf>> {
             message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
         });
     }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(PathBuf::from)
-        .collect())
+    Ok(nul_separated_paths(&output.stdout))
 }
 
 /// List the files git would consider part of the repository: tracked files plus
