@@ -11,6 +11,7 @@ use std::process::Command;
 use serde_yaml_ng::Value;
 
 use super::blocked::check_variables;
+use super::entries::top_level_entries;
 use super::{encrypted_file_type, program};
 use crate::cli::RunArgs;
 use crate::commands::keys::prompt_for_yubikey_if_needed;
@@ -36,8 +37,9 @@ pub fn run(ui: &Ui, args: &RunArgs) -> Result<()> {
 
     let mut vars: Vec<(String, String)> = Vec::new();
     for file in &args.files {
-        let file_type = encrypted_file_type(file, None)?;
-        let json = sops::decrypt_as_json(file, file_type)?;
+        let file_type = encrypted_file_type(file, args.file_type)?;
+        let json = sops::decrypt_as_json(file, file_type)
+            .map_err(|e| with_type_hint(e, file, args.file_type, file_type))?;
         for (key, value) in parse_variables(&json, &file.display().to_string())? {
             vars.retain(|(k, _)| *k != key);
             vars.push((key, value));
@@ -57,6 +59,24 @@ pub fn run(ui: &Ui, args: &RunArgs) -> Result<()> {
     let command = build_command(path, name, rest, args.pristine, vars);
     ui.flush();
     exec(command, name, args.pristine)
+}
+
+/// A failed decrypt of a file read as binary only because its name says no
+/// type (`app.encrypted`) most likely needs `--type`; say so.
+fn with_type_hint(
+    err: Error,
+    file: &std::path::Path,
+    explicit: Option<sops::FileType>,
+    detected: sops::FileType,
+) -> Error {
+    if explicit.is_some() || detected != sops::FileType::Binary {
+        return err;
+    }
+    Error::Validation(format!(
+        "{err}\n{} was read as binary because its name does not say its type; \
+         pass --type dotenv, yaml, json or ini",
+        file.display()
+    ))
 }
 
 /// The command to start: the resolved `path`, shown to itself as `name`, with
@@ -145,30 +165,45 @@ fn start_error(name: &str, err: std::io::Error, pristine: bool) -> Error {
 /// The top-level values of a decrypted file, as environment variables.
 /// Strings pass through unchanged, numbers and booleans become their text, and
 /// `null` becomes empty. A nested map or list has no environment form, so it
-/// is an error naming the key.
+/// is an error naming the key. Names go through [`env_name`]. A name set more
+/// than once takes its last value, as when a shell sources a dotenv file.
 fn parse_variables(json: &str, file: &str) -> Result<Vec<(String, String)>> {
-    let value: Value = serde_yaml_ng::from_str(json)
+    let entries = top_level_entries(json)
         .map_err(|e| Error::Validation(format!("could not read decrypted {file}: {e}")))?;
-    let Value::Mapping(map) = value else {
+    let mut vars: Vec<(String, String)> = Vec::with_capacity(entries.len());
+    for (key, value) in entries {
+        let key = match key {
+            Value::String(key) => key,
+            other => scalar(&other).unwrap_or_default(),
+        };
+        let key = env_name(&key, file)?;
+        let value = scalar(&value).ok_or_else(|| {
+            Error::Validation(format!(
+                "`{key}` in {file} is a nested value; `sopsy run` passes only \
+                 top-level names and values"
+            ))
+        })?;
+        vars.retain(|(k, _)| *k != key);
+        vars.push((key, value));
+    }
+    Ok(vars)
+}
+
+/// The environment variable a decrypted `key` sets. A leading `export `
+/// (`export TOKEN=v` in a dotenv file) is dropped, as a shell sourcing the
+/// file would. A name that cannot be one variable (empty, or holding `=`,
+/// whitespace or NUL) is an error rather than a variable nobody can read.
+fn env_name(key: &str, file: &str) -> Result<String> {
+    let name = key
+        .strip_prefix("export")
+        .filter(|rest| rest.starts_with([' ', '\t']))
+        .map_or(key, str::trim_start);
+    if name.is_empty() || name.contains(|c: char| c == '=' || c == '\0' || c.is_whitespace()) {
         return Err(Error::Validation(format!(
-            "{file} does not decrypt to a map of names to values"
+            "`{key}` in {file} is not a usable environment variable name"
         )));
-    };
-    map.into_iter()
-        .map(|(key, value)| {
-            let key = match key {
-                Value::String(key) => key,
-                other => scalar(&other).unwrap_or_default(),
-            };
-            let value = scalar(&value).ok_or_else(|| {
-                Error::Validation(format!(
-                    "`{key}` in {file} is a nested value; `sopsy run` passes only \
-                     top-level names and values"
-                ))
-            })?;
-            Ok((key, value))
-        })
-        .collect()
+    }
+    Ok(name.to_string())
 }
 
 fn scalar(value: &Value) -> Option<String> {
@@ -207,6 +242,41 @@ mod tests {
     }
 
     #[test]
+    fn an_export_prefix_is_dropped_from_names() {
+        let json = r#"{"export TOKEN": "a", "export\tB": "b", "exportC": "c", "EXPORT_D": "d"}"#;
+        assert_eq!(
+            parse_variables(json, "f").unwrap(),
+            pairs(&[
+                ("TOKEN", "a"),
+                ("B", "b"),
+                ("exportC", "c"),
+                ("EXPORT_D", "d")
+            ])
+        );
+    }
+
+    #[test]
+    fn names_no_environment_can_hold_are_errors() {
+        for key in ["", "export ", "A=B", "MY KEY", r"A\u0000B", " "] {
+            let json = format!(r#"{{"{key}": "v"}}"#);
+            let err = parse_variables(&json, "f").unwrap_err().to_string();
+            assert!(
+                err.contains("is not a usable environment variable name"),
+                "{key:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_repeated_name_takes_its_last_value() {
+        let json = r#"{"FOO": "first", "export TOKEN": "old", "FOO": "second", "TOKEN": "new"}"#;
+        assert_eq!(
+            parse_variables(json, "f").unwrap(),
+            pairs(&[("FOO", "second"), ("TOKEN", "new")])
+        );
+    }
+
+    #[test]
     fn nested_values_and_non_maps_are_errors() {
         let err = parse_variables(r#"{"db": {"password": "x"}}"#, "f").unwrap_err();
         assert!(
@@ -222,6 +292,7 @@ mod tests {
         let args = RunArgs {
             files: vec![],
             pristine: false,
+            file_type: None,
             command: vec![],
         };
         let ui = Ui::new(false, false, false);
@@ -267,5 +338,21 @@ mod tests {
             pristine_notice("env", 1, &[]),
             "--pristine: starting env with only the 1 decrypted value"
         );
+    }
+
+    #[test]
+    fn only_a_guessed_binary_type_gets_the_type_hint() {
+        use sops::FileType::{Binary, Dotenv};
+        let file = std::path::Path::new("app.encrypted");
+        let fail = || Error::Validation("sops failed".into());
+        let hinted = with_type_hint(fail(), file, None, Binary).to_string();
+        assert!(
+            hinted.contains("sops failed") && hinted.contains("pass --type dotenv"),
+            "{hinted}"
+        );
+        for (explicit, detected) in [(Some(Binary), Binary), (None, Dotenv)] {
+            let plain = with_type_hint(fail(), file, explicit, detected).to_string();
+            assert!(!plain.contains("--type"), "{plain}");
+        }
     }
 }

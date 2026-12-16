@@ -1237,8 +1237,9 @@ Run a command with the decrypted values in its environment. Nothing is written t
 | --- | --- |
 | `-f, --file <FILE>` | Encrypted file to load; repeat for several, later ones win. Default `.env.encrypted`. |
 | `--pristine` | Pass only the decrypted values: no inherited environment, not even `PATH`. sopsy prints, on stderr, which common variables (`PATH`, `HOME`, `LANG`, …) it dropped. |
+| `--type <TYPE>` | Override the detected file type of every `-f` file, for a name that does not say it: `sopsy run -f app.encrypted --type dotenv -- bin/dev`. To mix types, give each file a telling name instead. |
 
-Values reach the command exactly as stored, including backslashes and newlines. Only top-level names are loaded; a nested value is an error.
+Values reach the command exactly as stored, including backslashes and newlines. Only top-level names are loaded; a nested value is an error. A dotenv line `export TOKEN=…` sets `TOKEN`, as it does when a shell sources the file. A name assigned more than once takes its last value, within one file as across `-f` files. A name no environment variable can have (empty, or containing `=` or whitespace) is an error.
 
 sopsy finds the command with your own `PATH`, before any decrypted value applies, and searches only absolute directories: an empty or `.` entry never starts a program from the repository. `run` refuses a file that sets a variable which changes the code a program loads, since anyone who can edit the file would otherwise run code on every member's machine:
 
@@ -1260,8 +1261,8 @@ Change one value in an encrypted file without opening an editor. The value reach
 
 | Argument / Flag | Description |
 | --- | --- |
-| `KEY` | A top-level name (`API_KEY`), or a full sops path for nested files (`'["db"]["password"]'`). A key that starts with `[` is passed to sops as a path, unchecked. |
-| `[VALUE]` | `set` only. Omit it to be asked with hidden input, or, without a terminal, to read it from stdin. A value typed on the command line lands in your shell history. |
+| `KEY` | A top-level name (`API_KEY`), or a full sops path for nested files (`'["db"]["password"]'`). A key that starts with `[` is passed to sops as a path, unchecked. An empty or blank key is refused, and the file is left unchanged. |
+| `[VALUE]` | `set` only. Omit it to be asked with hidden input, or, without a terminal, to read it from stdin. With prompts off (`-y`) and stdin still a terminal, `set` fails at once rather than wait for input; pipe the value in (`printf %s "$TOKEN" \| sopsy -y set API_KEY`). A value typed on the command line lands in your shell history. |
 | `-f, --file <FILE>` | The encrypted file. Default `.env.encrypted`. |
 | `--type <TYPE>` | Override the detected file type. |
 
@@ -1437,8 +1438,8 @@ ______________________________________________________________________
 | `NO_COLOR`                         | Disables colored output (same as `--no-color`).                                                                                       |
 | `SOPSY_POINTER`                    | One-cell glyph marking the current row in checklists (default `❯`), e.g. a Nerd Font arrow.                                           |
 | `SOPSY_PRIVATE_KEY_STORE_PRIORITY` | Your own key store order for `--store auto`, e.g. `yubikey,enclave`; overrides the repository's `--allow-stores` order, and stores left out are not used. It cannot add stores the repository does not allow. |
-| `SOPSY_KEYS_FILE`                  | Override where sopsy stores/reads the age identity (default: the per-user `sops` keys file).                                          |
-| `SOPS_AGE_KEY_FILE`                | Standard `sops` var for the age identity file; if you set it, sopsy honors it and stores there.                                       |
+| `SOPSY_KEYS_FILE`                  | Override where sopsy stores/reads the age identity (default: the per-user `sops` keys file). Wins over `SOPS_AGE_KEY_FILE`.           |
+| `SOPS_AGE_KEY_FILE`                | Standard `sops` var for the age identity file; unless `SOPSY_KEYS_FILE` is set, sopsy honors it and stores there.                     |
 | `SOPS_AGE_KEY`                     | Standard `sops` var holding a literal age identity — how CI decrypts (see [`recipient ci`](#recipient-ci)). sopsy never overrides it. |
 | `SOPSY_SOPS_BIN`                   | Override the `sops` binary path (primarily for testing).                                                                              |
 | `SOPSY_AGE_PLUGIN_SE_BIN`          | Override the `age-plugin-se` binary path (primarily for testing).                                                                     |
