@@ -33,7 +33,7 @@ mod discovery;
 mod rotate;
 
 pub(crate) use discovery::{
-    LinkPolicy, collect_encrypted_files, discover_and_warn, verify_before_rewrite,
+    LinkPolicy, collect_encrypted_files, discover_and_warn, globs_select, verify_before_rewrite,
 };
 
 pub(crate) const SOPS_CONFIG_FILE_NAME: &str = ".sops.yaml";

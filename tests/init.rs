@@ -723,6 +723,92 @@ fn break_glass_after_unattended_init_registers_offline_key() {
     );
 }
 
+/// Initialise a repository with a real key and a break-glass recipient, so
+/// `sopsy check` can pass. Returns the key file.
+fn init_checkable_repo(dir: &Path) -> PathBuf {
+    init_git_repo(dir);
+    let (public_key, key_file) = generate_age_key(dir);
+    sopsy_in(dir)
+        .env("SOPS_AGE_KEY_FILE", &key_file)
+        .args([
+            "--non-interactive",
+            "init",
+            "--allow-stores",
+            "any",
+            "--no-generate",
+            "--public-key",
+            &public_key,
+        ])
+        .assert()
+        .success();
+    sopsy_in(dir)
+        .env("SOPS_AGE_KEY_FILE", &key_file)
+        .env("SOPSY_ASSUME_YES", "1")
+        .args([
+            "--non-interactive",
+            "recipient",
+            "break-glass",
+            "-o",
+            "break-glass",
+        ])
+        .assert()
+        .success();
+    key_file
+}
+
+/// #35: every glob init writes names the `.encrypted` suffix the generated
+/// creation rule (`\.encrypted$`) covers, and the result passes `check`.
+#[test]
+#[serial]
+fn init_writes_only_globs_the_generated_rules_cover() {
+    let dir = TempDir::new().unwrap();
+    init_checkable_repo(dir.path());
+
+    let config: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(&std::fs::read_to_string(dir.path().join(".sopsy.yml")).unwrap())
+            .unwrap();
+    let globs = config["encrypted_globs"].as_sequence().unwrap();
+    assert!(!globs.is_empty());
+    for glob in globs {
+        let glob = glob.as_str().unwrap();
+        assert!(
+            glob.ends_with(".encrypted"),
+            "init wrote the glob `{glob}`, which no generated creation rule covers"
+        );
+    }
+    sopsy_in(dir.path()).arg("check").assert().success();
+}
+
+/// #35: a nested secret in the suffix form encrypts, and `check` examines it.
+#[test]
+#[serial]
+#[ignore = "#40: check does not look below the repository root yet"]
+fn a_nested_secret_encrypts_and_check_examines_it() {
+    let dir = TempDir::new().unwrap();
+    init_checkable_repo(dir.path());
+
+    std::fs::create_dir(dir.path().join("config")).unwrap();
+    std::fs::write(dir.path().join("config/app.yaml"), "db_password: hunter2\n").unwrap(); // pragma: allowlist secret
+    sopsy_in(dir.path())
+        .args([
+            "encrypt",
+            "config/app.yaml",
+            "-o",
+            "config/app.yaml.encrypted",
+        ])
+        .assert()
+        .success();
+    std::fs::remove_file(dir.path().join("config/app.yaml")).unwrap();
+
+    sopsy_in(dir.path())
+        .arg("check")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "encrypted file `config/app.yaml.encrypted` contains valid sops metadata",
+        ));
+}
+
 // ----------------------------------------------------------------------------
 // Key-store policy default
 // ----------------------------------------------------------------------------

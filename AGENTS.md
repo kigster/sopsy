@@ -122,7 +122,7 @@ sequenceDiagram
   - Reading equals re-granting: any recipient holds the data key and can re-wrap it, so roles are soft guardrails, not enforcement.
   - Enclave age keys cannot sign.
   - Break-glass keys are **portable** (`age-keygen`), stored offline, and registered with `recipient break-glass` or during `init`.
-- **What gets committed.** Encrypted artifacts (`.env.encrypted`, `config/*.encrypted.yaml`) are committed. Plaintext (`.env`, `*.key`, `*.pem`, `*.private`, `*.public`, credentials) never is.
+- **What gets committed.** Encrypted artifacts end in `.encrypted` (`.env.encrypted`, `config/app.yaml.encrypted`) and are committed. Plaintext (`.env`, `*.key`, `*.pem`, `*.private`, `*.public`, credentials) never is.
 
 When changing membership or rotation:
 
