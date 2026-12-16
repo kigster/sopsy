@@ -69,13 +69,13 @@ fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
         None => suffix::with_encrypted_suffix(&args.file),
     };
 
-    let ciphertext = sops::encrypt_to_string(&args.file, file_type, &override_name)?;
+    let ciphertext = sops::encrypt_to_bytes(&args.file, file_type, &override_name)?;
     let sink = Sink {
         direction: Direction::Encrypt,
         write: args.write,
         label: "ciphertext",
     };
-    sink.deliver(ui, destination.as_deref(), ciphertext.as_bytes())
+    sink.deliver(ui, destination.as_deref(), &ciphertext)
 }
 
 /// Decrypt an encrypted file to stdout, `-o <file>` or `FILE` (`-w`).
@@ -99,13 +99,13 @@ fn decrypt(ui: &Ui, args: &SecretsDecryptArgs) -> Result<()> {
         existing::refuse_without_consent(ui, path, args.write.overwrite)?;
     }
     crate::commands::keys::prompt_for_yubikey_if_needed(ui)?;
-    let plaintext = sops::decrypt(&args.file, file_type)?;
+    let plaintext = sops::decrypt_bytes(&args.file, file_type)?;
     let sink = Sink {
         direction: Direction::Decrypt,
         write: args.write,
         label: "plaintext",
     };
-    sink.deliver(ui, destination.as_deref(), plaintext.as_bytes())
+    sink.deliver(ui, destination.as_deref(), &plaintext)
 }
 
 /// Print the supported file types (for `sopsy list-supported-types`).

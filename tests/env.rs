@@ -154,6 +154,27 @@ fn run_never_starts_a_program_from_the_current_directory() {
     assert!(!dir.path().join("ran").exists(), "the planted program ran");
 }
 
+/// `export NAME=value` is ordinary dotenv: the variable is `NAME`, as when a
+/// shell sources the file, never `export NAME`.
+#[test]
+fn run_strips_the_export_prefix_from_dotenv_names() {
+    let dir = fixture_with("export TOKEN=s3cr3t\nFOO=bar\n");
+    assert_eq!(run_echo(dir.path(), "$TOKEN|$FOO"), "s3cr3t|bar");
+    sopsy(dir.path())
+        .args(["run", "--", "/usr/bin/env"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("export TOKEN").not());
+}
+
+/// A name assigned twice in a dotenv file runs with the later value, as when
+/// a shell sources the file, including across an `export` prefix.
+#[test]
+fn run_takes_the_last_of_repeated_dotenv_assignments() {
+    let dir = fixture_with("FOO=first\nexport TOKEN=old\nFOO=second\nTOKEN=new\n");
+    assert_eq!(run_echo(dir.path(), "$FOO|$TOKEN"), "second|new");
+}
+
 #[test]
 fn set_and_unset_change_one_value() {
     let dir = fixture();
@@ -176,6 +197,79 @@ fn set_and_unset_change_one_value() {
     assert_eq!(run_echo(dir.path(), "[${FOO-unset}]"), "[unset]");
     let raw = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
     assert!(!raw.contains("sEcReT"), "values stay encrypted:\n{raw}");
+}
+
+/// `sopsy <args>` run on a pseudo-terminal through `script(1)`, so its stdin is
+/// a terminal. `None` where `script` is missing. A sopsy that wrongly reads
+/// the terminal gets end-of-file (BSD `script`) or is killed by the timeout.
+#[cfg(unix)]
+fn sopsy_on_a_terminal(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
+    let bin = assert_cmd::cargo::cargo_bin("sopsy");
+    let mut line = vec![bin.display().to_string()];
+    line.extend(args.iter().map(|a| a.to_string()));
+    let mut cmd = Command::new("script");
+    if cfg!(target_os = "linux") {
+        cmd.args(["-qec", &line.join(" "), "/dev/null"]);
+    } else {
+        cmd.args(["-q", "/dev/null"]).args(&line);
+    }
+    let out = cmd
+        .current_dir(dir)
+        .env("SOPSY_KEYS_FILE", dir.join("key.txt"))
+        .env_remove("SOPS_AGE_KEY")
+        .env_remove("SOPS_AGE_KEY_FILE")
+        .timeout(std::time::Duration::from_secs(20))
+        .output();
+    match out {
+        Ok(out) => Some(out),
+        Err(err) if err.to_string().contains("No such file") => None,
+        Err(err) => panic!("{err}"),
+    }
+}
+
+/// Without a value, `set -y` on a terminal fails at once instead of waiting
+/// for input nobody will type, and the file is left alone.
+#[cfg(unix)]
+#[test]
+fn set_without_a_value_fails_fast_when_prompts_are_off_and_stdin_is_a_terminal() {
+    for flag in ["-y", "--non-interactive"] {
+        let dir = fixture();
+        let before = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
+        let Some(out) = sopsy_on_a_terminal(dir.path(), &[flag, "set", "API_KEY"]) else {
+            eprintln!("skipped: `script` is not installed");
+            return;
+        };
+        let text = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(
+            text.contains("interactive input required"),
+            "{flag}: expected a NonInteractive error, got:\n{text}"
+        );
+        let after = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
+        assert_eq!(before, after, "{flag}: the file changed");
+    }
+}
+
+/// An empty or blank key would write a nameless `=value` entry; `set` and
+/// `unset` refuse it before touching the file.
+#[test]
+fn set_and_unset_refuse_an_empty_or_blank_key() {
+    let dir = fixture();
+    let before = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
+    for key in ["", "   "] {
+        sopsy(dir.path())
+            .args(["set", key, "emptynameval"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("the key is empty"));
+        sopsy(dir.path())
+            .args(["unset", key])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("the key is empty"));
+    }
+    let after = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
+    assert_eq!(before, after, "the ciphertext changed");
 }
 
 #[test]
@@ -384,4 +478,27 @@ fn set_reports_an_unreadable_sops_version() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("could not read the sops version"));
+}
+
+/// A dotenv file whose name says nothing of its type (`app.encrypted`) runs
+/// with `--type dotenv`, for every `-f` file given.
+#[test]
+fn run_type_overrides_the_detected_type() {
+    let dir = fixture();
+    std::fs::copy(
+        dir.path().join(".env.encrypted"),
+        dir.path().join("app.encrypted"),
+    )
+    .unwrap();
+    let out = sopsy(dir.path())
+        .args(["run", "-f", "app.encrypted", "--type", "dotenv"])
+        .args(["--", "sh", "-c", "printf '%s' \"$FOO\""])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "bar");
 }
