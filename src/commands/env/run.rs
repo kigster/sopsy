@@ -145,7 +145,7 @@ fn start_error(name: &str, err: std::io::Error, pristine: bool) -> Error {
 /// The top-level values of a decrypted file, as environment variables.
 /// Strings pass through unchanged, numbers and booleans become their text, and
 /// `null` becomes empty. A nested map or list has no environment form, so it
-/// is an error naming the key.
+/// is an error naming the key. Names go through [`env_name`].
 fn parse_variables(json: &str, file: &str) -> Result<Vec<(String, String)>> {
     let value: Value = serde_yaml_ng::from_str(json)
         .map_err(|e| Error::Validation(format!("could not read decrypted {file}: {e}")))?;
@@ -160,6 +160,7 @@ fn parse_variables(json: &str, file: &str) -> Result<Vec<(String, String)>> {
                 Value::String(key) => key,
                 other => scalar(&other).unwrap_or_default(),
             };
+            let key = env_name(&key, file)?;
             let value = scalar(&value).ok_or_else(|| {
                 Error::Validation(format!(
                     "`{key}` in {file} is a nested value; `sopsy run` passes only \
@@ -169,6 +170,23 @@ fn parse_variables(json: &str, file: &str) -> Result<Vec<(String, String)>> {
             Ok((key, value))
         })
         .collect()
+}
+
+/// The environment variable a decrypted `key` sets. A leading `export `
+/// (`export TOKEN=v` in a dotenv file) is dropped, as a shell sourcing the
+/// file would. A name that cannot be one variable (empty, or holding `=`,
+/// whitespace or NUL) is an error rather than a variable nobody can read.
+fn env_name(key: &str, file: &str) -> Result<String> {
+    let name = key
+        .strip_prefix("export")
+        .filter(|rest| rest.starts_with([' ', '\t']))
+        .map_or(key, str::trim_start);
+    if name.is_empty() || name.contains(|c: char| c == '=' || c == '\0' || c.is_whitespace()) {
+        return Err(Error::Validation(format!(
+            "`{key}` in {file} is not a usable environment variable name"
+        )));
+    }
+    Ok(name.to_string())
 }
 
 fn scalar(value: &Value) -> Option<String> {
@@ -204,6 +222,32 @@ mod tests {
                 ("E", ""),
             ])
         );
+    }
+
+    #[test]
+    fn an_export_prefix_is_dropped_from_names() {
+        let json = r#"{"export TOKEN": "a", "export\tB": "b", "exportC": "c", "EXPORT_D": "d"}"#;
+        assert_eq!(
+            parse_variables(json, "f").unwrap(),
+            pairs(&[
+                ("TOKEN", "a"),
+                ("B", "b"),
+                ("exportC", "c"),
+                ("EXPORT_D", "d")
+            ])
+        );
+    }
+
+    #[test]
+    fn names_no_environment_can_hold_are_errors() {
+        for key in ["", "export ", "A=B", "MY KEY", r"A\u0000B", " "] {
+            let json = format!(r#"{{"{key}": "v"}}"#);
+            let err = parse_variables(&json, "f").unwrap_err().to_string();
+            assert!(
+                err.contains("is not a usable environment variable name"),
+                "{key:?}: {err}"
+            );
+        }
     }
 
     #[test]
