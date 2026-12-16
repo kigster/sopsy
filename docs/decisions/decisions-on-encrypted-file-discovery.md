@@ -1,6 +1,6 @@
 # Decisions on encrypted file naming and discovery
 
-Issues #35, #40 and #95.
+Issues #35, #40, #95 and #99.
 
 ## One suffix rule
 
@@ -51,13 +51,13 @@ flowchart LR
 
 ## sopsy works on real files only
 
-Issue #95.
+Issues #95 and #99.
 
 - sopsy never follows a symlink. It refuses one, with an error naming the link and the real file at its end, wherever it reads or writes a file:
   - a command's file argument: `encrypt`, `decrypt`, `edit`, `set`, `unset`, `run`, `rotate-data-key FILE`;
   - an `-o`/`-w` destination, so no plaintext or ciphertext and no backup lands through a link;
   - the repository's own files: `.sopsy.yml`, `.sopsy.sha`, `.sops.yaml`, and the `.gitignore` sopsy edits (`init` checks them all before it generates a key);
-  - the `.sops.yaml` sops would read, found as sops finds it (the working directory, then each one above), before every sops run, decrypt included, since sops reads its `stores:` settings every time; `sops::command` builds every such run;
+  - the `.sops.yaml` sops would read, found as sops finds it (the working directory, then each one above), before every sops run, decrypt included, since sops reads its `stores:` settings every time; `sops::command` builds every such run. It is refused only when it lies in a repository (see below);
   - every encrypted file discovery meets, tracked or not, and every symlinked directory a glob names.
 - The error says what to do: "use `X` itself" for an argument or destination, "replace the link with the file it points at" for a file sopsy finds by name, and "remove the link" when the link leads to nothing. Several links are one error, one line each.
 - A symlink refusal is never downgraded to a warning, a default or a fallback, and `-y` does not accept it.
@@ -68,6 +68,12 @@ Issue #95.
 - A link's target is re-keyed only when a glob or creation rule selects it as a real file in its own right. A file has one set of recipients, decided by its own path.
 - Only the last component of a path is checked: a real file reached through a linked directory outside the repository (macOS `/var`, a linked home) is a real file. `encrypt -o` through a linked directory inside the repository warns, since discovery refuses that link.
 - Hard links are real files: commands accept them, and discovery skips a file with more than one link, with a note.
-- The per-user age keys file outside the repository may be a symlink: dotfile managers link it, and it holds only non-secret hardware handles.
-- One module enforces the rule: `fs_guard` (`require_real_file`, `require_real_repo_file`, `create_real_file`).
+- The rule covers files in the repository. A file outside it that only the user controls may be a symlink:
+  - the per-user age keys file: dotfile managers link it, and it holds only non-secret hardware handles;
+  - a `.sops.yaml` above the git root, or any `.sops.yaml` outside a repository, such as a dotfile manager's `~/.sops.yaml`.
+- The git root that decides is that of the file being worked on, and also that of the working directory. A symlinked `.sops.yaml` sops would read is refused when it lies at or below either root:
+  - the file's own repository, because the rule protects the repository being worked on, and a path argument can name a file in another repository than the one you stand in;
+  - the working directory's repository, because sops finds `.sops.yaml` from there: a link in the repository you stand in is a repository file a pull request can plant, whichever file you name.
+- Each root is looked up (`git rev-parse --show-toplevel`) only when the config found is a symlink, so an ordinary run costs no git call. When git cannot tell (a broken repository, git missing), the link is refused rather than followed.
+- One module enforces the rule: `fs_guard` (`require_real_file`, `require_real_repo_file`, `create_real_file`). `sops::refuse_linked_config` applies it to the `.sops.yaml` sops reads.
 - Pinned by `tests/real_files.rs` and by `a_tracked_symlinked_encrypted_file_makes_recipient_add_refuse_and_check_fail` in `tests/recipient.rs`.
