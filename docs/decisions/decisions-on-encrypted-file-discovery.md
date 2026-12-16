@@ -1,6 +1,6 @@
 # Decisions on encrypted file naming and discovery
 
-Issues #35 and #40.
+Issues #35, #40 and #95.
 
 ## One suffix rule
 
@@ -25,12 +25,12 @@ flowchart LR
   G[encrypted_globs<br/>working tree] --> U((union))
   L[git ls-files<br/>tracked + unignored<br/>*.encrypted] --> R{path_regex<br/>covers it?}
   R -- yes --> U
-  U --> P[link rules<br/>repo containment]
+  U --> P[real files only<br/>a symlink refuses]
   P --> C{ENC ciphertext?}
   C -- yes --> S[sops updatekeys / rotate]
 ```
 
-- Both sources go through the same link rules: no symlink out of the repository, no untracked symlink target, no hard links, canonical path inside the repository, and the re-check right before each rewrite.
+- Both sources go through the same link rules: a symlink refuses the command (see below), a hard-linked file is skipped with a note, and each file is re-checked right before it is rewritten.
 - No `.sops.yaml`: globs only, silently.
 - Discovery is incomplete when the rules cannot be followed (unreadable `.sops.yaml`, no creation rule, a `path_regex` with syntax the matcher cannot read, a git failure), when a listed file is missing from the working tree (sparse checkout, unstaged deletion), or when a selected file cannot be read.
   - `recipient add`, `approve`, break-glass and CI ceremonies: warn, re-key what was found, succeed.
@@ -47,13 +47,21 @@ flowchart LR
   - `\` before any other letter or digit (`\b`, `\A`, `\pL`, `\1`, `\t`) or before a non-ASCII character, or a trailing `\`;
   - a `^` anywhere but first or a `$` anywhere but last (`a$b`, `^^x`, `x$$`): Go reads it as an anchor, never as a literal;
   - a `*` with nothing to repeat: first, right after the leading `^` (`^*x`), or right after another `*` (`a**`).
-- `sopsy check` examines the glob matches plus every `*.encrypted` path git lists, covered or not. Its coverage and metadata invariants then fail an uncovered or plaintext one. It skips the link rules and does not require ciphertext, because it reports files that lack it.
+- `sopsy check` examines the glob matches plus every `*.encrypted` path git lists, covered or not. Its coverage and metadata invariants then fail an uncovered or plaintext one. It does not require ciphertext, because it reports files that lack it, and it fails every symlinked one (`symlinked-encrypted`).
 
-## A symlink re-keys under its target's rule
+## sopsy works on real files only
 
-Issue #79. Owner default; the owner may still overturn it before release.
+Issue #95.
 
-- When a tracked symlink and the file it resolves to match different creation rules, re-keying uses the **target's** rule and recipients.
-- sopsy never re-keys through a link (#39): discovery resolves an admitted link to its canonical target inside the repository and hands `sops` that path. `sops` picks the creation rule from the path it is given, so the target's rule applies.
-- The file has one set of recipients no matter how many names point at it, and that set is decided by where the file lives. A rule written for the link's path does not apply to it.
-- Pinned by `a_symlinked_file_is_rekeyed_under_its_targets_rule` in `tests/recipient.rs`: the link's rule adds a key the target's rule lacks, and the re-keyed target never receives it.
+- sopsy never follows a symlink. It refuses one, with an error naming the link and the real file at its end, wherever it reads or writes a file:
+  - a command's file argument: `encrypt`, `decrypt`, `edit`, `set`, `unset`, `run`, `rotate-data-key FILE`;
+  - an `-o`/`-w` destination, so no plaintext or ciphertext and no backup lands through a link;
+  - the repository's own files: `.sopsy.yml`, `.sopsy.sha`, `.sops.yaml`, and the `.gitignore` sopsy edits (`init` checks them all before it generates a key);
+  - every encrypted file discovery meets, tracked or not, and every symlinked directory a glob names.
+- `recipient add/remove/rotate`, `approve`, the break-glass and CI ceremonies and `rotate-data-key` refuse before changing anything. `check` fails such a file as `symlinked-encrypted`.
+- A link's target is re-keyed only when a glob or creation rule selects it as a real file in its own right. A file has one set of recipients, decided by its own path.
+- Only the last component of a path is checked: a real file reached through a linked directory outside the repository (macOS `/var`, a linked home) is a real file. `encrypt -o` through a linked directory inside the repository warns, since discovery refuses that link.
+- Hard links are real files: commands accept them, and discovery skips a file with more than one link, with a note.
+- The per-user age keys file outside the repository may be a symlink: dotfile managers link it, and it holds only non-secret hardware handles.
+- One helper enforces the rule: `fs_guard::require_real_file`.
+- Pinned by `tests/real_files.rs` and by `a_tracked_symlinked_encrypted_file_makes_recipient_add_refuse_and_check_fail` in `tests/recipient.rs`.

@@ -101,7 +101,7 @@ The hardware stores never let the private key out. The two software stores are f
 - **CI decryption ceremony** — `sopsy recipient ci` runs the same guided flow to give your pipeline a portable decryption key: one CI secret (`SOPS_AGE_KEY`) and your workflows can decrypt — [setup guide below](#using-sopsy-in-ci).
 - **Config integrity checksum** — `.sopsy.sha` (SHA-256 of `.sopsy.yml` + the admin public key) is refreshed on every write and verified on every read, so hand edits are surfaced instead of silently trusted; `sopsy doctor` repairs it.
 - **SOPS key rotation** — every membership change re-wraps the existing secrets via `sops updatekeys`.
-- **Safe defaults & a CI gate** — `sopsy check` enforces eight hygiene invariants and exits non-zero on any violation.
+- **Safe defaults & a CI gate** — `sopsy check` enforces nine hygiene invariants and exits non-zero on any violation.
 - **`--git` staging** — a global flag that `git add`s exactly the files a command changed and prints ready-to-paste commit/push/PR instructions ([details](#global-flags)).
 - **Readable, colorful output** — key moments (init complete, members approved, ceremony hand-offs, check failures) render as full-width colored banners; with `--no-color`, pipes, or `NO_COLOR` they degrade to plain bordered boxes so logs stay clean.
 
@@ -825,11 +825,14 @@ These apply to **every** subcommand (they are global and may appear before or af
 | `--no-color`                       | Disable colored output. Also honored via the `NO_COLOR` environment variable.                                                                                                                          |
 | `-v`, `--verbose`                  | Increase verbosity (show debug detail such as the resolved editor and file type).                                                                                                                      |
 | `--git`                            | After a command changes files, `git add` exactly those files and print ready-to-paste `git commit` / `git push` / `gh pr create` instructions. A no-op for commands that don't modify committed files. |
-| `--[no-]external-symlinks`         | When re-keying or rotating every encrypted file, also follow symlinks that leave the repository or point at untracked files, and include hard-linked files. Off by default (see below).                |
 
 > [!IMPORTANT]
 >
-> Membership changes and `rotate-data-key` re-key every encrypted file that `encrypted_globs` selects, plus every `*.encrypted` file git lists (tracked, or untracked and not ignored) that a `.sops.yaml` creation rule covers, at any depth. When sopsy cannot follow those rules (no git, an unreadable `.sops.yaml`, a `path_regex` using syntax beyond `^ $ . *` and `\` escapes), `recipient remove` and `rotate-data-key` stop unless `-y/--yes` accepts re-keying only the glob matches; `recipient add` and `approve` warn and carry on. Each one is handed to `sops` to rewrite, so by default sopsy only rewrites files inside the repository. A symlink is followed only when it resolves inside the repository and git tracks the file it points at; a file with more than one hard link is skipped. Each skipped path is named in a warning. Globs with `..`, `.` or a leading `/` are rejected when `.sopsy.yml` loads. Pass `--external-symlinks` to follow links that leave the repository on purpose.
+> Membership changes and `rotate-data-key` re-key every encrypted file that `encrypted_globs` selects, plus every `*.encrypted` file git lists (tracked, or untracked and not ignored) that a `.sops.yaml` creation rule covers, at any depth. When sopsy cannot follow those rules (no git, an unreadable `.sops.yaml`, a `path_regex` using syntax beyond `^ $ . *` and `\` escapes), `recipient remove` and `rotate-data-key` stop unless `-y/--yes` accepts re-keying only the glob matches; `recipient add` and `approve` warn and carry on. Each one is handed to `sops` to rewrite, so sopsy only rewrites real files inside the repository: a file with more than one hard link is skipped, with a warning naming it, and globs with `..`, `.` or a leading `/` are rejected when `.sopsy.yml` loads.
+
+> [!IMPORTANT]
+>
+> **sopsy works on real files only.** It never follows a symlink: it refuses one, naming the link and the real file to use instead (`` `alias.env.encrypted` is a symlink to `.env.encrypted`; sopsy works on real files only, so use `.env.encrypted` itself ``). That holds for a file you pass to `encrypt`, `decrypt`, `edit`, `set`, `unset`, `run` or `rotate-data-key`, an `-o`/`-w` destination, the repository's `.sopsy.yml`, `.sopsy.sha`, `.sops.yaml` and `.gitignore`, and every encrypted file a glob or creation rule reaches. A symlinked encrypted file makes membership changes and `rotate-data-key` refuse before they change anything, and fails `sopsy check`. Replace the link with the file. Hard links are real files. The one exception is your per-user age keys file outside the repository, which may be a symlink: dotfile managers link it, and it holds only non-secret hardware handles.
 
 > [!TIP]
 >
@@ -1210,11 +1213,11 @@ sopsy types
 
 ### `sopsy check`
 
-The CI gate. Runs eight hygiene invariants over the repository, prints a pass/fail checklist, and **exits non-zero if any invariant fails**. It never needs a decryption key — encrypted files are validated by their on-disk sops metadata, not by decrypting them. Takes no flags.
+The CI gate. Runs nine hygiene invariants over the repository, prints a pass/fail checklist, and **exits non-zero if any invariant fails**. It never needs a decryption key — encrypted files are validated by their on-disk sops metadata, not by decrypting them. Takes no flags.
 
 ![sopsy-check](docs/sopsy-check.png)
 
-The eight invariants:
+The nine invariants:
 
 1. `.env` is **not** tracked by git.
 1. `.env` **is** gitignored.
@@ -1224,6 +1227,7 @@ The eight invariants:
 1. Every encrypted file carries sops metadata (`sops` section + `ENC[`).
 1. A break-glass recipient exists in `.sopsy.yml`.
 1. No plaintext backup that `encrypt`/`decrypt` made (`FILE.YYYY-MM-DD.HHMMSS.bak`, or `-N.bak` for a same-second collision) is tracked; untrack one with `git rm --cached -- FILE`.
+1. No encrypted file is a symlink: sopsy works on real files only. A symlinked `.sopsy.yml` or `.sops.yaml` fails the check outright.
 
 ```bash
 sopsy check && echo "secrets hygiene: OK"
