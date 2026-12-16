@@ -21,7 +21,7 @@ pub fn set(ui: &Ui, args: &SetArgs) -> Result<()> {
         Some(value) => value.clone(),
         None => match missing_value_source(ui.is_interactive(), std::io::stdin().is_terminal()) {
             ValueSource::Prompt => ui.secret(&format!("Value for {}:", args.key), "VALUE")?,
-            ValueSource::Stdin => read_stdin_value()?,
+            ValueSource::Stdin => non_empty_stdin_value(&args.key, read_stdin_value()?)?,
             ValueSource::Refuse => {
                 return Err(Error::NonInteractive {
                     prompt: format!("the value of {}", args.key),
@@ -81,6 +81,19 @@ fn missing_value_source(interactive: bool, stdin_is_terminal: bool) -> ValueSour
         (false, false) => ValueSource::Stdin,
         (false, true) => ValueSource::Refuse,
     }
+}
+
+/// An empty pipe (or a lone line ending) is a mistake, such as an unset
+/// variable or a closed stdin, not a request for an empty value: refuse it.
+/// An empty value is stored only when given on the command line.
+fn non_empty_stdin_value(key: &str, value: String) -> Result<String> {
+    if value.is_empty() {
+        return Err(Error::Validation(format!(
+            "no value for {key} on stdin; to store an empty value, pass it \
+             explicitly: sopsy set {key} \"\""
+        )));
+    }
+    Ok(value)
 }
 
 fn read_stdin_value() -> Result<String> {
@@ -168,6 +181,13 @@ mod tests {
         assert_eq!(missing_value_source(true, true), ValueSource::Prompt);
         assert_eq!(missing_value_source(false, false), ValueSource::Stdin);
         assert_eq!(missing_value_source(false, true), ValueSource::Refuse);
+    }
+
+    #[test]
+    fn an_empty_stdin_value_is_refused() {
+        let err = non_empty_stdin_value("K", String::new()).unwrap_err();
+        assert!(err.to_string().contains("no value for K on stdin"), "{err}");
+        assert_eq!(non_empty_stdin_value("K", " ".into()).unwrap(), " ");
     }
 
     #[test]

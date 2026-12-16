@@ -28,9 +28,11 @@ use std::process::Command;
 use crate::error::{Error, Result};
 
 mod rules;
+mod status;
 pub(crate) mod suffix;
 
 pub(crate) use self::rules::{CreationRules, SOPS_CONFIG_FILE};
+pub use status::ensure_encrypted;
 
 /// The default name of the external binary this module drives.
 pub const SOPS_BIN: &str = "sops";
@@ -239,9 +241,17 @@ pub fn encrypt_to_bytes(
 
 /// Decrypt `file` and return its plaintext bytes.
 ///
-/// Runs `sops --decrypt --input-type T --output-type T <file>` and returns
-/// stdout untouched: a `binary` payload need not be UTF-8.
+/// First checks the file is SOPS-encrypted ([`ensure_encrypted`]), then runs
+/// `sops --decrypt --input-type T --output-type T <file>` and returns stdout
+/// untouched: a `binary` payload need not be UTF-8.
 pub fn decrypt_bytes(file: &Path, file_type: FileType) -> Result<Vec<u8>> {
+    ensure_encrypted(file, file_type)?;
+    decrypt_checked_bytes(file, file_type)
+}
+
+/// [`decrypt_bytes`] for a caller that has already run [`ensure_encrypted`]
+/// itself (before a prompt, say), so `sops filestatus` runs only once.
+pub(crate) fn decrypt_checked_bytes(file: &Path, file_type: FileType) -> Result<Vec<u8>> {
     let ty = file_type.as_sops_type();
     let mut command = Command::new(sops_bin());
     crate::keystore::configure_sops_env(&mut command);
@@ -276,7 +286,11 @@ pub const SET_VALUE_STDIN_SINCE: (u32, u32, u32) = (3, 11, 0);
 
 /// The installed sops version, from `sops --version`.
 pub fn version() -> Result<(u32, u32, u32)> {
-    let output = Command::new(sops_bin()).arg("--version").output()?;
+    // Without this, sops asks GitHub for the latest release on every call.
+    let output = Command::new(sops_bin())
+        .arg("--version")
+        .env("SOPS_DISABLE_VERSION_CHECK", "1")
+        .output()?;
     check_status(&output)?;
     let text = String::from_utf8_lossy(&output.stdout);
     parse_version(&text).ok_or_else(|| {
@@ -326,8 +340,16 @@ fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
 /// `sopsy run` reads its variables from. (sops's dotenv output writes a newline
 /// and a literal backslash-n the same way, so it cannot be decoded losslessly.)
 ///
-/// Fails, rather than replacing bytes, if sops's output is not UTF-8.
+/// Checks the file is SOPS-encrypted first ([`ensure_encrypted`]), and fails,
+/// rather than replacing bytes, if sops's output is not UTF-8.
 pub fn decrypt_as_json(file: &Path, file_type: FileType) -> Result<String> {
+    ensure_encrypted(file, file_type)?;
+    decrypt_checked_as_json(file, file_type)
+}
+
+/// [`decrypt_as_json`] for a caller that has already run [`ensure_encrypted`]
+/// itself (before a prompt, say), so `sops filestatus` runs only once.
+pub(crate) fn decrypt_checked_as_json(file: &Path, file_type: FileType) -> Result<String> {
     let mut command = Command::new(sops_bin());
     crate::keystore::configure_sops_env(&mut command);
     let output = command

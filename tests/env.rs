@@ -134,6 +134,32 @@ fn run_refuses_every_blocked_variable_from_the_file() {
     }
 }
 
+/// `export NAME=…` names the same variable as `NAME=…`, so the `export`
+/// prefix is dropped before the blocked-name check: an export-prefixed
+/// blocked name is refused like the bare one, and the command never runs.
+#[test]
+fn run_refuses_export_prefixed_blocked_variables() {
+    for line in [
+        "export LD_PRELOAD=/tmp/sopsy-test-x.so",
+        "export\tBASH_ENV=/tmp/sopsy-test-rc",
+    ] {
+        let name = line["export".len()..]
+            .trim_start()
+            .split('=')
+            .next()
+            .unwrap();
+        let dir = fixture_with(&format!("FOO=bar\n{line}\n"));
+        sopsy(dir.path())
+            .args(["run", "--", "sh", "-c", "touch ran"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(format!(
+                "the encrypted file sets `{name}`, which changes the code a program loads"
+            )));
+        assert!(!dir.path().join("ran").exists(), "{line}: the command ran");
+    }
+}
+
 /// A program planted in the repository is not found through an empty or `.`
 /// PATH entry: `run` searches absolute directories only.
 #[cfg(unix)]
@@ -203,7 +229,11 @@ fn set_and_unset_change_one_value() {
 /// a terminal. `None` where `script` is missing. A sopsy that wrongly reads
 /// the terminal gets end-of-file (BSD `script`) or is killed by the timeout.
 #[cfg(unix)]
-fn sopsy_on_a_terminal(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
+fn sopsy_on_a_terminal(
+    dir: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> Option<std::process::Output> {
     let bin = assert_cmd::cargo::cargo_bin("sopsy");
     let mut line = vec![bin.display().to_string()];
     line.extend(args.iter().map(|a| a.to_string()));
@@ -218,6 +248,7 @@ fn sopsy_on_a_terminal(dir: &Path, args: &[&str]) -> Option<std::process::Output
         .env("SOPSY_KEYS_FILE", dir.join("key.txt"))
         .env_remove("SOPS_AGE_KEY")
         .env_remove("SOPS_AGE_KEY_FILE")
+        .envs(envs.iter().copied())
         .timeout(std::time::Duration::from_secs(20))
         .output();
     match out {
@@ -235,7 +266,7 @@ fn set_without_a_value_fails_fast_when_prompts_are_off_and_stdin_is_a_terminal()
     for flag in ["-y", "--non-interactive"] {
         let dir = fixture();
         let before = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
-        let Some(out) = sopsy_on_a_terminal(dir.path(), &[flag, "set", "API_KEY"]) else {
+        let Some(out) = sopsy_on_a_terminal(dir.path(), &[flag, "set", "API_KEY"], &[]) else {
             eprintln!("skipped: `script` is not installed");
             return;
         };
@@ -270,6 +301,42 @@ fn set_and_unset_refuse_an_empty_or_blank_key() {
     }
     let after = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
     assert_eq!(before, after, "the ciphertext changed");
+}
+
+/// A file that is not SOPS-encrypted is refused before `run` asks for the
+/// YubiKey: nobody should touch a key to learn that the input was plaintext.
+/// The current user's only key here is on a YubiKey and none is plugged in,
+/// so a prompt, had it come first, would show.
+#[cfg(unix)]
+#[test]
+fn run_refuses_a_plaintext_file_before_the_yubikey_prompt() {
+    let dir = TempDir::new().unwrap();
+    git_init(dir.path());
+    std::fs::write(
+        dir.path().join(".sopsy.yml"),
+        "recipients:\n  - name: Test User\n    public_key: age1sopsytestyubikey\n    \
+         username: sopsy-test-user\n    store: yubikey\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join(".env.encrypted"), "FOO=plaintext\n").unwrap();
+    let Some(out) = sopsy_on_a_terminal(
+        dir.path(),
+        &["run", "--", "true"],
+        &[
+            ("USER", "sopsy-test-user"),
+            ("SOPSY_USB_LIST_BIN", "/nonexistent/sopsy-test-usb-list"),
+        ],
+    ) else {
+        eprintln!("skipped: `script` is not installed");
+        return;
+    };
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !text.contains("YubiKey"),
+        "asked for the YubiKey first:\n{text}"
+    );
+    assert!(text.contains(".env.encrypted"), "{text}");
 }
 
 #[test]
@@ -317,13 +384,15 @@ fn set_refuses_a_sops_without_value_stdin() {
         .stderr(predicate::str::contains("3.9.4 is installed"));
 }
 
-/// A fake `sops` that reports a recent version and fails everything else, to
-/// drive sopsy's handling of sops errors.
+/// A fake `sops` that reports a recent version, calls every file encrypted
+/// (`filestatus`) and fails everything else, to drive sopsy's handling of sops
+/// errors.
 fn failing_sops(dir: &Path) -> std::path::PathBuf {
     let fake = dir.join("fake-sops");
     std::fs::write(
         &fake,
         "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'sops 3.13.2'; exit 0; }\n\
+         [ \"$1\" = filestatus ] && { echo '{\"encrypted\":true}'; exit 0; }\n\
          echo 'sops: simulated failure' >&2\nexit 3\n",
     )
     .unwrap();
@@ -501,4 +570,29 @@ fn run_type_overrides_the_detected_type() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "bar");
+}
+
+/// An empty pipe is a mistake (a variable that was never set, a closed
+/// stdin), not a request for an empty value: `set` refuses it and leaves the
+/// file alone. An empty value given on the command line is still stored.
+#[test]
+fn set_refuses_empty_stdin_but_stores_an_explicit_empty_value() {
+    let dir = fixture();
+    let before = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
+    for input in ["", "\n", "\r\n"] {
+        sopsy(dir.path())
+            .args(["set", "TOKEN"])
+            .write_stdin(input)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("no value for TOKEN on stdin"));
+    }
+    let after = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
+    assert_eq!(before, after, "the ciphertext changed");
+
+    sopsy(dir.path())
+        .args(["set", "TOKEN", ""])
+        .assert()
+        .success();
+    assert_eq!(run_echo(dir.path(), "[${TOKEN-unset}]"), "[]");
 }
