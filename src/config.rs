@@ -383,15 +383,19 @@ impl Config {
     /// Serialize and write the configuration to `path`, then recompute and
     /// write the `.sopsy.sha` sidecar from the exact bytes written — every
     /// save refreshes both files together. Refuses, writing nothing, when
-    /// either is a symlink.
+    /// either is a symlink; each is opened without following a link swapped
+    /// in after that check, and keeps its mode.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
         let checksum_path = Self::checksum_path(path);
         crate::fs_guard::require_real_repo_file(path)?;
         crate::fs_guard::require_real_repo_file(&checksum_path)?;
         let yaml = serde_yaml_ng::to_string(self)?;
-        std::fs::write(path, &yaml)?;
-        std::fs::write(checksum_path, format!("{}\n", self.compute_checksum(&yaml)))?;
+        crate::fs_guard::write_real_repo_file(path, &yaml)?;
+        crate::fs_guard::write_real_repo_file(
+            &checksum_path,
+            format!("{}\n", self.compute_checksum(&yaml)),
+        )?;
         Ok(())
     }
 
@@ -717,6 +721,55 @@ mod tests {
         cfg.recipients.push(Recipient::new("alice", "age1alice"));
         assert!(cfg.recipient("nobody").is_none());
         assert!(cfg.break_glass_recipient().is_none());
+    }
+
+    /// Issue #100: `.sopsy.yml` and `.sopsy.sha` are committed, so a save
+    /// keeps their mode, and creates them with the mode `std::fs::write`
+    /// gives, never 0600.
+    #[cfg(unix)]
+    #[test]
+    fn save_keeps_each_files_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let mut cfg = Config::default();
+        cfg.recipients.push(Recipient::new("alice", "age1alice"));
+        let dir = assert_fs::TempDir::new().unwrap();
+        let path = cfg.save_to_dir(dir.path()).unwrap();
+        let sha = Config::checksum_path(&path);
+        let reference = dir.path().join("reference");
+        std::fs::write(&reference, "").unwrap();
+        assert_eq!(mode(&path), mode(&reference));
+        assert_eq!(mode(&sha), mode(&reference));
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::set_permissions(&sha, std::fs::Permissions::from_mode(0o640)).unwrap();
+        cfg.recipients.push(Recipient::new("bob", "age1bob"));
+        cfg.save(&path).unwrap();
+        assert_eq!(mode(&path), 0o644);
+        assert_eq!(mode(&sha), 0o640);
+        assert!(Config::load(&path).is_ok());
+    }
+
+    /// Review of #102: both files are opened without following a link swapped
+    /// in after `save`'s own checks.
+    #[cfg(unix)]
+    #[test]
+    fn save_refuses_a_link_swapped_in_before_the_open() {
+        use crate::fs_guard::race::swap_in_link;
+        let mut cfg = Config::default();
+        cfg.recipients.push(Recipient::new("alice", "age1alice"));
+        let dir = assert_fs::TempDir::new().unwrap();
+        let path = cfg.save_to_dir(dir.path()).unwrap();
+        let victim = dir.path().join("victim");
+        for target in [path.clone(), Config::checksum_path(&path)] {
+            std::fs::write(&victim, "KEEP").unwrap();
+            let (result, swapped) = swap_in_link(&target, &victim, || cfg.save(&path));
+            assert!(swapped, "{} did not go through fs_guard", target.display());
+            assert!(matches!(result, Err(Error::Symlink(_))), "{result:?}");
+            assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP");
+            std::fs::remove_file(&target).unwrap();
+            cfg.save(&path).unwrap();
+        }
     }
 
     /// Issue #95: sopsy works on real files only, its own metadata included.

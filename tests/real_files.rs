@@ -496,6 +496,13 @@ fn check_fails_a_symlinked_directory_a_glob_names() {
     symlink("shared", dir.path().join("config")).unwrap();
     refuses(dir.path(), &["check"], "config", "shared");
     refuses(dir.path(), &["rotate-data-key"], "config", "shared");
+    // Issue #100: a linked directory is named as a directory.
+    let text = fails(dir.path(), &["rotate-data-key"]);
+    assert!(
+        text.contains("replace the link with the directory it points at"),
+        "{text}"
+    );
+    assert!(!text.contains("the file it points at"), "{text}");
 }
 
 /// Review of #98: a wildcard directory segment ignores an unrelated

@@ -328,7 +328,7 @@ fn quote(subject: &str) -> String {
 /// Ensure `pattern` is present in the repository's `.gitignore`, appending it if
 /// missing. Returns `true` if the file was modified, `false` if `pattern` was
 /// already present. Idempotent. A symlinked `.gitignore` is refused, not
-/// followed.
+/// followed, even one swapped in before the write; the file keeps its mode.
 pub fn ensure_gitignored(repo: &Path, pattern: &str) -> Result<bool> {
     let gitignore = repo.join(".gitignore");
     crate::fs_guard::require_real_repo_file(&gitignore)?;
@@ -352,7 +352,7 @@ pub fn ensure_gitignored(repo: &Path, pattern: &str) -> Result<bool> {
     }
     updated.push_str(pattern.trim_end());
     updated.push('\n');
-    std::fs::write(&gitignore, updated)?;
+    crate::fs_guard::write_real_repo_file(&gitignore, updated)?;
     Ok(true)
 }
 
@@ -379,6 +379,43 @@ mod tests {
         );
         // Paths outside the repo are shown verbatim.
         assert_eq!(relative_display(repo, Path::new("/other/x")), "/other/x");
+    }
+
+    /// Issue #100: `.gitignore` is committed, so editing it keeps its mode.
+    #[cfg(unix)]
+    #[test]
+    fn ensure_gitignored_keeps_the_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = assert_fs::TempDir::new().unwrap();
+        let gitignore = dir.path().join(".gitignore");
+        std::fs::write(&gitignore, ".env\n").unwrap();
+        std::fs::set_permissions(&gitignore, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(ensure_gitignored(dir.path(), "*.bak").unwrap());
+        let mode = std::fs::metadata(&gitignore).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+        assert_eq!(
+            std::fs::read_to_string(&gitignore).unwrap(),
+            ".env\n*.bak\n"
+        );
+    }
+
+    /// Review of #102: `.gitignore` is opened without following a link
+    /// swapped in after `ensure_gitignored`'s own check.
+    #[cfg(unix)]
+    #[test]
+    fn ensure_gitignored_refuses_a_link_swapped_in_before_the_open() {
+        use crate::fs_guard::race::swap_in_link;
+        let dir = assert_fs::TempDir::new().unwrap();
+        let gitignore = dir.path().join(".gitignore");
+        std::fs::write(&gitignore, ".env\n").unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "KEEP").unwrap();
+        let (result, swapped) = swap_in_link(&gitignore, &victim, || {
+            ensure_gitignored(dir.path(), "*.bak")
+        });
+        assert!(swapped, "the write did not go through fs_guard");
+        assert!(matches!(result, Err(Error::Symlink(_))), "{result:?}");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP");
     }
 
     /// Issue #95: the `.gitignore` sopsy edits must be a real file.

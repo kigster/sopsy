@@ -180,9 +180,12 @@ fn portable_key_ceremony(
         });
     }
 
-    // Resolve the two output paths and refuse to clobber existing files.
+    // Resolve the two output paths and refuse to clobber existing files. A
+    // symlinked public half is refused here, before the cleanup guard is
+    // armed, so the guard never removes a link it did not create.
     let private_path = with_suffix(output, "private");
     let public_path = with_suffix(output, "public");
+    crate::fs_guard::require_real_file(&public_path)?;
     for path in [&private_path, &public_path] {
         if path.exists() && !force {
             return Err(Error::Validation(format!(
@@ -210,7 +213,12 @@ fn portable_key_ceremony(
     // Write both halves to disk. The private key is owner-only from the moment
     // the file is created (see `write_private_key`).
     write_private_key(&private_path, &keypair.identity)?;
-    std::fs::write(&public_path, format!("{}\n", keypair.public_key))?;
+    // The public half is not secret: it keeps the default mode. It is opened
+    // without following a link swapped in after the check above.
+    std::io::Write::write_all(
+        &mut crate::fs_guard::create_real_file(&public_path, false)?,
+        format!("{}\n", keypair.public_key).as_bytes(),
+    )?;
 
     ui.success(format!("wrote private key to {}", private_path.display()));
     ui.success(format!("wrote public key to {}", public_path.display()));

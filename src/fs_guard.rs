@@ -66,6 +66,31 @@ pub(crate) fn refuse(mut links: Vec<RefusedLink>) -> Result<()> {
 /// existing one is narrowed to 0600 through the open descriptor before the
 /// caller writes to it.
 pub(crate) fn create_real_file(path: &Path, private: bool) -> Result<File> {
+    let file = open_without_following(path, private, SymlinkFix::UseTarget)?;
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(PRIVATE_MODE))?;
+    }
+    Ok(file)
+}
+
+/// Replace the contents of `path`, a file sopsy finds in a repository by
+/// name (`.sopsy.yml`, `.sopsy.sha`, `.sops.yaml`, the `.gitignore` it
+/// edits), without ever following a symlink there, even one swapped in after
+/// the path was vetted (`O_NOFOLLOW`, as in [`create_real_file`]). These
+/// files are committed, so their mode is left alone: an existing file keeps
+/// its own, and a new one gets the mode `std::fs::write` would give it (0644
+/// under the usual umask), never 0600.
+pub(crate) fn write_real_repo_file(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
+    use std::io::Write;
+    open_without_following(path, false, SymlinkFix::ReplaceLink)?.write_all(contents.as_ref())?;
+    Ok(())
+}
+
+/// Open `path` for writing, created or truncated, with `O_NOFOLLOW` on Unix.
+/// A new `private` file is created 0600. A link there is refused with `fix`.
+fn open_without_following(path: &Path, private: bool, fix: SymlinkFix) -> Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -76,22 +101,67 @@ pub(crate) fn create_real_file(path: &Path, private: bool) -> Result<File> {
             options.mode(PRIVATE_MODE);
         }
     }
-    let file = match options.open(path) {
-        Ok(file) => file,
-        Err(err) => {
-            // `O_NOFOLLOW` fails with `ELOOP` on a link: name it properly.
-            require_real_file(path)?;
-            return Err(err.into());
-        }
-    };
-    #[cfg(unix)]
-    if private {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(PRIVATE_MODE))?;
-    }
     #[cfg(not(unix))]
     let _ = private;
-    Ok(file)
+    #[cfg(all(test, unix))]
+    race::before_open(path);
+    options.open(path).or_else(|err| {
+        // `O_NOFOLLOW` fails with `ELOOP` on a link: name it properly.
+        refuse_one(path, fix)?;
+        Err(err.into())
+    })
+}
+
+/// A test-only seam between a write site's own checks and the open, where a
+/// racing process would swap in a link. Tests use it to pin that every write
+/// site opens through [`open_without_following`]: a site that writes another
+/// way never reaches the seam.
+#[cfg(all(test, unix))]
+pub(crate) mod race {
+    use std::cell::{Cell, RefCell};
+    use std::path::{Path, PathBuf};
+    use std::rc::Rc;
+
+    type Hook = Box<dyn FnMut(&Path)>;
+
+    thread_local! {
+        static BEFORE_OPEN: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    /// Called by [`super::open_without_following`] right before it opens
+    /// `path`.
+    pub(super) fn before_open(path: &Path) {
+        BEFORE_OPEN.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().as_mut() {
+                hook(path);
+            }
+        });
+    }
+
+    /// Run `body`, and the first time it opens `target` through `fs_guard`,
+    /// replace `target` with a symlink to `victim` just before the open.
+    /// Returns what `body` returned and whether the swap happened.
+    pub(crate) fn swap_in_link<T>(
+        target: &Path,
+        victim: &Path,
+        body: impl FnOnce() -> T,
+    ) -> (T, bool) {
+        let swapped = Rc::new(Cell::new(false));
+        let (target, victim): (PathBuf, PathBuf) = (target.to_path_buf(), victim.to_path_buf());
+        let seen = Rc::clone(&swapped);
+        BEFORE_OPEN.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |path: &Path| {
+                if path == target && !seen.get() {
+                    let _ = std::fs::remove_file(path);
+                    std::os::unix::fs::symlink(&victim, path).unwrap();
+                    seen.set(true);
+                }
+            }));
+        });
+        let result = body();
+        BEFORE_OPEN.with(|hook| *hook.borrow_mut() = None);
+        (result, swapped.get())
+    }
 }
 
 /// Owner read and write only.
@@ -110,12 +180,15 @@ fn refuse_one(path: &Path, fix: SymlinkFix) -> Result<()> {
 }
 
 /// `fix`, unless the link at `link` leads to nothing, when the only fix is to
-/// remove it.
+/// remove it, or is a repository link to a directory, which is replaced with
+/// the directory rather than a file.
 fn fix_for(link: &Path, fix: SymlinkFix) -> SymlinkFix {
-    if std::fs::metadata(link).is_err() {
-        SymlinkFix::RemoveLink
-    } else {
-        fix
+    match std::fs::metadata(link) {
+        Err(_) => SymlinkFix::RemoveLink,
+        Ok(target) if target.is_dir() && fix == SymlinkFix::ReplaceLink => {
+            SymlinkFix::ReplaceDirectoryLink
+        }
+        Ok(_) => fix,
     }
 }
 
@@ -281,6 +354,115 @@ mod tests {
         let err = refuse(vec![link("a"), link("b")]).unwrap_err();
         assert!(matches!(err, Error::Symlinks(ref all) if all.len() == 2));
         assert_eq!(err.to_string().lines().count(), 3, "{err}");
+    }
+
+    /// The mode a file gets from `std::fs::write` in `dir`: what a new
+    /// committed file should get, whatever the umask.
+    fn default_mode(dir: &Path) -> u32 {
+        let probe = dir.join("probe-default-mode");
+        std::fs::write(&probe, "").unwrap();
+        let mode = file_mode(&probe);
+        std::fs::remove_file(probe).unwrap();
+        mode
+    }
+
+    fn file_mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// Issue #100: a link swapped in after the path was checked is refused at
+    /// the open, not written through, and named as a repository file.
+    #[test]
+    fn write_real_repo_file_refuses_a_link_made_after_the_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim.yml");
+        std::fs::write(&victim, "KEEP").unwrap();
+        let path = dir.path().join(".sopsy.yml");
+        require_real_repo_file(&path).unwrap();
+        symlink(&victim, &path).unwrap();
+        match write_real_repo_file(&path, "NEW") {
+            Err(Error::Symlink(refused)) => assert_eq!(refused.fix, SymlinkFix::ReplaceLink),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP");
+
+        let dangling = dir.path().join(".sopsy.sha");
+        symlink(dir.path().join("nowhere"), &dangling).unwrap();
+        assert!(matches!(
+            write_real_repo_file(&dangling, "NEW"),
+            Err(Error::Symlink(_))
+        ));
+        assert!(!dir.path().join("nowhere").exists());
+    }
+
+    /// Review of #102: a link swapped in between the caller's check and the
+    /// open is refused at the open. A helper that re-checks and then writes
+    /// through `std::fs::write` would follow it.
+    #[test]
+    fn write_real_repo_file_refuses_a_link_swapped_in_before_the_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "KEEP").unwrap();
+        let path = dir.path().join(".sops.yaml");
+        std::fs::write(&path, "OLD").unwrap();
+        let (result, swapped) = race::swap_in_link(&path, &victim, || {
+            require_real_repo_file(&path)?;
+            write_real_repo_file(&path, "NEW")
+        });
+        assert!(swapped);
+        assert!(matches!(result, Err(Error::Symlink(_))), "{result:?}");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP");
+    }
+
+    /// Issue #100: committed files keep their mode, and a new one gets the
+    /// same mode `std::fs::write` would give it, never 0600.
+    #[test]
+    fn write_real_repo_file_keeps_each_files_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for mode in [0o644, 0o640, 0o664] {
+            let path = dir.path().join(format!("file-{mode:o}"));
+            std::fs::write(&path, "OLD CONTENT").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            write_real_repo_file(&path, "NEW").unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), b"NEW");
+            assert_eq!(file_mode(&path), mode, "{}", path.display());
+        }
+        let fresh = dir.path().join(".gitignore");
+        write_real_repo_file(&fresh, ".env\n").unwrap();
+        assert_eq!(file_mode(&fresh), default_mode(dir.path()));
+        assert_ne!(file_mode(&fresh), PRIVATE_MODE);
+    }
+
+    /// Issue #100: a link to a directory is named as a directory, not a file.
+    #[test]
+    fn a_link_to_a_directory_says_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("shared")).unwrap();
+        std::fs::write(dir.path().join("shared.yml"), "").unwrap();
+        symlink("shared", dir.path().join("config")).unwrap();
+        symlink("shared.yml", dir.path().join(".sopsy.yml")).unwrap();
+        let text = |link: &str| {
+            repo_link(dir.path(), &dir.path().join(link))
+                .unwrap()
+                .to_string()
+        };
+        let directory = text("config");
+        assert!(
+            directory.ends_with("replace the link with the directory it points at"),
+            "{directory}"
+        );
+        let file = text(".sopsy.yml");
+        assert!(
+            file.ends_with("replace the link with the file it points at"),
+            "{file}"
+        );
+        let refused = require_real_repo_file(&dir.path().join("config")).unwrap_err();
+        assert!(
+            refused.to_string().contains("the directory it points at"),
+            "{refused}"
+        );
     }
 
     #[test]

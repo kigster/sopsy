@@ -337,7 +337,7 @@ fn checksum_check(ui: &Ui, config_path: &Path, config: &Config, raw: &str) {
     } else {
         "stale (file was edited outside sopsy)"
     };
-    match std::fs::write(&sha_path, format!("{expected}\n")) {
+    match crate::fs_guard::write_real_repo_file(&sha_path, format!("{expected}\n")) {
         Ok(()) => ui.warn(format!(
             "{CHECKSUM_FILE_NAME} was {reason} — repaired; review `git diff \
              {CONFIG_FILE_NAME}` and commit both files together"
@@ -448,6 +448,57 @@ mod tests {
             Config::load(&path).is_ok(),
             "a repaired checksum must satisfy the strict loader"
         );
+    }
+
+    /// Issue #100: the repaired `.sopsy.sha` keeps its mode, and a symlinked
+    /// one is reported, never written through.
+    #[cfg(unix)]
+    #[test]
+    fn checksum_repair_keeps_the_mode_and_refuses_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = assert_fs::TempDir::new().unwrap();
+        let mut cfg = Config::default();
+        cfg.recipients.push(Recipient::new("alice", "age1alice"));
+        let path = cfg.save_to_dir(dir.path()).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let sha_path = Config::checksum_path(&path);
+        let good = std::fs::read_to_string(&sha_path).unwrap();
+
+        std::fs::write(&sha_path, "0000\n").unwrap();
+        std::fs::set_permissions(&sha_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        checksum_check(&ui(), &path, &cfg, &raw);
+        assert_eq!(std::fs::read_to_string(&sha_path).unwrap(), good);
+        let mode = std::fs::metadata(&sha_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+
+        let shared = dir.path().join("shared.sha");
+        std::fs::remove_file(&sha_path).unwrap();
+        std::fs::write(&shared, "0000\n").unwrap();
+        std::os::unix::fs::symlink("shared.sha", &sha_path).unwrap();
+        checksum_check(&ui(), &path, &cfg, &raw);
+        assert_eq!(std::fs::read_to_string(&shared).unwrap(), "0000\n");
+    }
+
+    /// Review of #102: the `.sopsy.sha` repair is opened without following a
+    /// link swapped in after the doctor's own check.
+    #[cfg(unix)]
+    #[test]
+    fn checksum_repair_refuses_a_link_swapped_in_before_the_open() {
+        use crate::fs_guard::race::swap_in_link;
+        let dir = assert_fs::TempDir::new().unwrap();
+        let mut cfg = Config::default();
+        cfg.recipients.push(Recipient::new("alice", "age1alice"));
+        let path = cfg.save_to_dir(dir.path()).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let sha_path = Config::checksum_path(&path);
+        std::fs::write(&sha_path, "0000\n").unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "KEEP").unwrap();
+        let ((), swapped) = swap_in_link(&sha_path, &victim, || {
+            checksum_check(&ui(), &path, &cfg, &raw)
+        });
+        assert!(swapped, "the repair did not go through fs_guard");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP");
     }
 
     #[test]

@@ -391,11 +391,11 @@ impl ConfigSnapshot {
     /// that did not exist when captured). The first write error propagates.
     pub(crate) fn restore(&self) -> Result<()> {
         for (path, bytes) in &self.encrypted {
-            std::fs::write(path, bytes)?;
+            crate::fs_guard::write_real_repo_file(path, bytes)?;
         }
         for (path, contents) in &self.files {
             match contents {
-                Some(bytes) => std::fs::write(path, bytes)?,
+                Some(bytes) => crate::fs_guard::write_real_repo_file(path, bytes)?,
                 None => {
                     let _ = std::fs::remove_file(path);
                 }
@@ -738,7 +738,7 @@ where
 
     // Re-serializing drops comments, so leave an unchanged file alone.
     if modified > 0 {
-        std::fs::write(path, serde_yaml_ng::to_string(&doc)?)?;
+        crate::fs_guard::write_real_repo_file(path, serde_yaml_ng::to_string(&doc)?)?;
     }
     Ok(modified)
 }
@@ -917,6 +917,106 @@ mod tests {
         assert_eq!(add_key_to_sops_yaml(&path, "age1c").unwrap(), 1);
         let raw = std::fs::read_to_string(&path).unwrap();
         assert!(raw.contains("age1a") && raw.contains("age1b") && raw.contains("age1c"));
+    }
+
+    /// Issue #100: `.sops.yaml` is committed, so editing it keeps its mode,
+    /// and a symlinked one is refused with its target untouched.
+    #[cfg(unix)]
+    #[test]
+    fn mutate_keeps_the_mode_and_refuses_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, path) = sops_yaml("creation_rules:\n  - path_regex: x\n    age: age1a\n");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(add_key_to_sops_yaml(&path, "age1b").unwrap(), 1);
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+
+        let shared = dir.path().join("shared.yaml");
+        std::fs::rename(&path, &shared).unwrap();
+        std::os::unix::fs::symlink("shared.yaml", &path).unwrap();
+        let before = std::fs::read(&shared).unwrap();
+        assert!(matches!(
+            add_key_to_sops_yaml(&path, "age1c"),
+            Err(Error::Symlink(_))
+        ));
+        assert_eq!(std::fs::read(&shared).unwrap(), before);
+    }
+
+    /// The file modes of `path`.
+    #[cfg(unix)]
+    fn file_mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// A snapshot of `.sopsy.yml`, `.sopsy.sha`, `.sops.yaml` and one
+    /// encrypted file (mode 0640) in `dir`, all holding `OLD`.
+    #[cfg(unix)]
+    fn old_snapshot(dir: &Path) -> ConfigSnapshot {
+        use std::os::unix::fs::PermissionsExt;
+        let paths =
+            [".sopsy.yml", ".sopsy.sha", ".sops.yaml", ".env.encrypted"].map(|name| dir.join(name));
+        for path in &paths {
+            std::fs::write(path, "OLD").unwrap();
+        }
+        std::fs::set_permissions(&paths[3], std::fs::Permissions::from_mode(0o640)).unwrap();
+        let [sopsy, sha, sops_config, encrypted] = paths;
+        ConfigSnapshot {
+            files: [
+                (sopsy, Some(b"OLD".to_vec())),
+                (sha, Some(b"OLD".to_vec())),
+                (sops_config, Some(b"OLD".to_vec())),
+            ],
+            encrypted: vec![(encrypted, b"OLD".to_vec())],
+        }
+    }
+
+    /// Review of #102: a rollback restores each file in place, keeping its
+    /// mode, and refuses a link at a restored path with the target untouched.
+    #[cfg(unix)]
+    #[test]
+    fn restore_keeps_modes_and_refuses_a_link() {
+        let dir = TempDir::new().unwrap();
+        let snapshot = old_snapshot(dir.path());
+        let encrypted = dir.path().join(".env.encrypted");
+        std::fs::write(&encrypted, "NEW").unwrap();
+        snapshot.restore().unwrap();
+        assert_eq!(std::fs::read(&encrypted).unwrap(), b"OLD");
+        assert_eq!(file_mode(&encrypted), 0o640);
+
+        let sha = dir.path().join(".sopsy.sha");
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "KEEP").unwrap();
+        std::fs::remove_file(&sha).unwrap();
+        std::os::unix::fs::symlink(&victim, &sha).unwrap();
+        assert!(matches!(snapshot.restore(), Err(Error::Symlink(_))));
+        assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP");
+    }
+
+    /// Review of #102: `.sops.yaml` edits and rollbacks open the file without
+    /// following a link swapped in after their own checks.
+    #[cfg(unix)]
+    #[test]
+    fn sops_yaml_writes_refuse_a_link_swapped_in_before_the_open() {
+        use crate::fs_guard::race::swap_in_link;
+        let (dir, path) = sops_yaml("creation_rules:\n  - path_regex: x\n    age: age1a\n");
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "KEEP").unwrap();
+        let (result, swapped) =
+            swap_in_link(&path, &victim, || add_key_to_sops_yaml(&path, "age1b"));
+        assert!(swapped, "the write did not go through fs_guard");
+        assert!(matches!(result, Err(Error::Symlink(_))), "{result:?}");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP");
+
+        let dir = TempDir::new().unwrap();
+        let snapshot = old_snapshot(dir.path());
+        let sha = dir.path().join(".sopsy.sha");
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "KEEP").unwrap();
+        let (result, swapped) = swap_in_link(&sha, &victim, || snapshot.restore());
+        assert!(swapped, "the restore did not go through fs_guard");
+        assert!(matches!(result, Err(Error::Symlink(_))), "{result:?}");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP");
     }
 
     #[test]

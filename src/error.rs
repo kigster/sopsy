@@ -103,6 +103,9 @@ pub enum SymlinkFix {
     /// Replace the link with the file it points at: the link lives in the
     /// repository, where sopsy finds files by name.
     ReplaceLink,
+    /// Replace the link with the directory it points at: [`Self::ReplaceLink`]
+    /// for a link to a directory.
+    ReplaceDirectoryLink,
     /// Remove the link: it leads to nothing.
     RemoveLink,
 }
@@ -131,6 +134,11 @@ impl fmt::Display for RefusedLink {
                 f,
                 "`{link}` is a symlink to `{target}`; sopsy works on real files only, \
                  so replace the link with the file it points at"
+            ),
+            SymlinkFix::ReplaceDirectoryLink => write!(
+                f,
+                "`{link}` is a symlink to `{target}`; sopsy works on real files only, \
+                 so replace the link with the directory it points at"
             ),
             SymlinkFix::RemoveLink => write!(
                 f,

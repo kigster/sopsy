@@ -309,6 +309,54 @@ fn break_glass_generates_registers_and_deletes_local_files() {
     restore_cwd(&original);
 }
 
+/// Review of #102: the public half is a destination too. A symlink there is
+/// refused before any key is written, never written through, and the link
+/// itself is left alone, even with `--force`.
+#[cfg(unix)]
+#[test]
+#[serial]
+fn ci_ceremony_refuses_a_symlinked_public_half() {
+    let original = std::env::current_dir().unwrap();
+    let dir = TempDir::new().unwrap();
+    let (repo, key_a, _key_b) = setup_repo(dir.path());
+    set_age_key_file(Some(&key_a.file));
+    set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+
+    let out_prefix = repo.join("ci");
+    let victim = repo.join("victim.txt");
+    std::fs::write(&victim, "KEEP\n").unwrap();
+    let public = with_suffix_test(&out_prefix, "public");
+    std::os::unix::fs::symlink(&victim, &public).unwrap();
+
+    let result = recipient::run(
+        &test_ui(),
+        &RecipientCommand::Ci(RecipientCiArgs {
+            output: out_prefix.clone(),
+            name: None,
+            force: true,
+            no_updatekeys: false,
+        }),
+    );
+
+    set_env("SOPSY_ASSUME_YES", None);
+    set_age_key_file(None);
+    restore_cwd(&original);
+
+    assert!(
+        matches!(result, Err(Error::Symlink(_))),
+        "the ceremony must refuse the link, got {result:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "KEEP\n");
+    assert!(std::fs::symlink_metadata(&public).unwrap().is_symlink());
+    assert!(!with_suffix_test(&out_prefix, "private").exists());
+    assert!(
+        Config::load_from_dir(&repo)
+            .unwrap()
+            .recipient("ci")
+            .is_none()
+    );
+}
+
 /// Issue #38: when the public half cannot be written, the private identity that
 /// was written a moment earlier must not be left behind.
 #[test]

@@ -147,6 +147,35 @@ fn init_with_public_key_encrypts_real_env() {
     let config = std::fs::read_to_string(dir.path().join(".sopsy.yml")).unwrap();
     assert!(config.contains(&public_key), "recipient key not recorded");
     assert!(config.contains("admin"), "recipient name not recorded");
+
+    // Issue #100: every file init writes is committed, so each gets the mode
+    // `std::fs::write` would give it, never 0600.
+    #[cfg(unix)]
+    assert_committed_modes(dir.path());
+}
+
+/// Assert every file `init` wrote has the mode `std::fs::write` would give
+/// it in `dir`, never 0600.
+#[cfg(unix)]
+fn assert_committed_modes(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let reference = dir.join("reference");
+    std::fs::write(&reference, "").unwrap();
+    for name in [
+        ".sops.yaml",
+        ".env.example",
+        ".env.encrypted",
+        ".sopsy.yml",
+        ".sopsy.sha",
+        ".gitignore",
+    ] {
+        assert_eq!(
+            mode(&dir.join(name)),
+            mode(&reference),
+            "{name} has the wrong mode"
+        );
+    }
 }
 
 #[test]
