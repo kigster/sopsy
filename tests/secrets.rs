@@ -150,9 +150,8 @@ fn encrypt_ini_roundtrip() {
     assert!(String::from_utf8_lossy(&dec.stdout).contains("password = s3cr3t")); // pragma: allowlist secret
 }
 
-/// #35: `encrypt -o` writes any name. A name outside the `.encrypted`
-/// convention still picks recipients by the `<file>.encrypted` rule, and sopsy
-/// warns that membership changes will not re-key it.
+/// #35: `encrypt -o` writes any name. Outside a sopsy repository nothing is
+/// re-keyed, so a name outside the `.encrypted` convention draws a warning.
 #[test]
 fn encrypt_writes_any_output_name_and_warns_outside_the_convention() {
     let dir = TempDir::new().unwrap();
@@ -166,7 +165,7 @@ fn encrypt_writes_any_output_name_and_warns_outside_the_convention() {
         .assert()
         .success()
         .stdout(predicate::str::contains("will not re-key"))
-        .stdout(predicate::str::contains("--type"));
+        .stdout(predicate::str::contains("--type dotenv backup.bin"));
     let enc = std::fs::read_to_string(dir.path().join("backup.bin")).unwrap();
     assert!(enc.contains("ENC["), "values should be encrypted: {enc}");
 
@@ -183,20 +182,118 @@ fn encrypt_writes_any_output_name_and_warns_outside_the_convention() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), plain);
 }
 
-/// The convention itself draws no warning.
+/// The convention itself draws no warning outside a sopsy repository.
 #[test]
 fn encrypt_to_an_encrypted_name_does_not_warn() {
     let dir = TempDir::new().unwrap();
     let (public_key, _key_file) = age_key(dir.path());
     write_sops_yaml(dir.path(), &public_key);
     std::fs::create_dir(dir.path().join("config")).unwrap();
-    std::fs::write(dir.path().join("config.yaml"), "a: b\n").unwrap();
+    std::fs::write(dir.path().join("config/app.yaml"), "a: b\n").unwrap();
 
     sopsy(dir.path())
-        .args(["encrypt", "config.yaml", "-o", "config/app.yaml.encrypted"])
+        .args([
+            "encrypt",
+            "config/app.yaml",
+            "-o",
+            "config/app.yaml.encrypted",
+        ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("will not re-key").not());
+        .stdout(predicate::str::contains("wrote ciphertext to"))
+        .stdout(predicate::str::contains("⚠").not());
+    let enc = std::fs::read_to_string(dir.path().join("config/app.yaml.encrypted")).unwrap();
+    assert!(enc.contains("ENC["), "{enc}");
+}
+
+/// Recipients come from the destination: a path-scoped rule wins for any `-o`
+/// name, conventional or not, never the rule the input's name would match.
+#[test]
+fn encrypt_picks_recipients_by_the_destination_path() {
+    let dir = TempDir::new().unwrap();
+    let (prod_key, _) = age_key(dir.path());
+    let (dev_key, _) = {
+        let sub = dir.path().join("dev-key");
+        std::fs::create_dir(&sub).unwrap();
+        age_key(&sub)
+    };
+    std::fs::write(
+        dir.path().join(".sops.yaml"),
+        format!(
+            "creation_rules:\n  - path_regex: ^prod/.*\\.encrypted$\n    age: {prod_key}\n  \
+             - path_regex: \\.encrypted$\n    age: {dev_key}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir(dir.path().join("prod")).unwrap();
+    std::fs::write(dir.path().join("db.env"), "A=b\n").unwrap();
+
+    for output in ["prod/db.env", "prod/db.env.encrypted"] {
+        sopsy(dir.path())
+            .args(["encrypt", "db.env", "-o", output])
+            .assert()
+            .success();
+        let enc = std::fs::read_to_string(dir.path().join(output)).unwrap();
+        assert!(enc.contains(&prod_key), "{output} not encrypted for prod");
+        assert!(!enc.contains(&dev_key), "{output} encrypted for dev");
+    }
+}
+
+/// A `sopsy` repository whose `.sopsy.yml` keeps the pre-#35 default glob.
+fn legacy_repo() -> (TempDir, PathBuf) {
+    let dir = TempDir::new().unwrap();
+    let (public_key, key_file) = age_key(dir.path());
+    let ok = StdCommand::new("git")
+        .arg("-C")
+        .arg(dir.path())
+        .args(["init", "-q"])
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    write_sops_yaml(dir.path(), &public_key);
+    std::fs::write(
+        dir.path().join(".sopsy.yml"),
+        format!(
+            "recipients:\n  - name: admin\n    public_key: {public_key}\n\
+             encrypted_globs:\n  - \"*.encrypted\"\n  - \".env.encrypted\"\n  \
+             - \"config/*.encrypted.yaml\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir(dir.path().join("config")).unwrap();
+    std::fs::write(dir.path().join("app.yaml"), "a: b\n").unwrap();
+    (dir, key_file)
+}
+
+/// Review of #35: the warning follows what sopsy will re-key, the
+/// `encrypted_globs`, not the suffix alone.
+#[test]
+fn encrypt_warns_by_what_the_repository_rekeys() {
+    let (dir, _key_file) = legacy_repo();
+
+    // A glob selects it, but the name breaks the suffix rule: re-keying it
+    // would fail, so name the form that works.
+    sopsy(dir.path())
+        .args(["encrypt", "app.yaml", "-o", "config/app.encrypted.yaml"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("config/app.yaml.encrypted"))
+        .stdout(predicate::str::contains("fail"));
+
+    // Conventional and selected: no warning.
+    sopsy(dir.path())
+        .args(["encrypt", "app.yaml", "-o", "app.yaml.encrypted"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("⚠").not());
+
+    // Conventional but nested: the globs miss it, so say so.
+    sopsy(dir.path())
+        .args(["encrypt", "app.yaml", "-o", "config/app.yaml.encrypted"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("will not re-key"));
 }
 
 #[test]

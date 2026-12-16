@@ -388,6 +388,14 @@ fn follow_link(canonical_repo: &Path, link: &Path, policy: LinkPolicy) -> Option
     }
 }
 
+/// Whether one of `globs` selects the repository-relative path `rel`, as
+/// discovery would. A glob [`encrypted_glob_problem`] refuses selects nothing.
+pub(crate) fn globs_select(globs: &[String], rel: &str) -> bool {
+    globs
+        .iter()
+        .any(|glob| encrypted_glob_problem(glob).is_none() && glob_match(glob, rel))
+}
+
 /// Minimal glob matcher: `*` matches any run of characters except `/`, `?`
 /// matches a single non-`/` character, everything else is literal. This avoids
 /// a glob-crate dependency; the encrypted-artifact patterns never need `**`.
