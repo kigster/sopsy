@@ -114,26 +114,40 @@ pub(super) fn refuse_without_consent(ui: &Ui, target: &Path, overwrite: bool) ->
 /// A repository set up before `init` wrote [`BACKUP_GITIGNORE_PATTERN`] does
 /// not ignore backups, so the rule is added to its `.gitignore` the first time
 /// one is made there. Outside a git repository there is nothing to do.
+///
+/// Any other failure leaves the backup possibly committable, so it is a
+/// warning naming the backup rather than a silent skip. The backup already
+/// exists, so the write it guards still goes ahead.
 pub(super) fn ignore_backup(ui: &Ui, backup: &Path) -> Result<()> {
+    match add_backup_rule(backup) {
+        Ok(true) => ui.info(format!(
+            "added `{BACKUP_GITIGNORE_PATTERN}` to .gitignore so plaintext backups stay out of git"
+        )),
+        Ok(false) | Err(Error::NotAGitRepo) => {}
+        Err(err) => ui.warn(format!(
+            "{} holds plaintext and is NOT ignored by git ({err}); add `{BACKUP_GITIGNORE_PATTERN}` \
+             to .gitignore before committing",
+            backup.display()
+        )),
+    }
+    Ok(())
+}
+
+/// Add [`BACKUP_GITIGNORE_PATTERN`] to the `.gitignore` of the repository
+/// holding `backup` unless git already ignores it; `true` when it was added.
+fn add_backup_rule(backup: &Path) -> Result<bool> {
     let dir = match backup.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
-    let Ok(root) = git::repo_root(dir) else {
-        return Ok(());
-    };
+    let root = git::repo_root(dir)?;
     // Canonical, so the path agrees with the root git reports (macOS `/var`
     // is a symlink to `/private/var`).
     let backup = std::fs::canonicalize(backup)?;
     if git::is_ignored(&root, &backup)? {
-        return Ok(());
+        return Ok(false);
     }
-    if git::ensure_gitignored(&root, BACKUP_GITIGNORE_PATTERN)? {
-        ui.info(format!(
-            "added `{BACKUP_GITIGNORE_PATTERN}` to .gitignore so plaintext backups stay out of git"
-        ));
-    }
-    Ok(())
+    git::ensure_gitignored(&root, BACKUP_GITIGNORE_PATTERN)
 }
 
 /// Copy `target` to its timestamped backup and return the backup's path.

@@ -4,6 +4,7 @@
 //! tracked (so `check` can ensure no plaintext secrets are committed), and
 //! whether sensitive paths are ignored. These helpers shell out to `git`.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -13,28 +14,56 @@ use crate::ui::Ui;
 /// The name of the external binary this module drives.
 pub const GIT_BIN: &str = "git";
 
+/// Environment variable that overrides the `git` binary, so tests can inject
+/// a fake.
+pub const GIT_BIN_ENV: &str = "SOPSY_GIT_BIN";
+
+/// What git prints (in the C locale) when a directory is outside any
+/// repository.
+const NOT_A_REPOSITORY: &str = "not a git repository";
+
+fn bin() -> OsString {
+    std::env::var_os(GIT_BIN_ENV).unwrap_or_else(|| OsString::from(GIT_BIN))
+}
+
+/// A `git -C <dir> <args...>` command, not yet run.
+fn command(dir: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(bin());
+    command.arg("-C").arg(dir).args(args);
+    command
+}
+
 /// Run `git -C <dir> <args...>` and return the captured [`std::process::Output`].
 ///
 /// I/O failures (e.g. `git` missing) are mapped to [`Error::Io`]; the exit
 /// status is left for the caller to interpret since several git subcommands
 /// communicate meaning through non-zero exit codes.
 fn git(dir: &Path, args: &[&str]) -> Result<std::process::Output> {
-    let output = Command::new(GIT_BIN)
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()?;
-    Ok(output)
+    Ok(command(dir, args).output()?)
 }
 
 /// Locate the root of the git repository containing `start`.
 ///
 /// Runs `git -C <start> rev-parse --show-toplevel`, returning
-/// [`Error::NotAGitRepo`] when `start` is not inside a repository.
+/// [`Error::NotAGitRepo`] only when git says `start` is not inside a
+/// repository. Any other failure (an unreadable or untrusted repository, a
+/// broken `.git`) is [`Error::ProcessFailed`] with git's message, so a caller
+/// that skips work outside a repository does not skip it inside a broken one.
 pub fn repo_root(start: &Path) -> Result<PathBuf> {
-    let output = git(start, &["rev-parse", "--show-toplevel"])?;
+    // The C locale keeps git's "not a git repository" message in English.
+    let output = command(start, &["rev-parse", "--show-toplevel"])
+        .env("LC_ALL", "C")
+        .output()?;
     if !output.status.success() {
-        return Err(Error::NotAGitRepo);
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if message.contains(NOT_A_REPOSITORY) {
+            return Err(Error::NotAGitRepo);
+        }
+        return Err(Error::ProcessFailed {
+            tool: GIT_BIN.to_string(),
+            code: output.status.code().unwrap_or(-1),
+            message,
+        });
     }
     let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if path.is_empty() {
