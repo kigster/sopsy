@@ -33,6 +33,8 @@ fn expand_glob(repo: &Path, pattern: &str) -> Vec<PathBuf> {
 /// target (see [`follow_link`]); otherwise it is recorded in `skipped` and
 /// neither returned nor listed. Callers have already refused `..` and `.`
 /// segments, so without a link nothing leaves `repo`.
+///
+/// [`follow_link`]: super::links
 pub(super) fn expand_glob_into(
     repo: &Path,
     canonical_repo: &Path,

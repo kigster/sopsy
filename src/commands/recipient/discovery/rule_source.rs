@@ -33,6 +33,8 @@ pub(super) fn rule_covered_paths(repo: &Path) -> std::result::Result<Vec<PathBuf
 /// symlinked segment only as [`follow_link`] allows, like a glob made only of
 /// literal segments. `None` when a segment is missing or refused (a refusal is
 /// recorded in `skipped`), or when `rel` is not a plain relative path.
+///
+/// [`follow_link`]: super::links
 pub(super) fn walk_literal(
     repo: &Path,
     canonical_repo: &Path,
