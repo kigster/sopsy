@@ -190,6 +190,16 @@ Options:
       --no-color         Disable colored output
 ";
 
+    /// The help's color follows the stream it is written to (`stream_tty`),
+    /// under the same rule as the rest of the UI.
+    #[test]
+    fn color_is_decided_by_the_stream_written_to() {
+        assert!(decide(true, true, false));
+        assert!(!decide(true, false, false), "a piped stream stays plain");
+        assert!(!decide(true, true, true), "NO_COLOR keeps it plain");
+        assert!(!decide(false, true, false), "--no-color keeps it plain");
+    }
+
     #[test]
     fn headings_are_recased_even_without_color() {
         let plain = render(SAMPLE, false);
