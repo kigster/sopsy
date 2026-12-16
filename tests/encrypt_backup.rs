@@ -219,3 +219,74 @@ fn a_fifo_target_is_written_without_a_backup() {
     assert!(text.contains("ENC["), "{text}");
     assert!(backups(dir.path()).is_empty(), "{:?}", backups(dir.path()));
 }
+
+/// A fake git that fails every command with `message` on stderr and exit 128,
+/// as git does both outside a repository and when it cannot read one.
+fn fake_git(dir: &Path, message: &str) -> PathBuf {
+    let fake = dir.join("fake-git");
+    std::fs::write(
+        &fake,
+        format!("#!/bin/sh\necho '{message}' >&2\nexit 128\n"),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fake
+}
+
+/// Encrypt over a plaintext target with git faked; returns stdout and stderr.
+fn encrypt_with_git(dir: &TempDir, git: &Path) -> String {
+    std::fs::write(dir.path().join(".env.encrypted"), "SECRET=only-copy\n").unwrap();
+    let out = sopsy(dir.path())
+        .env("SOPSY_GIT_BIN", git)
+        .args(["encrypt", ".env", "-w", "--overwrite"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// Issue #75: a git failure other than "not a git repository" may leave the
+/// plaintext backup committable, so it is reported, naming the backup.
+#[test]
+fn a_git_failure_warns_that_the_backup_is_not_ignored() {
+    let dir = repo();
+    let git = fake_git(
+        dir.path(),
+        "fatal: detected dubious ownership in repository at '/elsewhere'",
+    );
+    let output = encrypt_with_git(&dir, &git);
+    let backups = backups(dir.path());
+    assert_eq!(backups.len(), 1, "{backups:?}");
+    let name = backups[0]
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    assert!(
+        output.contains(&name) && output.contains("NOT ignored"),
+        "{output}"
+    );
+    assert!(output.contains("dubious ownership"), "{output}");
+}
+
+/// Issue #75: outside a repository there is nothing to ignore, and no warning.
+#[test]
+fn outside_a_repository_the_backup_needs_no_warning() {
+    let dir = repo();
+    let git = fake_git(
+        dir.path(),
+        "fatal: not a git repository (or any of the parent directories): .git",
+    );
+    let output = encrypt_with_git(&dir, &git);
+    assert_eq!(backups(dir.path()).len(), 1);
+    assert!(!output.contains("NOT ignored"), "{output}");
+}
