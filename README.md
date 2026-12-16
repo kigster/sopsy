@@ -39,11 +39,14 @@ sopsy does not replace SOPS. It sits on top of SOPS and age and handles the team
 
 These and more features are described and demonstrated at <https://sopsy-cli.dev>.
 
-## Latest Release
+## Latest Release: Backwards Compatibility
 
 > [!WARNING]
 >
-> **Breaking changes in version 2.2.0**:
+> <details>
+> <summary><h4>Breaking changes between 2.0.0 → 2.2.0</h4>:</summary>
+>
+> **Breaking changes between 2.1.1 → 2.2.0**
 >
 > - **sopsy works on real files only.** A symlink is refused with an error that names the link and its target. This covers a file you pass to a command, an `-o`/`-w` destination, the repository's `.sopsy.yml`, `.sopsy.sha`, `.sops.yaml` and `.gitignore`, and every encrypted file that membership changes or `rotate-data-key` would re-key. Replace each link with the real file. A `.sops.yaml` outside every repository, such as `~/.sops.yaml`, may be a symlink. See [Why sopsy works on real files only](#why-sopsy-works-on-real-files-only).
 > - **`--force` flags are renamed to name what they allow:** `recipient break-glass` / `recipient ci --overwrite`, `init --overwrite` (replace existing setup files) and `init --allow-ancestor-repo` (run when the repository root is a parent directory), `approve --allow-expired`. `--force` is no longer accepted.
@@ -61,6 +64,7 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 > - **Re-keying follows `.sops.yaml`.** When its rules cannot be followed, `recipient remove`, `recipient rotate` and `rotate-data-key` refuse without `-y`.
 > - **`sopsy check` judges every tracked `*.encrypted` file.** One that no creation rule covers fails `unmatched-rule`.
 > - **`set` refuses an empty value on piped stdin.** `set -y` with no value fails at once instead of waiting for input. `sopsy set KEY ""` still stores an empty value.
+> </details>
 
 ______________________________________________________________________
 
