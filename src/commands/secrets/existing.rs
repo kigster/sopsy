@@ -201,6 +201,46 @@ fn backup_path(target: &Path, now: SystemTime, n: u32) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Whether the file name `name` is one [`backup_path`] makes:
+/// `FILE.YYYY-MM-DD.HHMMSS.bak`, or `FILE.YYYY-MM-DD.HHMMSS-N.bak` for a
+/// same-second collision. `sopsy check` fails when git tracks one.
+pub(crate) fn is_backup_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(BACKUP_SUFFIX) else {
+        return false;
+    };
+    let Some((rest, time)) = stem.rsplit_once('.') else {
+        return false;
+    };
+    let Some((file, date)) = rest.rsplit_once('.') else {
+        return false;
+    };
+    !file.is_empty() && is_backup_date(date) && is_backup_time(time)
+}
+
+/// `YYYY-MM-DD`.
+fn is_backup_date(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('-').collect();
+    matches!(parts.as_slice(), [year, month, day]
+        if digits(year, 4) && digits(month, 2) && digits(day, 2))
+}
+
+/// `HHMMSS`, optionally followed by a `-N` collision counter (`N` ≥ 1).
+fn is_backup_time(text: &str) -> bool {
+    let (time, counter) = match text.split_once('-') {
+        Some((time, counter)) => (time, Some(counter)),
+        None => (text, None),
+    };
+    digits(time, 6)
+        && counter.is_none_or(|counter| {
+            !counter.is_empty() && !counter.starts_with('0') && digits(counter, counter.len())
+        })
+}
+
+/// Whether `text` is exactly `len` ASCII digits.
+fn digits(text: &str, len: usize) -> bool {
+    text.len() == len && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, UNIX_EPOCH};
@@ -237,6 +277,36 @@ mod tests {
         for n in [0, 1] {
             let name = backup_path(Path::new("config/app.yaml"), instant(), n);
             assert!(name.to_string_lossy().ends_with(BACKUP_SUFFIX), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn is_backup_name_accepts_every_backup_name() {
+        for target in ["config/app.yaml", ".env", "Makefile"] {
+            for n in [0, 1, 2, 10, MAX_SAME_SECOND_BACKUPS - 1] {
+                let path = backup_path(Path::new(target), instant(), n);
+                let name = path.file_name().unwrap().to_string_lossy();
+                assert!(is_backup_name(&name), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn is_backup_name_rejects_other_names() {
+        for name in [
+            "notes.bak",
+            "notes.2026-11-03.bak",
+            ".2026-11-03.235007.bak",
+            "app.2026-11-03.235007",
+            "app.2026-11-03.235007.bak.orig",
+            "app.2026-1-03.235007.bak",
+            "app.2026-11-03.23500.bak",
+            "app.2026-11-03.235007-.bak",
+            "app.2026-11-03.235007-0.bak",
+            "app.2026-11-03.235007-x.bak",
+            "app.2026_11_03.235007.bak",
+        ] {
+            assert!(!is_backup_name(name), "{name}");
         }
     }
 
