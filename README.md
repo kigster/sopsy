@@ -1,6 +1,45 @@
-# Sopsy
+# sopsy
 
 [![crates](https://img.shields.io/crates/v/sopsy?logo=rust&style=flat-square&color=E05D44)](https://crates.io/crates/sopsy) [![CI](https://github.com/kigster/sopsy/actions/workflows/ci.yml/badge.svg)](https://github.com/kigster/sopsy/actions/workflows/ci.yml) [![codecov](https://codecov.io/gh/kigster/sopsy/graph/badge.svg)](https://codecov.io/gh/kigster/sopsy) [![repository](https://img.shields.io/badge/repo-kigster/sopsy-1370D3?style=flat-square&logo=github)](https://github.com/kigster/sopsy) ![License](https://img.shields.io/crates/l/sopsy?style=flat-square&color=1370D3) [![docs](https://img.shields.io/badge/docs-sopsy-1370D3?style=flat-square&logo=rust)](https://docs.rs/crate/sopsy/latest)
+
+
+The missing developer experience for SOPS. 
+
+Your team's `.env` lives in Git, encrypted. Each developer unlocks it with Touch ID or a YubiKey, and nobody has to send secrets over Slack again. 
+
+```bash
+brew install kigster/tap/sopsy      # or: cargo install sopsy
+cd my-repo                          # cd into your team's project repo
+sopsy init                          # set up your repo and your hardware key
+sopsy edit .env.encrypted           # edit secrets, saved encrypted
+
+# pass environment variables from the encrypted dotenv file to a command
+sopsy run [ options ] command
+```
+
+For instance:
+
+```bash
+# eg, assume you set some API keys in your .env.encrypted. It's the file decrypted
+# by the default. Passing --pristine cleans the environment and passes only required
+# variables
+sopsy run --pristine bash -c "set | grep API_KEY | cut -d '=' -f 1"
+ANTHROPIC_API_KEY
+OPENAI_API_KEY
+```
+
+## Demo
+
+![demo](https://sopsy-cli.dev/sopsy-demo-enclave.gif)
+
+- Private keys are created in the Silicon Mac's Secure Enclave chip or on a YubiKey
+- Software storage such as 1Password also supported
+- New teammates run `sopsy join`, any existing member approves them with `sopsy approve`
+- `sopsy run` hands secrets to your app without a plaintext file on disk
+- `sopsy check` fails CI if a plaintext secret is ever committed sopsy does not replace SOPS. It sits on top of SOPS and age and handles the team side: keys, onboarding, rotation and safety checks.
+- This and more features described and shown at <https://sopsy-cli.dev>
+
+## Details
 
 > [!WARNING]
 >
@@ -35,51 +74,80 @@ ______________________________________________________________________
 
 ## Table of Contents
 
-- [What it is](#what-it-is)
-- [Philosophy](#philosophy)
-- [Features](#features)
-- [Demo](#demo)
-- [Encryption & Team Onboarding Flow](#encryption--team-onboarding-flow)
-- [Prerequisites](#prerequisites)
-- [Install](#install)
-- [Quick Start](#quick-start)
-- [Screenshot](#screenshot)
-- [Architecture](#architecture)
-- [How encryption flows](#how-encryption-flows)
-- [How sopsy picks a key store](#how-sopsy-picks-a-key-store)
-- [Team scenarios](#team-scenarios)
-- [The Secure Enclave security model](#the-secure-enclave-security-model)
-  - [Where your identity lives](#where-your-identity-lives)
-  - [Console session, Touch ID, and one-laptop testing](#console-session-touch-id-and-one-laptop-testing)
-- [YubiKey keys](#yubikey-keys)
-  - [Set up a repository with a YubiKey](#set-up-a-repository-with-a-yubikey)
-  - [Join with a YubiKey](#join-with-a-yubikey)
-  - [PIN, PUK and touch](#pin-puk-and-touch)
-- [Keychain keys](#keychain-keys)
-- [Plaintext key file](#plaintext-key-file)
-- [Break-glass keys](#break-glass-keys)
-- [Files sopsy manages](#files-sopsy-manages)
-- [Why sopsy works on real files only](#why-sopsy-works-on-real-files-only)
-- [Command Reference](#command-reference)
-  - [Global flags](#global-flags)
-  - [`sopsy init`](#sopsy-init)
-  - [`sopsy doctor`](#sopsy-doctor)
-  - [`sopsy edit`](#sopsy-edit)
-  - [`sopsy join`](#sopsy-join)
-  - [`sopsy approve`](#sopsy-approve)
-  - [`sopsy recipient`](#sopsy-recipient)
-  - [`sopsy encrypt` / `sopsy decrypt`](#sopsy-encrypt--sopsy-decrypt)
-  - [`sopsy types`](#sopsy-types)
-  - [`sopsy check`](#sopsy-check)
-  - [`sopsy deps`](#sopsy-deps)
-  - [`sopsy completion`](#sopsy-completion)
-- [Using sopsy in CI](#using-sopsy-in-ci)
-  - [The hygiene gate: `sopsy check` (no keys needed)](#the-hygiene-gate-sopsy-check-no-keys-needed)
-  - [Decrypting secrets in CI: setup](#decrypting-secrets-in-ci-setup)
-  - [Decrypting secrets in CI: usage](#decrypting-secrets-in-ci-usage)
-- [Environment variables](#environment-variables)
-- [Scope and roadmap](#scope-and-roadmap)
-- [Further reading](#further-reading)
+- [sopsy](#sopsy)
+  - [Demo](#demo)
+  - [Details](#details)
+  - [Table of Contents](#table-of-contents)
+  - [What it is](#what-it-is)
+  - [Philosophy](#philosophy)
+  - [Features](#features)
+  - [Demo](#demo-1)
+  - [Encryption \& Team Onboarding Flow](#encryption--team-onboarding-flow)
+  - [Prerequisites](#prerequisites)
+  - [Install](#install)
+    - [Homebrew (recommended)](#homebrew-recommended)
+    - [From crates.io (requires Rust)](#from-cratesio-requires-rust)
+    - [From source](#from-source)
+  - [Quick Start](#quick-start)
+  - [Screenshot](#screenshot)
+  - [Architecture](#architecture)
+    - [The `init` bootstrap flow](#the-init-bootstrap-flow)
+  - [How encryption flows](#how-encryption-flows)
+  - [How sopsy picks a key store](#how-sopsy-picks-a-key-store)
+  - [Team scenarios](#team-scenarios)
+    - [1. Ada initializes the repository and stores the break-glass key](#1-ada-initializes-the-repository-and-stores-the-break-glass-key)
+    - [2. Alan joins with a YubiKey](#2-alan-joins-with-a-yubikey)
+    - [3. Grace joins with the Secure Enclave](#3-grace-joins-with-the-secure-enclave)
+    - [4. Dennis joins from Linux: Ada's policy decides](#4-dennis-joins-from-linux-adas-policy-decides)
+    - [5. Caching: many worktrees, many prompts](#5-caching-many-worktrees-many-prompts)
+      - [A worktree script that decrypts once](#a-worktree-script-that-decrypts-once)
+      - [Or skip `.env` entirely: `sopsy run`](#or-skip-env-entirely-sopsy-run)
+  - [The Secure Enclave security model](#the-secure-enclave-security-model)
+    - [Where your identity lives](#where-your-identity-lives)
+    - [Console session, Touch ID, and one-laptop testing](#console-session-touch-id-and-one-laptop-testing)
+  - [YubiKey keys](#yubikey-keys)
+    - [Set up a repository with a YubiKey](#set-up-a-repository-with-a-yubikey)
+    - [Join with a YubiKey](#join-with-a-yubikey)
+    - [Several keys on one YubiKey](#several-keys-on-one-yubikey)
+    - [PIN, PUK and touch](#pin-puk-and-touch)
+  - [Keychain keys](#keychain-keys)
+  - [Plaintext key file](#plaintext-key-file)
+  - [Break-glass keys](#break-glass-keys)
+  - [Files sopsy manages](#files-sopsy-manages)
+  - [Why sopsy works on real files only](#why-sopsy-works-on-real-files-only)
+  - [Command Reference](#command-reference)
+    - [Global flags](#global-flags)
+    - [`sopsy init`](#sopsy-init)
+    - [`sopsy doctor`](#sopsy-doctor)
+    - [`sopsy edit`](#sopsy-edit)
+    - [`sopsy join`](#sopsy-join)
+    - [`sopsy approve`](#sopsy-approve)
+    - [`sopsy recipient`](#sopsy-recipient)
+      - [`recipient add`](#recipient-add)
+      - [`recipient remove`](#recipient-remove)
+      - [`recipient list`](#recipient-list)
+      - [`recipient keygen`](#recipient-keygen)
+      - [`recipient rotate`](#recipient-rotate)
+      - [`recipient break-glass`](#recipient-break-glass)
+      - [`recipient ci`](#recipient-ci)
+    - [`sopsy encrypt` / `sopsy decrypt`](#sopsy-encrypt--sopsy-decrypt)
+      - [`encrypt`](#encrypt)
+      - [`decrypt`](#decrypt)
+    - [`sopsy types`](#sopsy-types)
+    - [`sopsy check`](#sopsy-check)
+    - [`sopsy run`](#sopsy-run)
+    - [`sopsy set` / `sopsy unset`](#sopsy-set--sopsy-unset)
+    - [`sopsy rotate-data-key`](#sopsy-rotate-data-key)
+    - [`sopsy yubikey` / `sopsy enclave`](#sopsy-yubikey--sopsy-enclave)
+    - [`sopsy deps`](#sopsy-deps)
+    - [`sopsy completion`](#sopsy-completion)
+  - [Using sopsy in CI](#using-sopsy-in-ci)
+    - [The hygiene gate: `sopsy check` (no keys needed)](#the-hygiene-gate-sopsy-check-no-keys-needed)
+    - [Decrypting secrets in CI: setup](#decrypting-secrets-in-ci-setup)
+    - [Decrypting secrets in CI: usage](#decrypting-secrets-in-ci-usage)
+  - [Environment variables](#environment-variables)
+  - [Scope and roadmap](#scope-and-roadmap)
+  - [Further reading](#further-reading)
 
 ______________________________________________________________________
 
