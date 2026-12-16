@@ -584,8 +584,9 @@ pub struct SecretsEncryptArgs {
     /// The plaintext file to encrypt (e.g. `.env`, `config.yaml`, `data.json`).
     pub file: PathBuf,
 
-    /// Write the ciphertext to this file (must end in `.encrypted`) instead of
-    /// stdout. The committed artifact, e.g. `-o .env.encrypted`.
+    /// Write the ciphertext to this file instead of stdout. Name it
+    /// `<name>.<ext>.encrypted` (e.g. `-o .env.encrypted`) so membership
+    /// changes re-key it; any other name works but draws a warning.
     #[arg(short = 'o', long = "output")]
     pub output: Option<PathBuf>,
 

@@ -44,7 +44,7 @@ ______________________________________________________________________
 
 `sops` matches by regex, so `.sops.yaml`'s `\.encrypted$` (`init.rs:367`) matches an artifact at **any** depth. sopsy re-keys by single-level globs (`expand_glob`, `recipient.rs:860-887`; defaults `config.rs:176-182`): `*` never crosses `/` and there is no `**`. So a `secrets/prod.env.encrypted` that `sops` will happily create is never re-wrapped by `add`/`remove`/`approve`. `check` uses the same glob semantics, so CI passes vacuously.
 
-**Verified:** still present. Defaults cover top-level (`*.encrypted`, `.env.encrypted`) and one nested pattern (`config/*.encrypted.yaml`); arbitrary nesting is missed. `secrets encrypt -o <path>` only validates the `.encrypted` suffix (`secrets.rs:45-56`), not that the path is within a managed glob.
+**Verified:** still present. Defaults cover top-level files only (`*.encrypted`, `.env.encrypted`); nesting is missed. `encrypt -o <path>` accepts any path and warns when it does not end in `.encrypted`.
 
 **Impact (calibrated):** A newly approved member can't decrypt nested files (confusing but visible); a *removed* member keeps a live key stanza in nested files (invisible — a revocation gap). Only bites repos that place encrypted files below the two default directories.
 

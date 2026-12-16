@@ -392,7 +392,7 @@ sequenceDiagram
 
 > [!IMPORTANT]
 >
-> Only **encrypted** files (`.env.encrypted`, `*.encrypted`, `config/*.encrypted.yaml`) and **public** metadata (`.sops.yaml`, `.sopsy.yml`, `.env.example`) belong in Git. The plaintext `.env` must always stay local.
+> Only **encrypted** files (`.env.encrypted`, `*.encrypted`, `config/app.yaml.encrypted`: every one ends in `.encrypted`) and **public** metadata (`.sops.yaml`, `.sopsy.yml`, `.env.example`) belong in Git. The plaintext `.env` must always stay local.
 
 ______________________________________________________________________
 
@@ -538,7 +538,7 @@ The trade-off: each worktree holds a plaintext `.env` until it is removed. That 
 
 ```bash
 sopsy run -- bin/rails server
-sopsy run -f .env.encrypted -f config/dev.encrypted.yaml -- bin/dev   # several files; later ones win
+sopsy run -f .env.encrypted -f config/dev.yaml.encrypted -- bin/dev   # several files; later ones win
 ```
 
 
@@ -935,7 +935,7 @@ sopsy edit .env.encrypted
 sopsy edit .env.encrypted --editor "code --wait"
 
 # Forward extra flags straight to sops:
-sopsy edit config/db.encrypted.yaml -- --indent 4
+sopsy edit config/db.yaml.encrypted -- --indent 4
 ```
 
 > [!NOTE]
@@ -1146,15 +1146,18 @@ One-shot encrypt/decrypt of a single file, defaulting to **stdout** so it compos
 | Argument / Flag       | Description                                                                                       |
 | --------------------- | ------------------------------------------------------------------------------------------------- |
 | `<file>`              | The plaintext file to encrypt (`.env`/`.yaml`/`.json`/`.ini`/…).                                  |
-| `-o, --output <FILE>` | Write ciphertext to a file (**must end in `.encrypted`**) instead of stdout.                      |
+| `-o, --output <FILE>` | Write ciphertext to a file instead of stdout. Name it `<name>.<ext>.encrypted`; see below.        |
 | `-w, --write`         | Write to `FILE.encrypted`, next to the input.                                                     |
 | `-O, --overwrite`     | Replace an existing output file without asking.                                                   |
 | `--type <T>`          | Override the format (`dotenv`/`yaml`/`json`/`ini`/`binary`) if the name lacks a usable extension. |
 
 ```bash
 sopsy encrypt .env -o .env.encrypted        # the committed artifact
+sopsy encrypt config/app.yaml -o config/app.yaml.encrypted
 sopsy encrypt config.json > config.json.encrypted
 ```
+
+Every encrypted artifact ends in `.encrypted`: `<name>.<ext>.encrypted`, at any depth. That is the name the generated `.sops.yaml` rule (`\.encrypted$`) covers and the name `recipient add`/`remove`, `approve` and `rotate-data-key` re-key. `-o` accepts any other name too (`-o backup.bin`), but sopsy warns that the file is outside the managed set: membership changes will not re-key it, and `sopsy decrypt` needs `--type` when the name does not show the format.
 
 #### `decrypt`
 

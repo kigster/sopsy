@@ -55,18 +55,16 @@ fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
         args.write.write,
     )?;
 
-    // The name sops matches against `.sops.yaml` to pick recipients. With a
-    // file target it must be that (validated `.encrypted`) name; to stdout we
-    // synthesize `<file>.encrypted` so a default rule still matches.
+    // The name sops matches against `.sops.yaml` to pick recipients: the
+    // target itself when it follows the `.encrypted` convention, otherwise
+    // (stdout, or any other `-o` name) a synthesized `<file>.encrypted`, so the
+    // default rule still matches.
+    let unconventional = destination
+        .as_deref()
+        .filter(|path| !suffix::ends_with_encrypted(path));
     let override_name = match &destination {
-        Some(path) if !suffix::ends_with_encrypted(path) => {
-            return Err(Error::Validation(format!(
-                "output must end in `.encrypted` (got `{}`)",
-                path.display()
-            )));
-        }
-        Some(path) => path.clone(),
-        None => suffix::with_encrypted_suffix(&args.file),
+        Some(path) if unconventional.is_none() => path.clone(),
+        _ => suffix::with_encrypted_suffix(&args.file),
     };
 
     let ciphertext = sops::encrypt_to_string(&args.file, file_type, &override_name)?;
@@ -75,7 +73,26 @@ fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
         write: args.write,
         label: "ciphertext",
     };
-    sink.deliver(ui, destination.as_deref(), ciphertext.as_bytes())
+    sink.deliver(ui, destination.as_deref(), ciphertext.as_bytes())?;
+    if let Some(path) = unconventional {
+        warn_outside_managed_set(ui, path, file_type);
+    }
+    Ok(())
+}
+
+/// Tell the user what a name outside the `.encrypted` convention costs.
+fn warn_outside_managed_set(ui: &Ui, path: &std::path::Path, file_type: FileType) {
+    let path = path.display();
+    ui.warn(format!(
+        "`{path}` does not end in `.encrypted`, so it is outside sopsy's managed set: \
+         `sopsy recipient add/remove`, `sopsy approve` and `sopsy rotate-data-key` \
+         will not re-key it"
+    ));
+    ui.info(format!(
+        "decrypt it with `sopsy decrypt --type {} {path}` if its name does not show the type; \
+         prefer `<name>.<ext>.encrypted`",
+        file_type.as_sops_type()
+    ));
 }
 
 /// Decrypt an encrypted file to stdout, `-o <file>` or `FILE` (`-w`).
