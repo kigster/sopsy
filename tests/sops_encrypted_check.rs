@@ -7,6 +7,8 @@
 //! child its env explicitly, never mutating the test process's own, so the
 //! tests run in parallel.
 
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 
@@ -192,7 +194,7 @@ fn an_old_sops_is_never_asked_for_filestatus() {
     let dir = repo_with(".env.encrypted", "ciphertext\n");
     let fake = dir.path().join("fake-sops");
     let marker = dir.path().join("filestatus-was-called");
-    std::fs::write(
+    support::write_script(
         &fake,
         format!(
             "#!/bin/sh\n\
@@ -201,13 +203,7 @@ fn an_old_sops_is_never_asked_for_filestatus() {
              echo A=1\n",
             marker.display()
         ),
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     sopsy(dir.path())
         .env("SOPSY_SOPS_BIN", &fake)
         .args(["decrypt", ".env.encrypted"])
@@ -225,7 +221,7 @@ fn decrypt_asks_filestatus_once() {
     let dir = repo_with(".env.encrypted", "ciphertext\n");
     let fake = dir.path().join("fake-sops");
     let log = dir.path().join("calls.log");
-    std::fs::write(
+    support::write_script(
         &fake,
         format!(
             "#!/bin/sh\n\
@@ -234,13 +230,7 @@ fn decrypt_asks_filestatus_once() {
              echo A=1\n",
             log.display()
         ),
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     sopsy(dir.path())
         .env("SOPSY_SOPS_BIN", &fake)
         .args(["decrypt", ".env.encrypted"])

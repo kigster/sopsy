@@ -9,6 +9,8 @@
 //! `SOPSY_AGE_PLUGIN_SE_BIN` / `SOPSY_SOPS_BIN`. Env-mutating tests are
 //! `#[serial]` because those variables are process-wide.
 
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 
@@ -72,14 +74,7 @@ fn sopsy_in(dir: &Path) -> Command {
 
 /// Write an executable shell script to `path` with the given body.
 fn write_script(path: &Path, body: &str) {
-    std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(path).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(path, perms).unwrap();
-    }
+    support::write_script(path, format!("#!/bin/sh\n{body}"));
 }
 
 // ----------------------------------------------------------------------------

@@ -132,7 +132,7 @@ fn assume_yes_backs_up_a_plaintext_target_too() {
 /// `filestatus` exits 1, as a sops that cannot read the file would.
 fn fake_sops(dir: &Path, version: &str) -> PathBuf {
     let fake = dir.join("fake-sops");
-    std::fs::write(
+    support::write_script(
         &fake,
         format!(
             "#!/bin/sh\n\
@@ -140,13 +140,7 @@ fn fake_sops(dir: &Path, version: &str) -> PathBuf {
              [ \"$1\" = filestatus ] && {{ echo 'cannot read' >&2; exit 1; }}\n\
              echo fake-ciphertext\n"
         ),
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     fake
 }
 

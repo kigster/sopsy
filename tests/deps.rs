@@ -6,8 +6,9 @@
 
 #![cfg(unix)]
 
+mod support;
+
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use assert_cmd::Command;
@@ -16,9 +17,7 @@ use predicates::prelude::*;
 
 /// Write an executable script into `dir`.
 fn write_exe(dir: &Path, name: &str, body: &str) {
-    let path = dir.join(name);
-    fs::write(&path, body).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    support::write_script(dir.join(name), body);
 }
 
 /// A no-op tool that simply exists on `PATH`.

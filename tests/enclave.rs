@@ -5,6 +5,8 @@
 //! via the `SOPSY_AGE_PLUGIN_SE_BIN` environment variable. That env var is
 //! process-wide, so the tests are `#[serial]`.
 
+mod support;
+
 use std::path::Path;
 
 use assert_fs::TempDir;
@@ -15,14 +17,7 @@ use sopsy::hardware::enclave;
 /// shell after the shebang) and return its path.
 fn write_fake_plugin(dir: &Path, body: &str) -> std::path::PathBuf {
     let script = dir.join("age-plugin-se");
-    std::fs::write(&script, format!("#!/bin/sh\n{body}")).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&script).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script, perms).unwrap();
-    }
+    support::write_script(&script, format!("#!/bin/sh\n{body}"));
     script
 }
 

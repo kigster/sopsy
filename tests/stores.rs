@@ -8,7 +8,8 @@
 
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 
@@ -19,8 +20,7 @@ use predicates::prelude::*;
 const PLAINTEXT: &str = "PASSWORD=hunter2\n"; // pragma: allowlist secret
 
 fn write_script(path: &Path, body: &str) {
-    std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    support::write_script(path, format!("#!/bin/sh\n{body}"));
 }
 
 fn git_repo(dir: &Path) {

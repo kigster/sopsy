@@ -1,6 +1,8 @@
 //! Integration tests for `sopsy run`, `set`, `unset` and `rotate-data-key`
 //! against real `sops` and `age`, driving the compiled binary.
 
+mod support;
+
 use std::path::Path;
 use std::process::Command as StdCommand;
 
@@ -165,11 +167,9 @@ fn run_refuses_export_prefixed_blocked_variables() {
 #[cfg(unix)]
 #[test]
 fn run_never_starts_a_program_from_the_current_directory() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = fixture();
     let planted = dir.path().join("planted-tool");
-    std::fs::write(&planted, "#!/bin/sh\ntouch ran\n").unwrap();
-    std::fs::set_permissions(&planted, std::fs::Permissions::from_mode(0o755)).unwrap();
+    support::write_script(&planted, "#!/bin/sh\ntouch ran\n");
     let path = format!(".::{}", std::env::var("PATH").unwrap());
     sopsy(dir.path())
         .env("PATH", path)
@@ -368,12 +368,7 @@ fn set_refuses_a_sops_without_value_stdin() {
     // Older sops would need the secret on the command line; sopsy refuses.
     let dir = TempDir::new().unwrap();
     let fake = dir.path().join("sops");
-    std::fs::write(&fake, "#!/bin/sh\necho 'sops 3.9.4'\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    support::write_script(&fake, "#!/bin/sh\necho 'sops 3.9.4'\n");
     std::fs::write(dir.path().join(".env.encrypted"), "").unwrap();
     sopsy(dir.path())
         .env("SOPSY_SOPS_BIN", &fake)
@@ -389,18 +384,12 @@ fn set_refuses_a_sops_without_value_stdin() {
 /// errors.
 fn failing_sops(dir: &Path) -> std::path::PathBuf {
     let fake = dir.join("fake-sops");
-    std::fs::write(
+    support::write_script(
         &fake,
         "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'sops 3.13.2'; exit 0; }\n\
          [ \"$1\" = filestatus ] && { echo '{\"encrypted\":true}'; exit 0; }\n\
          echo 'sops: simulated failure' >&2\nexit 3\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     fake
 }
 
@@ -534,12 +523,7 @@ fn rotate_data_key_keeps_going_and_names_the_failures() {
 fn set_reports_an_unreadable_sops_version() {
     let dir = TempDir::new().unwrap();
     let fake = dir.path().join("sops");
-    std::fs::write(&fake, "#!/bin/sh\necho 'sops nightly'\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    support::write_script(&fake, "#!/bin/sh\necho 'sops nightly'\n");
     std::fs::write(dir.path().join(".env.encrypted"), "").unwrap();
     sopsy(dir.path())
         .env("SOPSY_SOPS_BIN", &fake)
