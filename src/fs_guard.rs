@@ -66,6 +66,31 @@ pub(crate) fn refuse(mut links: Vec<RefusedLink>) -> Result<()> {
 /// existing one is narrowed to 0600 through the open descriptor before the
 /// caller writes to it.
 pub(crate) fn create_real_file(path: &Path, private: bool) -> Result<File> {
+    let file = open_without_following(path, private, SymlinkFix::UseTarget)?;
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(PRIVATE_MODE))?;
+    }
+    Ok(file)
+}
+
+/// Replace the contents of `path`, a file sopsy finds in a repository by
+/// name (`.sopsy.yml`, `.sopsy.sha`, `.sops.yaml`, the `.gitignore` it
+/// edits), without ever following a symlink there, even one swapped in after
+/// the path was vetted (`O_NOFOLLOW`, as in [`create_real_file`]). These
+/// files are committed, so their mode is left alone: an existing file keeps
+/// its own, and a new one gets the mode `std::fs::write` would give it (0644
+/// under the usual umask), never 0600.
+pub(crate) fn write_real_repo_file(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
+    use std::io::Write;
+    open_without_following(path, false, SymlinkFix::ReplaceLink)?.write_all(contents.as_ref())?;
+    Ok(())
+}
+
+/// Open `path` for writing, created or truncated, with `O_NOFOLLOW` on Unix.
+/// A new `private` file is created 0600. A link there is refused with `fix`.
+fn open_without_following(path: &Path, private: bool, fix: SymlinkFix) -> Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -76,22 +101,13 @@ pub(crate) fn create_real_file(path: &Path, private: bool) -> Result<File> {
             options.mode(PRIVATE_MODE);
         }
     }
-    let file = match options.open(path) {
-        Ok(file) => file,
-        Err(err) => {
-            // `O_NOFOLLOW` fails with `ELOOP` on a link: name it properly.
-            require_real_file(path)?;
-            return Err(err.into());
-        }
-    };
-    #[cfg(unix)]
-    if private {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(PRIVATE_MODE))?;
-    }
     #[cfg(not(unix))]
     let _ = private;
-    Ok(file)
+    options.open(path).or_else(|err| {
+        // `O_NOFOLLOW` fails with `ELOOP` on a link: name it properly.
+        refuse_one(path, fix)?;
+        Err(err.into())
+    })
 }
 
 /// Owner read and write only.

@@ -337,7 +337,7 @@ fn checksum_check(ui: &Ui, config_path: &Path, config: &Config, raw: &str) {
     } else {
         "stale (file was edited outside sopsy)"
     };
-    match std::fs::write(&sha_path, format!("{expected}\n")) {
+    match crate::fs_guard::write_real_repo_file(&sha_path, format!("{expected}\n")) {
         Ok(()) => ui.warn(format!(
             "{CHECKSUM_FILE_NAME} was {reason} — repaired; review `git diff \
              {CONFIG_FILE_NAME}` and commit both files together"

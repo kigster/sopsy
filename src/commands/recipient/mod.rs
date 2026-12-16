@@ -391,11 +391,11 @@ impl ConfigSnapshot {
     /// that did not exist when captured). The first write error propagates.
     pub(crate) fn restore(&self) -> Result<()> {
         for (path, bytes) in &self.encrypted {
-            std::fs::write(path, bytes)?;
+            crate::fs_guard::write_real_repo_file(path, bytes)?;
         }
         for (path, contents) in &self.files {
             match contents {
-                Some(bytes) => std::fs::write(path, bytes)?,
+                Some(bytes) => crate::fs_guard::write_real_repo_file(path, bytes)?,
                 None => {
                     let _ = std::fs::remove_file(path);
                 }
@@ -738,7 +738,7 @@ where
 
     // Re-serializing drops comments, so leave an unchanged file alone.
     if modified > 0 {
-        std::fs::write(path, serde_yaml_ng::to_string(&doc)?)?;
+        crate::fs_guard::write_real_repo_file(path, serde_yaml_ng::to_string(&doc)?)?;
     }
     Ok(modified)
 }

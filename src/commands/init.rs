@@ -95,7 +95,7 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
             ui.info(".sops.yaml already lists your key; keeping it.");
         }
     } else {
-        std::fs::write(&sops_yaml, render_sops_yaml(&recipient.public_key))?;
+        crate::fs_guard::write_real_repo_file(&sops_yaml, render_sops_yaml(&recipient.public_key))?;
         ui.success("Wrote .sops.yaml creation rules.");
     }
 
@@ -104,7 +104,7 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     if env_example.exists() {
         ui.info(".env.example already present; keeping it.");
     } else {
-        std::fs::write(&env_example, ENV_EXAMPLE_TEMPLATE)?;
+        crate::fs_guard::write_real_repo_file(&env_example, ENV_EXAMPLE_TEMPLATE)?;
         ui.success("Created .env.example.");
     }
 
@@ -158,7 +158,7 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
         let spinner = ui.spinner("Encrypting .env.encrypted with sops…");
         let ciphertext = sops::encrypt_to_bytes(seed_file.path(), FileType::Dotenv, &env_encrypted);
         spinner.finish_and_clear();
-        std::fs::write(&env_encrypted, ciphertext?)?;
+        crate::fs_guard::write_real_repo_file(&env_encrypted, ciphertext?)?;
         ui.success("Encrypted .env.encrypted.");
     }
 

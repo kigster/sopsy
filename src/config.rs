@@ -383,15 +383,19 @@ impl Config {
     /// Serialize and write the configuration to `path`, then recompute and
     /// write the `.sopsy.sha` sidecar from the exact bytes written — every
     /// save refreshes both files together. Refuses, writing nothing, when
-    /// either is a symlink.
+    /// either is a symlink; each is opened without following a link swapped
+    /// in after that check, and keeps its mode.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
         let checksum_path = Self::checksum_path(path);
         crate::fs_guard::require_real_repo_file(path)?;
         crate::fs_guard::require_real_repo_file(&checksum_path)?;
         let yaml = serde_yaml_ng::to_string(self)?;
-        std::fs::write(path, &yaml)?;
-        std::fs::write(checksum_path, format!("{}\n", self.compute_checksum(&yaml)))?;
+        crate::fs_guard::write_real_repo_file(path, &yaml)?;
+        crate::fs_guard::write_real_repo_file(
+            &checksum_path,
+            format!("{}\n", self.compute_checksum(&yaml)),
+        )?;
         Ok(())
     }
 
