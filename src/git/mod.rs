@@ -88,12 +88,7 @@ pub fn candidate_files(repo: &Path) -> Result<Vec<PathBuf>> {
             message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
         });
     }
-    let mut files: Vec<PathBuf> = output
-        .stdout
-        .split(|&byte| byte == 0)
-        .filter(|name| !name.is_empty())
-        .map(path_from_bytes)
-        .collect();
+    let mut files = nul_separated_paths(&output.stdout);
     files.sort();
     files.dedup();
     Ok(files)
@@ -104,6 +99,16 @@ pub fn candidate_files(repo: &Path) -> Result<Vec<PathBuf>> {
 fn path_from_bytes(bytes: &[u8]) -> PathBuf {
     use std::os::unix::ffi::OsStrExt;
     PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+}
+
+/// The paths in git's `-z` output, each kept as the raw bytes git printed, so
+/// every helper here returns the same `PathBuf` for one file.
+fn nul_separated_paths(stdout: &[u8]) -> Vec<PathBuf> {
+    stdout
+        .split(|&byte| byte == 0)
+        .filter(|name| !name.is_empty())
+        .map(path_from_bytes)
+        .collect()
 }
 
 /// A path from the raw bytes git printed (lossy off Unix).
@@ -126,6 +131,7 @@ pub fn is_tracked(repo: &Path, path: &Path) -> Result<bool> {
             "--literal-pathspecs",
             "ls-files",
             "--error-unmatch",
+            "--",
             &path_str,
         ],
     )?;
@@ -138,7 +144,8 @@ pub fn is_tracked(repo: &Path, path: &Path) -> Result<bool> {
 /// not ignored, and any other exit code is surfaced as [`Error::ProcessFailed`].
 pub fn is_ignored(repo: &Path, path: &Path) -> Result<bool> {
     let path_str = path.to_string_lossy();
-    let output = git(repo, &["check-ignore", "--quiet", &path_str])?;
+    // `--` keeps a path that starts with `-` from reading as an option.
+    let output = git(repo, &["check-ignore", "--quiet", "--", &path_str])?;
     match output.status.code() {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
@@ -225,11 +232,7 @@ pub fn changed_since(repo: &Path, base: &str) -> Result<Vec<PathBuf>> {
             message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
         });
     }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .collect())
+    Ok(nul_separated_paths(&output.stdout))
 }
 
 /// The current branch name, or `None` on a detached HEAD.
