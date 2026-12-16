@@ -42,6 +42,7 @@ pub fn run() -> Result<()> {
         Ok(cli) => cli,
         Err(err) => return handle_parse_error(err),
     };
+    ui::set_color_flag(cli.global.resolve_color());
     let ui = Ui::new(
         cli.global.resolve_color(),
         cli.global.verbose,

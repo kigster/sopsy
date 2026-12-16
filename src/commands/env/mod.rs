@@ -11,6 +11,7 @@ use crate::error::{Error, Result};
 use crate::sops::FileType;
 
 mod blocked;
+mod entries;
 mod program;
 mod rotate;
 mod run;
