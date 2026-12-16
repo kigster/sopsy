@@ -1,2 +1,0 @@
-# Fake SOPS_AGE_KEY test fixture in an earlier commit of PR #53; replaced by "dummy".
-d7b2f490803c273ec35a27b6337f81a2a4684383:tests/keys_file_precedence.rs:generic-api-key:114
