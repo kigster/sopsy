@@ -6,7 +6,7 @@
 //! ```text
 //! edit  -> EDITOR=<editor> sops <extra args> <file>
 //! encrypt -> sops --encrypt --input-type T --output-type T --in-place <file>
-//! decrypt -> sops --decrypt --input-type T --output-type T <file>
+//! decrypt -> sops --decrypt --input-type T --output-type T <file>   (bytes, untouched)
 //! ```
 //!
 //! Re-keying after a `.sops.yaml` change (`sops updatekeys`) lives with the
@@ -205,18 +205,18 @@ pub fn encrypt_in_place(file: &Path, file_type: FileType) -> Result<()> {
     check_status(&output)
 }
 
-/// Encrypt `file` and return the ciphertext, leaving `file` untouched.
+/// Encrypt `file` and return the ciphertext bytes, leaving `file` untouched.
 ///
 /// `filename_override` is the name sops uses to match `.sops.yaml`
 /// `creation_rules` (i.e. the intended `.encrypted` artifact name) — the
 /// plaintext file's own name usually does not match a rule, so without this sops
 /// would not know which recipients to use. The explicit `--input-type` /
 /// `--output-type` still force the format regardless of that override.
-pub fn encrypt_to_string(
+pub fn encrypt_to_bytes(
     file: &Path,
     file_type: FileType,
     filename_override: &Path,
-) -> Result<String> {
+) -> Result<Vec<u8>> {
     let ty = file_type.as_sops_type();
     let mut command = Command::new(sops_bin());
     crate::keystore::configure_sops_env(&mut command);
@@ -227,14 +227,14 @@ pub fn encrypt_to_string(
         .arg(file)
         .output()?;
     check_status(&output)?;
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    Ok(output.stdout)
 }
 
-/// Decrypt `file` and return its plaintext contents.
+/// Decrypt `file` and return its plaintext bytes.
 ///
-/// Runs `sops --decrypt --input-type T --output-type T <file>` and captures
-/// stdout as a UTF-8 string.
-pub fn decrypt(file: &Path, file_type: FileType) -> Result<String> {
+/// Runs `sops --decrypt --input-type T --output-type T <file>` and returns
+/// stdout untouched: a `binary` payload need not be UTF-8.
+pub fn decrypt_bytes(file: &Path, file_type: FileType) -> Result<Vec<u8>> {
     let ty = file_type.as_sops_type();
     let mut command = Command::new(sops_bin());
     crate::keystore::configure_sops_env(&mut command);
@@ -243,7 +243,25 @@ pub fn decrypt(file: &Path, file_type: FileType) -> Result<String> {
         .arg(file)
         .output()?;
     check_status(&output)?;
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    Ok(output.stdout)
+}
+
+/// Decrypt `file` and return its plaintext as text.
+///
+/// Fails, rather than replacing bytes, when the plaintext is not UTF-8; use
+/// [`decrypt_bytes`] for payloads that may be binary.
+pub fn decrypt(file: &Path, file_type: FileType) -> Result<String> {
+    utf8(decrypt_bytes(file, file_type)?, file, "plaintext")
+}
+
+/// `bytes` as a `String`, or a clear error naming `file` and `what` it is.
+fn utf8(bytes: Vec<u8>, file: &Path, what: &str) -> Result<String> {
+    String::from_utf8(bytes).map_err(|_| {
+        Error::Validation(format!(
+            "the decrypted {what} of {} is not valid UTF-8 text",
+            file.display()
+        ))
+    })
 }
 
 /// The first sops release with `sops set --value-stdin`.
@@ -309,7 +327,7 @@ pub fn decrypt_as_json(file: &Path, file_type: FileType) -> Result<String> {
         .arg(file)
         .output()?;
     check_status(&output)?;
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    utf8(output.stdout, file, "JSON")
 }
 
 /// Set `path` (a sops tree path such as `["API_KEY"]`) to `json_value` in
@@ -400,6 +418,17 @@ mod tests {
         assert!((3, 9, 4) < SET_VALUE_STDIN_SINCE && (3, 11, 0) >= SET_VALUE_STDIN_SINCE);
     }
     use std::path::PathBuf;
+
+    #[test]
+    fn text_conversion_refuses_bytes_that_are_not_utf8() {
+        let file = Path::new("blob.encrypted");
+        assert_eq!(utf8(b"A=1\n".to_vec(), file, "plaintext").unwrap(), "A=1\n");
+        let err = utf8(vec![0x41, 0xff], file, "plaintext").unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("blob.encrypted is not valid UTF-8")
+        );
+    }
 
     #[test]
     fn from_path_detects_dotenv() {
