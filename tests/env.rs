@@ -229,7 +229,11 @@ fn set_and_unset_change_one_value() {
 /// a terminal. `None` where `script` is missing. A sopsy that wrongly reads
 /// the terminal gets end-of-file (BSD `script`) or is killed by the timeout.
 #[cfg(unix)]
-fn sopsy_on_a_terminal(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
+fn sopsy_on_a_terminal(
+    dir: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> Option<std::process::Output> {
     let bin = assert_cmd::cargo::cargo_bin("sopsy");
     let mut line = vec![bin.display().to_string()];
     line.extend(args.iter().map(|a| a.to_string()));
@@ -244,6 +248,7 @@ fn sopsy_on_a_terminal(dir: &Path, args: &[&str]) -> Option<std::process::Output
         .env("SOPSY_KEYS_FILE", dir.join("key.txt"))
         .env_remove("SOPS_AGE_KEY")
         .env_remove("SOPS_AGE_KEY_FILE")
+        .envs(envs.iter().copied())
         .timeout(std::time::Duration::from_secs(20))
         .output();
     match out {
@@ -261,7 +266,7 @@ fn set_without_a_value_fails_fast_when_prompts_are_off_and_stdin_is_a_terminal()
     for flag in ["-y", "--non-interactive"] {
         let dir = fixture();
         let before = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
-        let Some(out) = sopsy_on_a_terminal(dir.path(), &[flag, "set", "API_KEY"]) else {
+        let Some(out) = sopsy_on_a_terminal(dir.path(), &[flag, "set", "API_KEY"], &[]) else {
             eprintln!("skipped: `script` is not installed");
             return;
         };
@@ -296,6 +301,42 @@ fn set_and_unset_refuse_an_empty_or_blank_key() {
     }
     let after = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
     assert_eq!(before, after, "the ciphertext changed");
+}
+
+/// A file that is not SOPS-encrypted is refused before `run` asks for the
+/// YubiKey: nobody should touch a key to learn that the input was plaintext.
+/// The current user's only key here is on a YubiKey and none is plugged in,
+/// so a prompt, had it come first, would show.
+#[cfg(unix)]
+#[test]
+fn run_refuses_a_plaintext_file_before_the_yubikey_prompt() {
+    let dir = TempDir::new().unwrap();
+    git_init(dir.path());
+    std::fs::write(
+        dir.path().join(".sopsy.yml"),
+        "recipients:\n  - name: Test User\n    public_key: age1sopsytestyubikey\n    \
+         username: sopsy-test-user\n    store: yubikey\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join(".env.encrypted"), "FOO=plaintext\n").unwrap();
+    let Some(out) = sopsy_on_a_terminal(
+        dir.path(),
+        &["run", "--", "true"],
+        &[
+            ("USER", "sopsy-test-user"),
+            ("SOPSY_USB_LIST_BIN", "/nonexistent/sopsy-test-usb-list"),
+        ],
+    ) else {
+        eprintln!("skipped: `script` is not installed");
+        return;
+    };
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !text.contains("YubiKey"),
+        "asked for the YubiKey first:\n{text}"
+    );
+    assert!(text.contains(".env.encrypted"), "{text}");
 }
 
 #[test]

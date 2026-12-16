@@ -342,6 +342,12 @@ fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
 /// rather than replacing bytes, if sops's output is not UTF-8.
 pub fn decrypt_as_json(file: &Path, file_type: FileType) -> Result<String> {
     ensure_encrypted(file, file_type)?;
+    decrypt_checked_as_json(file, file_type)
+}
+
+/// [`decrypt_as_json`] for a caller that has already run [`ensure_encrypted`]
+/// itself (before a prompt, say), so `sops filestatus` runs only once.
+pub(crate) fn decrypt_checked_as_json(file: &Path, file_type: FileType) -> Result<String> {
     let mut command = Command::new(sops_bin());
     crate::keystore::configure_sops_env(&mut command);
     let output = command
