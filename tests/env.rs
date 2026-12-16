@@ -317,13 +317,15 @@ fn set_refuses_a_sops_without_value_stdin() {
         .stderr(predicate::str::contains("3.9.4 is installed"));
 }
 
-/// A fake `sops` that reports a recent version and fails everything else, to
-/// drive sopsy's handling of sops errors.
+/// A fake `sops` that reports a recent version, calls every file encrypted
+/// (`filestatus`) and fails everything else, to drive sopsy's handling of sops
+/// errors.
 fn failing_sops(dir: &Path) -> std::path::PathBuf {
     let fake = dir.join("fake-sops");
     std::fs::write(
         &fake,
         "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'sops 3.13.2'; exit 0; }\n\
+         [ \"$1\" = filestatus ] && { echo '{\"encrypted\":true}'; exit 0; }\n\
          echo 'sops: simulated failure' >&2\nexit 3\n",
     )
     .unwrap();
