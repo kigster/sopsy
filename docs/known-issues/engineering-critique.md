@@ -42,7 +42,7 @@ ______________________________________________________________________
 
 *Was: Staff #3. Rated High; calibrated to Medium. **Resolved** (#40).*
 
-`sops` matches by regex, so `.sops.yaml`'s `\.encrypted$` matches an artifact at any depth, while `encrypted_globs` are single-level (`*` never crosses `/`). Membership and rotation discovery therefore also select every `*.encrypted` file git lists (tracked, or untracked and not ignored) that a creation rule covers, under the same link rules as glob matches. `check` examines the same rule-covered files. Without git, or with an unreadable `.sops.yaml` or one without a `path_regex`, discovery falls back to the globs and warns. See `docs/decisions/decisions-on-encrypted-file-discovery.md`.
+`sops` matches by regex, so `.sops.yaml`'s `\.encrypted$` matches an artifact at any depth, while `encrypted_globs` are single-level (`*` never crosses `/`). Membership and rotation discovery therefore also select every `*.encrypted` file git lists (tracked, or untracked and not ignored) that a creation rule covers, under the same link rules as glob matches. `check` examines every `*.encrypted` path git lists, covered or not. Without git, or with an unreadable `.sops.yaml` or one without a `path_regex`, discovery falls back to the globs and warns. See `docs/decisions/decisions-on-encrypted-file-discovery.md`.
 
 ### 2. `recipient remove` re-wraps but never rotates the data key
 
