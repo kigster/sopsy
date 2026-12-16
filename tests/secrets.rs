@@ -150,18 +150,53 @@ fn encrypt_ini_roundtrip() {
     assert!(String::from_utf8_lossy(&dec.stdout).contains("password = s3cr3t")); // pragma: allowlist secret
 }
 
+/// #35: `encrypt -o` writes any name. A name outside the `.encrypted`
+/// convention still picks recipients by the `<file>.encrypted` rule, and sopsy
+/// warns that membership changes will not re-key it.
 #[test]
-fn encrypt_rejects_output_not_ending_in_encrypted() {
+fn encrypt_writes_any_output_name_and_warns_outside_the_convention() {
+    let dir = TempDir::new().unwrap();
+    let (public_key, key_file) = age_key(dir.path());
+    write_sops_yaml(dir.path(), &public_key);
+    let plain = "A=b\n";
+    std::fs::write(dir.path().join(".env"), plain).unwrap();
+
+    sopsy(dir.path())
+        .args(["secrets", "encrypt", ".env", "-o", "backup.bin"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("will not re-key"))
+        .stdout(predicate::str::contains("--type"));
+    let enc = std::fs::read_to_string(dir.path().join("backup.bin")).unwrap();
+    assert!(enc.contains("ENC["), "values should be encrypted: {enc}");
+
+    let out = sopsy(dir.path())
+        .env("SOPS_AGE_KEY_FILE", &key_file)
+        .args(["decrypt", "--type", "dotenv", "backup.bin"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), plain);
+}
+
+/// The convention itself draws no warning.
+#[test]
+fn encrypt_to_an_encrypted_name_does_not_warn() {
     let dir = TempDir::new().unwrap();
     let (public_key, _key_file) = age_key(dir.path());
     write_sops_yaml(dir.path(), &public_key);
-    std::fs::write(dir.path().join(".env"), "A=b\n").unwrap();
+    std::fs::create_dir(dir.path().join("config")).unwrap();
+    std::fs::write(dir.path().join("config.yaml"), "a: b\n").unwrap();
 
     sopsy(dir.path())
-        .args(["secrets", "encrypt", ".env", "-o", "out.txt"])
+        .args(["encrypt", "config.yaml", "-o", "config/app.yaml.encrypted"])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains(".encrypted"));
+        .success()
+        .stdout(predicate::str::contains("will not re-key").not());
 }
 
 #[test]

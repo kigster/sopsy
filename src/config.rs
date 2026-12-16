@@ -399,6 +399,19 @@ mod tests {
         assert!(cfg.break_glass_recipient().is_none());
     }
 
+    /// #35: `sopsy init` writes creation rules that cover names ending in
+    /// `.encrypted`, and `sopsy encrypt -o` only writes such names. A default
+    /// glob for any other suffix selects files sopsy cannot produce or check.
+    #[test]
+    fn default_globs_all_end_in_the_encrypted_suffix() {
+        for glob in Config::default().encrypted_globs {
+            assert!(
+                glob.ends_with(".encrypted"),
+                "default glob `{glob}` does not end in `.encrypted`"
+            );
+        }
+    }
+
     #[test]
     fn round_trips_through_yaml() {
         let mut cfg = Config::default();
