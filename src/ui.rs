@@ -16,7 +16,8 @@
 //!   [`Ui::confirm`] and [`Ui::text`] (thin wrappers over `inquire`).
 //!
 //! Color is suppressed when `--no-color` is passed, when the `NO_COLOR`
-//! environment variable is set, or when stdout is not a TTY.
+//! environment variable is set, or when stdout is not a TTY. The fatal-error
+//! line the binary prints ([`print_fatal`]) follows the same rules for stderr.
 
 use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,6 +31,9 @@ use owo_colors::{OwoColorize, Style};
 use crate::error::{Error, Result};
 
 mod checklist;
+mod fatal;
+
+pub use fatal::{print_fatal, set_color_flag};
 
 /// Whether the last line printed is blank, so a prompt doesn't add a second.
 static AT_BLANK_LINE: AtomicBool = AtomicBool::new(false);
@@ -44,6 +48,11 @@ macro_rules! out {
         println!($($arg)*);
         AT_BLANK_LINE.store(false, Ordering::Relaxed);
     }};
+}
+
+/// Whether the `NO_COLOR` convention asks for plain output.
+fn no_color_env() -> bool {
+    std::env::var_os("NO_COLOR").is_some()
 }
 
 /// When set, every confirmation sopsy would ask is taken as granted, as if
@@ -110,8 +119,7 @@ impl Ui {
     /// environment (TTY detection and the `NO_COLOR` convention).
     pub fn new(color: bool, verbose: bool, interactive: bool) -> Self {
         let stdout_tty = std::io::stdout().is_terminal();
-        let no_color_env = std::env::var_os("NO_COLOR").is_some();
-        Self::resolve(color, verbose, interactive, stdout_tty, no_color_env)
+        Self::resolve(color, verbose, interactive, stdout_tty, no_color_env())
     }
 
     /// Apply the runtime downgrade rules. Factored out of [`Ui::new`] so the

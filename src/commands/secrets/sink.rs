@@ -25,7 +25,11 @@ impl Sink {
     /// corrupt a pipe.
     pub(super) fn deliver(&self, ui: &Ui, destination: Option<&Path>, data: &[u8]) -> Result<()> {
         let Some(path) = destination else {
-            std::io::stdout().write_all(data)?;
+            // Flush here: a payload with no trailing newline would otherwise
+            // wait in the line buffer for exit, which drops write errors.
+            let mut out = std::io::stdout().lock();
+            out.write_all(data)?;
+            out.flush()?;
             return Ok(());
         };
         match existing::decide(ui, self.direction, path, self.write.overwrite)? {

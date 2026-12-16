@@ -196,7 +196,7 @@ ______________________________________________________________________
 
 ### 18. No `--` end-of-options guard before user file paths
 
-*Was: Security #12.* `sops/mod.rs` appends the file path as a positional with no preceding `--` in `edit` (`:169-190`), `encrypt_in_place` (`:196-206`), `encrypt_to_string` (`:215-231`), and `decrypt` (`:237-247`). A path beginning with `-` is parsed by `sops` as an option. Low impact (the attacker already controls a filename), but `--` is free defense in depth. **Fix:** push `"--"` before the file argument in each invocation.
+*Was: Security #12.* `sops/mod.rs` appends the file path as a positional with no preceding `--` in `edit` (`:173-194`), `encrypt_in_place` (`:200-210`), `encrypt_to_bytes` (`:219-235`), and `decrypt_bytes` (`:241-251`). A path beginning with `-` is parsed by `sops` as an option. Low impact (the attacker already controls a filename), but `--` is free defense in depth. **Fix:** push `"--"` before the file argument in each invocation.
 
 ### 19. `recipient list` truncates public keys to 24 characters
 
@@ -236,6 +236,6 @@ ______________________________________________________________________
 
 *Was: Security #3 (Medium), Staff #1 (Critical).*
 
-The original flow wrote the seed plaintext directly into `.env.encrypted` and then encrypted in place, so a `sops` failure left cleartext in a committable file. This is **fixed**: `init` now (`init.rs:120-136`) writes the seed to a `tempfile::NamedTempFile` (`0600`, in the system temp dir, outside the repo), encrypts straight to a string via `sops::encrypt_to_string`, and writes the ciphertext to `.env.encrypted` only on success. The `.gitignore` step was also moved *before* encryption (step 7, `init.rs:86-112`), so even a crash mid-encrypt lands in an ignored-by-default state. Plaintext no longer touches the committable artifact path.
+The original flow wrote the seed plaintext directly into `.env.encrypted` and then encrypted in place, so a `sops` failure left cleartext in a committable file. This is **fixed**: `init` now (`init.rs:120-136`) writes the seed to a `tempfile::NamedTempFile` (`0600`, in the system temp dir, outside the repo), encrypts straight to bytes via `sops::encrypt_to_bytes`, and writes the ciphertext to `.env.encrypted` only on success. The `.gitignore` step was also moved *before* encryption (step 7, `init.rs:86-112`), so even a crash mid-encrypt lands in an ignored-by-default state. Plaintext no longer touches the committable artifact path.
 
 Residual nit: the idempotency branch still keeps a pre-existing `.env.encrypted` untouched (`init.rs:121-122`); it can't recreate the leak (nothing writes plaintext there anymore), but a stricter check could refuse to "keep" a file lacking sops markers.

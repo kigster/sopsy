@@ -1,6 +1,7 @@
 //! `sopsy set` / `sopsy unset`: change one value in an encrypted file through
 //! `sops set --value-stdin` / `sops unset`.
 
+use std::io::IsTerminal;
 use std::path::Path;
 
 use super::encrypted_file_type;
@@ -13,30 +14,35 @@ use crate::ui::Ui;
 /// Set one value. Asks for it (hidden) when omitted at a terminal, and reads
 /// stdin without one, so secrets need not appear on the command line.
 pub fn set(ui: &Ui, args: &SetArgs) -> Result<()> {
+    let path = tree_path(&args.key)?;
     sops::ensure_available()?;
     let file_type = editable_file_type(&args.file, args.file_type)?;
     let value = match &args.value {
         Some(value) => value.clone(),
-        None if ui.is_interactive() => ui.secret(&format!("Value for {}:", args.key), "VALUE")?,
-        None => read_stdin_value()?,
+        None => match missing_value_source(ui.is_interactive(), std::io::stdin().is_terminal()) {
+            ValueSource::Prompt => ui.secret(&format!("Value for {}:", args.key), "VALUE")?,
+            ValueSource::Stdin => read_stdin_value()?,
+            ValueSource::Refuse => {
+                return Err(Error::NonInteractive {
+                    prompt: format!("the value of {}", args.key),
+                    flag: "VALUE, or pipe it on stdin".into(),
+                });
+            }
+        },
     };
     prompt_for_yubikey_if_needed(ui)?;
-    sops::set_value(
-        &args.file,
-        file_type,
-        &tree_path(&args.key),
-        &json_string(&value),
-    )?;
+    sops::set_value(&args.file, file_type, &path, &json_string(&value))?;
     ui.success(format!("set `{}` in {}", args.key, args.file.display()));
     Ok(())
 }
 
 /// Remove one value.
 pub fn unset(ui: &Ui, args: &UnsetArgs) -> Result<()> {
+    let path = tree_path(&args.key)?;
     sops::ensure_available()?;
     let file_type = editable_file_type(&args.file, args.file_type)?;
     prompt_for_yubikey_if_needed(ui)?;
-    sops::unset_value(&args.file, file_type, &tree_path(&args.key))?;
+    sops::unset_value(&args.file, file_type, &path)?;
     ui.success(format!(
         "removed `{}` from {}",
         args.key,
@@ -57,6 +63,26 @@ fn editable_file_type(file: &Path, explicit: Option<FileType>) -> Result<FileTyp
     Ok(file_type)
 }
 
+/// Where `set` gets a value missing from the command line.
+#[derive(Debug, PartialEq, Eq)]
+enum ValueSource {
+    /// Ask for it, hidden.
+    Prompt,
+    /// Read it from a pipe or a file.
+    Stdin,
+    /// Prompts are off and stdin is a terminal: reading it would wait for
+    /// input nobody types (and echo a secret), so fail instead.
+    Refuse,
+}
+
+fn missing_value_source(interactive: bool, stdin_is_terminal: bool) -> ValueSource {
+    match (interactive, stdin_is_terminal) {
+        (true, _) => ValueSource::Prompt,
+        (false, false) => ValueSource::Stdin,
+        (false, true) => ValueSource::Refuse,
+    }
+}
+
 fn read_stdin_value() -> Result<String> {
     use std::io::Read;
     let mut value = String::new();
@@ -75,12 +101,18 @@ fn without_line_ending(value: &str) -> &str {
 
 /// A top-level key as a sops tree path (`API_KEY` → `["API_KEY"]`). A key that
 /// starts with `[` is taken as a full sops path and passed through as given.
-fn tree_path(key: &str) -> String {
+/// An empty or blank key is an error: it would write a nameless entry.
+fn tree_path(key: &str) -> Result<String> {
     let key = key.trim();
+    if key.is_empty() {
+        return Err(Error::Validation(
+            "the key is empty; give a name such as API_KEY".into(),
+        ));
+    }
     if key.starts_with('[') {
-        key.to_string()
+        Ok(key.to_string())
     } else {
-        format!("[{}]", json_string(key))
+        Ok(format!("[{}]", json_string(key)))
     }
 }
 
@@ -109,8 +141,19 @@ mod tests {
 
     #[test]
     fn keys_become_sops_tree_paths() {
-        assert_eq!(tree_path("API_KEY"), r#"["API_KEY"]"#);
-        assert_eq!(tree_path(r#"["db"]["password"]"#), r#"["db"]["password"]"#);
+        assert_eq!(tree_path("API_KEY").unwrap(), r#"["API_KEY"]"#);
+        assert_eq!(
+            tree_path(r#"["db"]["password"]"#).unwrap(),
+            r#"["db"]["password"]"#
+        );
+    }
+
+    #[test]
+    fn empty_and_blank_keys_are_errors() {
+        for key in ["", "   ", "\t\n"] {
+            let err = tree_path(key).unwrap_err().to_string();
+            assert!(err.contains("the key is empty"), "{key:?}: {err}");
+        }
     }
 
     #[test]
@@ -118,6 +161,13 @@ mod tests {
         assert_eq!(json_string("plain"), r#""plain""#);
         assert_eq!(json_string("a\"b\\c\nd\r\te"), r#""a\"b\\c\nd\r\te""#);
         assert_eq!(json_string("\u{1}"), r#""\u0001""#);
+    }
+
+    #[test]
+    fn a_missing_value_is_asked_for_piped_or_refused() {
+        assert_eq!(missing_value_source(true, true), ValueSource::Prompt);
+        assert_eq!(missing_value_source(false, false), ValueSource::Stdin);
+        assert_eq!(missing_value_source(false, true), ValueSource::Refuse);
     }
 
     #[test]
