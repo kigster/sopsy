@@ -479,3 +479,26 @@ fn set_reports_an_unreadable_sops_version() {
         .failure()
         .stderr(predicate::str::contains("could not read the sops version"));
 }
+
+/// A dotenv file whose name says nothing of its type (`app.encrypted`) runs
+/// with `--type dotenv`, for every `-f` file given.
+#[test]
+fn run_type_overrides_the_detected_type() {
+    let dir = fixture();
+    std::fs::copy(
+        dir.path().join(".env.encrypted"),
+        dir.path().join("app.encrypted"),
+    )
+    .unwrap();
+    let out = sopsy(dir.path())
+        .args(["run", "-f", "app.encrypted", "--type", "dotenv"])
+        .args(["--", "sh", "-c", "printf '%s' \"$FOO\""])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "bar");
+}
