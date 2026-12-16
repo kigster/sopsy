@@ -12,11 +12,12 @@
 //!
 //! 1. [`store_identity`] appends a freshly generated identity to the per-user
 //!    `keys.txt` that `sops` auto-discovers.
-//! 2. [`configure_sops_env`] points every `sops` invocation at that file via
-//!    `SOPS_AGE_KEY_FILE` (unless the user already set their own), so discovery
-//!    is deterministic across `sops`/`age` versions and platforms. Secrets
-//!    listed in the [`keychain_index`] are read from the OS keyring and
-//!    passed via `SOPS_AGE_KEY`.
+//! 2. [`configure_sops_env`] points `sops` at that file via
+//!    `SOPS_AGE_KEY_FILE`, so discovery is deterministic across `sops`/`age`
+//!    versions and platforms. `SOPSY_KEYS_FILE` wins over an inherited
+//!    `SOPS_AGE_KEY_FILE`. Secrets listed in the [`keychain_index`] are read
+//!    from the OS keyring and passed via `SOPS_AGE_KEY`. A user-supplied
+//!    `SOPS_AGE_KEY` turns all of this off.
 //!
 //! Break-glass *portable* keys (`AGE-SECRET-KEY-1…`) are real secret material
 //! and are deliberately **not** stored here — they live offline only.
@@ -31,7 +32,7 @@ pub const SOPS_AGE_KEY_FILE_ENV: &str = "SOPS_AGE_KEY_FILE";
 /// Environment variable `sops` reads for a literal age identity.
 pub const SOPS_AGE_KEY_ENV: &str = "SOPS_AGE_KEY";
 /// sopsy-specific override for the keystore path. Takes precedence over
-/// everything else; used by tests to keep identities out of the real per-user
+/// `SOPS_AGE_KEY_FILE` and the platform default; used by tests to keep identities out of the real per-user
 /// keys file, and available to anyone who wants sopsy to manage a separate file.
 pub const KEYS_FILE_ENV: &str = "SOPSY_KEYS_FILE";
 
@@ -145,8 +146,14 @@ fn keychain_keys_in(contents: &str) -> Vec<String> {
 /// already supplied a literal key.
 ///
 /// - `SOPS_AGE_KEY_FILE` is set to the [`keys_file`] (hardware handles and
-///   `file`-store keys), unless the user set it, which removes any ambiguity
-///   about the platform default path across `sops`/`age` versions.
+///   `file`-store keys) when it exists, which removes any ambiguity about the
+///   platform default path across `sops`/`age` versions. Since [`keys_file`]
+///   prefers [`KEYS_FILE_ENV`], `SOPSY_KEYS_FILE` replaces an inherited
+///   `SOPS_AGE_KEY_FILE`.
+/// - A `SOPSY_KEYS_FILE` that does not exist is still handed to `sops`, so a
+///   mistyped or vanished path fails loudly instead of falling back to another
+///   identity. The one exception is a keyring-only setup (keyring secrets were
+///   read, and there is no file): then the inherited variable is removed.
 /// - Keys kept in the OS keyring are read and handed to this child process
 ///   only, via `SOPS_AGE_KEY`; `sops` merges them with the key file.
 ///
@@ -156,15 +163,18 @@ pub fn configure_sops_env(cmd: &mut Command) {
     if std::env::var_os(SOPS_AGE_KEY_ENV).is_some() {
         return;
     }
-    let path = keys_file();
-    if path.exists() && std::env::var_os(SOPS_AGE_KEY_FILE_ENV).is_none() {
-        cmd.env(SOPS_AGE_KEY_FILE_ENV, &path);
-    }
     let secrets: Vec<String> =
         keychain_keys_in(&std::fs::read_to_string(keychain_index()).unwrap_or_default())
             .iter()
             .filter_map(|pk| crate::hardware::keychain::read(pk).ok().flatten())
             .collect();
+    let path = keys_file();
+    let explicit = std::env::var_os(KEYS_FILE_ENV).is_some();
+    if path.exists() || (explicit && secrets.is_empty()) {
+        cmd.env(SOPS_AGE_KEY_FILE_ENV, &path);
+    } else if explicit {
+        cmd.env_remove(SOPS_AGE_KEY_FILE_ENV);
+    }
     if !secrets.is_empty() {
         cmd.env(SOPS_AGE_KEY_ENV, secrets.join("\n"));
     }
