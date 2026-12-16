@@ -167,6 +167,14 @@ fn run_strips_the_export_prefix_from_dotenv_names() {
         .stdout(predicate::str::contains("export TOKEN").not());
 }
 
+/// A name assigned twice in a dotenv file runs with the later value, as when
+/// a shell sources the file, including across an `export` prefix.
+#[test]
+fn run_takes_the_last_of_repeated_dotenv_assignments() {
+    let dir = fixture_with("FOO=first\nexport TOKEN=old\nFOO=second\nTOKEN=new\n");
+    assert_eq!(run_echo(dir.path(), "$FOO|$TOKEN"), "second|new");
+}
+
 #[test]
 fn set_and_unset_change_one_value() {
     let dir = fixture();
