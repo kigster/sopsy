@@ -22,7 +22,7 @@ use crate::ui::Ui;
 pub fn rotate_data_key(ui: &Ui, args: &RotateDataKeyArgs) -> Result<()> {
     ui.header("sopsy rotate-data-key");
     sops::ensure_available()?;
-    // Files discovered from the globs are re-checked before each rewrite;
+    // Discovered files (globs and creation rules) are re-checked before each rewrite;
     // files named on the command line are the operator's explicit choice.
     let (files, repo) = if args.files.is_empty() {
         let repo = current_repo_root()?;

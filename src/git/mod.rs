@@ -67,7 +67,8 @@ pub fn tracked_files(repo: &Path) -> Result<Vec<PathBuf>> {
 /// untracked ones that no ignore rule excludes, relative to `repo`.
 ///
 /// Runs `git -C <repo> ls-files --cached --others --exclude-standard -z`. NUL
-/// separation keeps unusual names (spaces, newlines, non-UTF-8 quoting) intact.
+/// separation keeps unusual names (spaces, newlines) intact, and on Unix the
+/// raw bytes become the path, so a non-UTF-8 name survives too.
 /// A tracked file deleted from the working tree is still listed.
 pub fn candidate_files(repo: &Path) -> Result<Vec<PathBuf>> {
     let output = git(
@@ -91,11 +92,24 @@ pub fn candidate_files(repo: &Path) -> Result<Vec<PathBuf>> {
         .stdout
         .split(|&byte| byte == 0)
         .filter(|name| !name.is_empty())
-        .map(|name| PathBuf::from(String::from_utf8_lossy(name).into_owned()))
+        .map(path_from_bytes)
         .collect();
     files.sort();
     files.dedup();
     Ok(files)
+}
+
+/// A path from the raw bytes git printed.
+#[cfg(unix)]
+fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+}
+
+/// A path from the raw bytes git printed (lossy off Unix).
+#[cfg(not(unix))]
+fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
 
 /// Report whether `path` is tracked by git.

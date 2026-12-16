@@ -2,8 +2,8 @@
 //! user when it will not.
 //!
 //! Membership changes and `rotate-data-key` re-key the files `.sopsy.yml`'s
-//! `encrypted_globs` select, and the files git lists that a `.sops.yaml`
-//! creation rule covers. `encrypt -o` writes any name, so it compares the
+//! `encrypted_globs` select, and the `*.encrypted` files git lists that a
+//! `.sops.yaml` creation rule covers. `encrypt -o` writes any name, so it compares the
 //! destination with that set and warns when the two disagree.
 
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::commands::recipient::globs_select;
 use crate::config::Config;
 use crate::git;
-use crate::sops::rules::CreationRules;
+use crate::sops::CreationRules;
 use crate::sops::{FileType, suffix};
 use crate::ui::Ui;
 
@@ -27,6 +27,8 @@ enum Standing {
     Unmanaged { ignored: bool },
     /// Not inside a sopsy repository: nothing is re-keyed anywhere.
     NoRepository,
+    /// `.sops.yaml` could not be read, so the answer is unknown.
+    UnreadableRules(String),
 }
 
 /// Warn about `destination` when sopsy will not, or cannot, re-key it.
@@ -42,6 +44,10 @@ pub(super) fn warn_if_unmanaged(ui: &Ui, destination: &Path, file_type: FileType
             suggested_name(destination).display()
         )),
         Standing::NoRepository if conventional => {}
+        Standing::UnreadableRules(err) => ui.warn(format!(
+            "cannot read .sops.yaml ({err}), so sopsy cannot tell whether membership \
+             changes will re-key `{shown}`"
+        )),
         Standing::Unmanaged { .. } | Standing::NoRepository => {
             ui.warn(format!(
                 "`{shown}` is outside sopsy's managed set: membership changes and \
@@ -73,19 +79,20 @@ fn standing(destination: &Path, conventional: bool) -> Standing {
     };
     let rel_text = rel.to_string_lossy();
     let ignored = git::is_ignored(&repo, &rel).unwrap_or(false);
-    let covered = !ignored
-        && CreationRules::load(&repo)
-            .ok()
-            .flatten()
-            .is_some_and(|rules| rules.covers(&rel_text));
+    let rule_covers = match CreationRules::load(&repo) {
+        Ok(rules) => rules.is_some_and(|rules| rules.covers(&rel_text)),
+        Err(err) => return Standing::UnreadableRules(err.to_string()),
+    };
+    // Discovery follows the rules only for `*.encrypted` names git lists.
+    let discovered = rule_covers && conventional && !ignored;
     match (
         globs_select(&config.encrypted_globs, &rel_text),
         conventional,
     ) {
         (true, true) => Standing::Managed,
-        (true, false) if covered => Standing::Managed,
+        (true, false) if rule_covers => Standing::Managed,
         (true, false) => Standing::SelectedButMisnamed,
-        (false, _) if covered => Standing::Managed,
+        (false, _) if discovered => Standing::Managed,
         (false, _) => Standing::Unmanaged { ignored },
     }
 }
