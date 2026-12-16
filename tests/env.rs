@@ -229,6 +229,28 @@ fn set_without_a_value_fails_fast_when_prompts_are_off_and_stdin_is_a_terminal()
     }
 }
 
+/// An empty or blank key would write a nameless `=value` entry; `set` and
+/// `unset` refuse it before touching the file.
+#[test]
+fn set_and_unset_refuse_an_empty_or_blank_key() {
+    let dir = fixture();
+    let before = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
+    for key in ["", "   "] {
+        sopsy(dir.path())
+            .args(["set", key, "emptynameval"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("the key is empty"));
+        sopsy(dir.path())
+            .args(["unset", key])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("the key is empty"));
+    }
+    let after = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
+    assert_eq!(before, after, "the ciphertext changed");
+}
+
 #[test]
 fn rotate_data_key_reencrypts_and_still_decrypts() {
     let dir = fixture();
