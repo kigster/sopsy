@@ -44,7 +44,7 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 > [!WARNING]
 >
 > <details>
-> <summary><h4>Breaking changes between 2.0.0 → 2.2.0</h4>:</summary>
+> <summary><h4>Breaking changes between 2.0.0 → 2.2.0</h4></summary>
 >
 > **Breaking changes between 2.1.1 → 2.2.0**
 >
@@ -53,12 +53,12 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 > - **`--[no-]external-symlinks` is removed.** Scripts that pass it now fail with an unknown-flag error. Hard-linked files found while re-keying are always skipped, with a note.
 > - **`sopsy check` has a ninth invariant:** a symlinked encrypted file, or a symlinked directory a glob reaches one through, fails it, so CI that passed on 2.1 can now fail.
 >
-> **Breaking changes in version 2.1.1**:
+> **Breaking changes between 2.1.0 → 2.1.1**
 >
 > - **`sopsy check` has an eighth invariant:** a tracked plaintext backup (`FILE.YYYY-MM-DD.HHMMSS.bak`) fails it.
 > - **Creation-rule regexes match what sops does.** A `path_regex` that Go reads differently (a `^` or `$` in the middle, a leading `*`, `a**`, a trailing `\`) now makes the rules unfollowable. `recipient remove`, `recipient rotate` and `rotate-data-key` then refuse without `-y`.
 >
-> **Breaking changes in version 2.1.0**:
+> **Breaking changes between 2.0.1 → 2.1.0**
 >
 > - **`decrypt` and `run` refuse a file that is not SOPS-encrypted** (plaintext, or a raw age file).
 > - **Re-keying follows `.sops.yaml`.** When its rules cannot be followed, `recipient remove`, `recipient rotate` and `rotate-data-key` refuse without `-y`.
