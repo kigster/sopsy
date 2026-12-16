@@ -2,8 +2,9 @@
 //! error naming the link and its target, wherever sopsy would read or write a
 //! file: a command's input, an `-o`/`-w` destination, the repository's own
 //! config files, and every encrypted file discovery meets. Hard links stay
-//! real files. The per-user age keys file outside the repository is the one
-//! exception: it may be a symlink.
+//! real files. Files outside the repository that only the user controls may
+//! be symlinks: the per-user age keys file, and a `.sops.yaml` above the
+//! repository or outside any (#99).
 //!
 //! Drives the compiled binary against real `sops`, `age` and `git`.
 #![cfg(unix)]

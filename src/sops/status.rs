@@ -40,7 +40,7 @@ pub fn ensure_encrypted(file: &Path, file_type: FileType) -> Result<()> {
         )));
     }
     super::ensure_available()?;
-    super::refuse_linked_config()?;
+    super::refuse_linked_config(file)?;
     if !filestatus_supported() {
         return Ok(());
     }

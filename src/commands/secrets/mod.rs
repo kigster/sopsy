@@ -48,7 +48,7 @@ pub fn run(ui: &Ui, command: &SecretsCommand) -> Result<()> {
 /// Encrypt a plaintext file to stdout, `-o <file>` or `FILE.encrypted` (`-w`).
 fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
     require_real_file(&args.file)?;
-    sops::refuse_linked_config()?;
+    sops::refuse_linked_config(&args.file)?;
     if !args.file.exists() {
         return Err(Error::FileNotFound(args.file.clone()));
     }
@@ -91,7 +91,7 @@ fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
 fn decrypt(ui: &Ui, args: &SecretsDecryptArgs) -> Result<()> {
     require_real_file(&args.file)?;
     // sops reads `.sops.yaml` on decrypt too (its `stores:` settings).
-    sops::refuse_linked_config()?;
+    sops::refuse_linked_config(&args.file)?;
     if !args.file.exists() {
         return Err(Error::FileNotFound(args.file.clone()));
     }
