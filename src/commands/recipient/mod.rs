@@ -12,9 +12,7 @@
 //! operates on one file at a time and has no recursive mode, so sopsy
 //! discovers the managed files and runs `sops updatekeys -y` on each.
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use owo_colors::OwoColorize;
 use serde_yaml_ng::Value;
@@ -614,6 +612,7 @@ pub(crate) fn run_updatekeys(ui: &Ui, repo: &Path, skip: bool, fallback: Fallbac
     let globs = configured_globs(repo)?;
     let files = discover_and_warn(ui, repo, &globs, fallback)?;
     if !files.is_empty() {
+        sops::refuse_linked_config()?;
         crate::commands::keys::prompt_for_yubikey_if_needed(ui)?;
     }
     if files.is_empty() {
@@ -632,20 +631,10 @@ pub(crate) fn run_updatekeys(ui: &Ui, repo: &Path, skip: bool, fallback: Fallbac
     Ok(())
 }
 
-/// Build a `sops` command, honoring the [`crate::sops::SOPS_BIN_ENV`] override
-/// (used by tests to inject a fake binary).
-fn sops_command() -> Command {
-    let bin =
-        std::env::var_os(sops::SOPS_BIN_ENV).unwrap_or_else(|| OsString::from(sops::SOPS_BIN));
-    let mut command = Command::new(bin);
-    crate::keystore::configure_sops_env(&mut command);
-    command
-}
-
 /// Run `sops updatekeys -y --input-type T <file>` for a single file.
 fn updatekeys_file(file: &Path) -> Result<()> {
     let ty = sops::FileType::from_path(file).as_sops_type();
-    let output = sops_command()
+    let output = sops::command()?
         .arg("updatekeys")
         .arg("-y")
         .args(["--input-type", ty])

@@ -19,8 +19,10 @@ const DEFAULT_EDITOR: &str = "vi";
 pub fn run(ui: &Ui, args: &EditArgs) -> Result<()> {
     ui.header("sopsy edit");
 
-    // Fail early with a friendly message if `sops` isn't installed.
+    // Fail early with a friendly message if `sops` isn't installed, and
+    // before a key prompt if the `.sops.yaml` sops would read is a symlink.
     sops::ensure_available()?;
+    sops::refuse_linked_config()?;
 
     // sopsy works on real files only; and refuse to hand a non-existent path
     // to sops, whose raw error is cryptic.
