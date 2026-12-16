@@ -397,6 +397,38 @@ mod tests {
         assert!(cfg.break_glass_recipient().is_none());
     }
 
+    /// #35, kept compatible: a `.sopsy.yml` without an `encrypted_globs` key
+    /// still re-keys the pre-#35 `config/*.encrypted.yaml` layout.
+    #[test]
+    fn a_config_without_globs_keeps_the_legacy_layout() {
+        let cfg: Config = serde_yaml_ng::from_str("recipients: []\n").unwrap();
+        assert_eq!(
+            cfg.encrypted_globs,
+            ["*.encrypted", ".env.encrypted", "config/*.encrypted.yaml"]
+        );
+    }
+
+    /// An explicit `encrypted_globs` key means exactly what it lists.
+    #[test]
+    fn a_config_with_globs_uses_only_those() {
+        let cfg: Config =
+            serde_yaml_ng::from_str("recipients: []\nencrypted_globs:\n  - \"*.encrypted\"\n")
+                .unwrap();
+        assert_eq!(cfg.encrypted_globs, ["*.encrypted"]);
+    }
+
+    /// A fresh config, as `init` writes it, records only the current defaults.
+    #[test]
+    fn a_fresh_config_writes_no_legacy_glob() {
+        let dir = assert_fs::TempDir::new().unwrap();
+        let mut cfg = Config::default();
+        cfg.recipients.push(Recipient::new("alice", "age1alice"));
+        cfg.save_to_dir(dir.path()).unwrap();
+        let written = std::fs::read_to_string(dir.path().join(CONFIG_FILE_NAME)).unwrap();
+        assert!(written.contains("encrypted_globs"), "{written}");
+        assert!(!written.contains("config/*.encrypted.yaml"), "{written}");
+    }
+
     /// #35: `sopsy init` writes creation rules that cover names ending in
     /// `.encrypted`. A default glob for any other suffix selects files that no
     /// generated rule covers, which re-keying and `check` then fail on.
