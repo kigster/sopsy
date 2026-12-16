@@ -130,21 +130,23 @@ impl Ui {
     }
 
     /// Apply the runtime downgrade rules. Factored out of [`Ui::new`] so the
-    /// logic can be tested deterministically with explicit `stdout_tty` /
+    /// logic can be tested deterministically with explicit `tty` /
     /// `no_color_env` values, rather than depending on whether the test
-    /// process's own stdout happens to be a terminal.
+    /// process's own stdout happens to be a terminal. `tty` is whether the
+    /// stream this `Ui` writes to is a terminal (stdout for [`Ui::new`], stderr
+    /// for the fatal-error line).
     fn resolve(
         color: bool,
         verbose: bool,
         interactive: bool,
-        stdout_tty: bool,
+        tty: bool,
         no_color_env: bool,
     ) -> Self {
         Self {
-            color: color_for_stream(color, stdout_tty, no_color_env),
+            color: color_for_stream(color, tty, no_color_env),
             verbose,
             // Interactive prompting only makes sense on a real terminal.
-            interactive: interactive && stdout_tty,
+            interactive: interactive && tty,
             // Enabled explicitly via `with_git`; off by default so every test and
             // nested call starts without staging behavior.
             git: false,

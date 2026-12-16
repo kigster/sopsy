@@ -155,7 +155,7 @@ mod tests {
             !help_color(ErrorKind::DisplayHelp, false, true),
             "--help, stdout piped"
         );
-        if !ui::no_color_env() && !std::env::args().any(|a| a == "--no-color") {
+        if !ui::no_color_env() && !std::env::args_os().any(|a| a == "--no-color") {
             assert!(
                 help_color(bare, false, true),
                 "stderr help, stderr a terminal"

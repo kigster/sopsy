@@ -38,7 +38,7 @@ enum Section {
 /// help renders during parsing, before the flag is formally parsed.
 pub fn color_wanted(stream_is_terminal: bool) -> bool {
     crate::ui::color_for_stream(
-        !std::env::args().any(|arg| arg == "--no-color"),
+        !std::env::args_os().any(|arg| arg == "--no-color"),
         stream_is_terminal,
         crate::ui::no_color_env(),
     )
