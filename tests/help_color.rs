@@ -1,7 +1,7 @@
-//! Help printed by bare `sopsy` goes to stderr, so its color follows stderr.
-//!
-//! `assert_cmd` pipes both streams, so these guard the plain-text contract;
-//! the per-stream decision is unit-tested in `src/help.rs`.
+//! Bare `sopsy` prints help to stderr; these guard that it stays plain text
+//! when captured. `assert_cmd` pipes both streams, so they cannot tell which
+//! stream's TTY decided the color: `help_color` in `src/lib.rs` is unit-tested
+//! for that.
 
 use assert_cmd::Command;
 

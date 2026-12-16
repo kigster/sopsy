@@ -55,10 +55,11 @@ pub(crate) fn no_color_env() -> bool {
     std::env::var_os("NO_COLOR").is_some()
 }
 
-/// [`Ui::new`]'s color rule for output written to any stream: `wanted` (no
-/// `--no-color`), the stream is a terminal, and `NO_COLOR` is unset.
+/// The color rule for output written to any stream, used by [`Ui::new`] and
+/// the help screens: `wanted` (no `--no-color`), the stream is a terminal, and
+/// `NO_COLOR` is unset.
 pub(crate) fn color_for_stream(wanted: bool, stream_is_terminal: bool, no_color_env: bool) -> bool {
-    Ui::resolve(wanted, false, false, stream_is_terminal, no_color_env).color
+    wanted && stream_is_terminal && !no_color_env
 }
 
 /// When set, every confirmation sopsy would ask is taken as granted, as if
@@ -140,7 +141,7 @@ impl Ui {
         no_color_env: bool,
     ) -> Self {
         Self {
-            color: color && stdout_tty && !no_color_env,
+            color: color_for_stream(color, stdout_tty, no_color_env),
             verbose,
             // Interactive prompting only makes sense on a real terminal.
             interactive: interactive && stdout_tty,

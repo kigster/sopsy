@@ -37,16 +37,11 @@ enum Section {
 /// `--help`, stderr for bare `sopsy`). `--no-color` is read from argv, since
 /// help renders during parsing, before the flag is formally parsed.
 pub fn color_wanted(stream_is_terminal: bool) -> bool {
-    decide(
+    crate::ui::color_for_stream(
         !std::env::args().any(|arg| arg == "--no-color"),
         stream_is_terminal,
         crate::ui::no_color_env(),
     )
-}
-
-/// [`crate::ui::Ui`]'s color rule, applied to the help's stream.
-fn decide(wanted: bool, stream_is_terminal: bool, no_color_env: bool) -> bool {
-    crate::ui::color_for_stream(wanted, stream_is_terminal, no_color_env)
 }
 
 /// Re-case and colorize a plain clap help screen (see the module docs).
@@ -195,16 +190,6 @@ Options:
                          enabled automatically when stdout is not a TTY
       --no-color         Disable colored output
 ";
-
-    /// The help's color follows the stream it is written to (`stream_tty`),
-    /// under the same rule as the rest of the UI.
-    #[test]
-    fn color_is_decided_by_the_stream_written_to() {
-        assert!(decide(true, true, false));
-        assert!(!decide(true, false, false), "a piped stream stays plain");
-        assert!(!decide(true, true, true), "NO_COLOR keeps it plain");
-        assert!(!decide(false, true, false), "--no-color keeps it plain");
-    }
 
     #[test]
     fn headings_are_recased_even_without_color() {
