@@ -3,7 +3,8 @@
 //! `--no-color`, under `NO_COLOR`, or when stderr is not a terminal.
 //!
 //! `assert_cmd` captures stderr through a pipe, so every case here is also a
-//! non-TTY case; the TTY decision itself is unit-tested in `src/ui.rs`.
+//! non-TTY case; the TTY decision and the `--no-color` flag on a terminal are
+//! unit-tested in `src/ui/fatal.rs`.
 
 use assert_cmd::Command;
 
@@ -23,6 +24,10 @@ fn assert_plain_failure(cmd: &mut Command) {
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("✗"), "the failure glyph stays: {stderr:?}");
+    assert!(
+        stderr.contains("/no/such/file"),
+        "it failed for the expected reason: {stderr:?}"
+    );
     assert!(
         !stderr.contains("\x1b["),
         "stderr must carry no ANSI escapes: {stderr:?}"
