@@ -207,6 +207,11 @@ pub struct RunArgs {
     #[arg(long)]
     pub pristine: bool,
 
+    /// Override the detected file type of every `--file`; give it when a name
+    /// does not say the type (`-f app.encrypted --type dotenv`).
+    #[arg(long = "type", value_enum)]
+    pub file_type: Option<FileType>,
+
     /// The command and its arguments.
     #[arg(
         required = true,
