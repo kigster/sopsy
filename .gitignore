@@ -39,3 +39,4 @@ rustc-ice-*.txt
 /.vscode
 .plans/**/*.tmp
 /tmp
+/.lavish
