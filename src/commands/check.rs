@@ -19,27 +19,11 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
-
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::git;
+use crate::sops::rules::CreationRules;
 use crate::ui::Ui;
-
-/// Minimal serde view of `.sops.yaml` — we only need the `path_regex` of each
-/// creation rule to verify that encrypted files are covered (invariant 4).
-#[derive(Debug, Deserialize)]
-struct SopsConfig {
-    #[serde(default)]
-    creation_rules: Vec<CreationRule>,
-}
-
-/// A single `.sops.yaml` creation rule (only its `path_regex` is relevant here).
-#[derive(Debug, Deserialize)]
-struct CreationRule {
-    #[serde(default)]
-    path_regex: Option<String>,
-}
 
 /// Record a simple boolean invariant: print a `✔`/`✗` line and remember the
 /// failure key so the caller can fail the process with a useful summary.
@@ -117,7 +101,7 @@ pub fn run(ui: &Ui) -> Result<()> {
     } else {
         for file in &encrypted_files {
             let s = file.to_string_lossy();
-            let matched = sops_rules.iter().any(|re| regex_is_match(re, &s));
+            let matched = sops_rules.covers(&s);
             report(
                 ui,
                 matched,
@@ -231,56 +215,20 @@ fn gather_encrypted_files(
     Ok(found.into_iter().collect())
 }
 
-/// Invariant 3: load `.sops.yaml`, print its pass/fail line, and return the list
-/// of `path_regex` strings (empty when the file is missing or invalid).
-fn load_sops_rules(ui: &Ui, repo: &Path, failures: &mut Vec<String>) -> Vec<String> {
-    let sops_path = repo.join(".sops.yaml");
-    let raw = match std::fs::read_to_string(&sops_path) {
-        Ok(raw) => raw,
-        Err(_) => {
-            report(
-                ui,
-                false,
-                "",
-                ".sops.yaml is missing",
-                "sops.yaml",
-                failures,
-            );
-            return Vec::new();
-        }
-    };
-
-    match serde_yaml_ng::from_str::<SopsConfig>(&raw) {
-        Ok(cfg) if !cfg.creation_rules.is_empty() => {
+/// Invariant 3: load `.sops.yaml`, print its pass/fail line, and return its
+/// creation rules (empty when the file is missing or invalid).
+fn load_sops_rules(ui: &Ui, repo: &Path, failures: &mut Vec<String>) -> CreationRules {
+    let problem = match CreationRules::load(repo) {
+        Ok(Some(rules)) if !rules.is_empty() => {
             ui.success(".sops.yaml is valid and defines creation rules");
-            cfg.creation_rules
-                .into_iter()
-                .filter_map(|r| r.path_regex)
-                .collect()
+            return rules;
         }
-        Ok(_) => {
-            report(
-                ui,
-                false,
-                "",
-                ".sops.yaml has no creation_rules",
-                "sops.yaml",
-                failures,
-            );
-            Vec::new()
-        }
-        Err(_) => {
-            report(
-                ui,
-                false,
-                "",
-                ".sops.yaml is not valid YAML",
-                "sops.yaml",
-                failures,
-            );
-            Vec::new()
-        }
-    }
+        Ok(Some(_)) => ".sops.yaml has no creation_rules",
+        Ok(None) => ".sops.yaml is missing",
+        Err(_) => ".sops.yaml is not valid YAML",
+    };
+    report(ui, false, "", problem, "sops.yaml", failures);
+    CreationRules::default()
 }
 
 /// Invariant 5: flag tracked files that look like plaintext secrets.
@@ -354,68 +302,6 @@ fn glob_match(pat: &[char], txt: &[char]) -> bool {
     }
 }
 
-/// Report whether `pattern` matches anywhere in `text`.
-///
-/// A compact, dependency-free regex matcher (the classic Kernighan/Pike
-/// algorithm extended with `\` escapes) supporting `^`, `$`, `.`, `*`, and
-/// escaped literals (e.g. `\.`). This covers the path regexes sops creation
-/// rules use in practice (`.*`, `\.encrypted$`, `\.env\.encrypted$`) without a
-/// regex dependency.
-fn regex_is_match(pattern: &str, text: &str) -> bool {
-    let pat: Vec<char> = pattern.chars().collect();
-    let txt: Vec<char> = text.chars().collect();
-    if pat.first() == Some(&'^') {
-        return match_here(&pat[1..], &txt);
-    }
-    let mut start: &[char] = &txt;
-    loop {
-        if match_here(&pat, start) {
-            return true;
-        }
-        if start.is_empty() {
-            return false;
-        }
-        start = &start[1..];
-    }
-}
-
-/// Does `pat` match at the beginning of `txt`?
-fn match_here(pat: &[char], txt: &[char]) -> bool {
-    match pat.first() {
-        None => true,
-        Some('\\') if pat.len() >= 2 => {
-            let lit = pat[1];
-            if pat.get(2) == Some(&'*') {
-                return match_star(lit, false, &pat[3..], txt);
-            }
-            match txt.first() {
-                Some(&c) if c == lit => match_here(&pat[2..], &txt[1..]),
-                _ => false,
-            }
-        }
-        Some(&c) if pat.get(1) == Some(&'*') => match_star(c, c == '.', &pat[2..], txt),
-        Some('$') if pat.len() == 1 => txt.is_empty(),
-        Some(&c) => match txt.first() {
-            Some(&t) if c == '.' || c == t => match_here(&pat[1..], &txt[1..]),
-            _ => false,
-        },
-    }
-}
-
-/// Match zero or more of `c` (or any char when `any` is set), then `pat`.
-fn match_star(c: char, any: bool, pat: &[char], txt: &[char]) -> bool {
-    let mut rest: &[char] = txt;
-    loop {
-        if match_here(pat, rest) {
-            return true;
-        }
-        match rest.first() {
-            Some(&t) if any || t == c => rest = &rest[1..],
-            _ => return false,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,37 +325,6 @@ mod tests {
         assert!(!glob_is_match("a?c", "ac")); // too short
         assert!(!glob_is_match("a?c", "a/c")); // `?` never crosses `/`
         assert!(!glob_is_match("a?c", "abbc")); // too long
-    }
-
-    #[test]
-    fn regex_matches_sops_path_regexes() {
-        assert!(regex_is_match(".*", ".env.encrypted"));
-        assert!(regex_is_match(r"\.encrypted$", ".env.encrypted"));
-        assert!(regex_is_match(r"\.env\.encrypted$", ".env.encrypted"));
-        assert!(!regex_is_match(r"\.env\.encrypted$", "secrets.encrypted"));
-        assert!(!regex_is_match(
-            r"doesnotmatch\.encrypted$",
-            ".env.encrypted"
-        ));
-        assert!(regex_is_match("^secret", "secret.encrypted"));
-        assert!(!regex_is_match("^secret", "a-secret"));
-    }
-
-    #[test]
-    fn regex_literal_star_repeats_and_backtracks() {
-        // `b*` with a literal `b` must repeat and then match the rest.
-        assert!(regex_is_match("ab*c", "abbbc"));
-        assert!(regex_is_match("ab*c", "ac")); // zero repetitions
-        assert!(!regex_is_match("ab*c", "axc")); // cannot reach the trailing `c`
-    }
-
-    #[test]
-    fn regex_escaped_literal_star_repeats() {
-        // `\.*` is a repeated literal dot (the escaped form exercised by the
-        // `match_star` branch reached through a `\`-escape).
-        assert!(regex_is_match(r"x\.*y", "x..y"));
-        assert!(regex_is_match(r"x\.*y", "xy")); // zero dots
-        assert!(!regex_is_match(r"x\.*y", "xay"));
     }
 
     #[test]

@@ -23,6 +23,7 @@ use std::process::Command;
 
 use crate::error::{Error, Result};
 
+pub(crate) mod rules;
 pub(crate) mod suffix;
 
 /// The default name of the external binary this module drives.
