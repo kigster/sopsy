@@ -577,3 +577,48 @@ fn encrypt_into_a_repository_with_a_symlinked_sopsy_yml_is_refused() {
     );
     assert!(!dir.path().join("new.encrypted").exists());
 }
+
+/// Re-review of #98: sops reads `.sops.yaml` (its `stores:` settings) on
+/// every run, decrypting included, so every command that runs sops refuses a
+/// symlinked one before it runs sops, prompts for a key, or writes anything.
+/// The `.sops.yaml` is the one sops would find walking up from the working
+/// directory, so a run from a subdirectory is refused too.
+#[test]
+fn every_sops_command_refuses_a_symlinked_sops_yaml() {
+    let dir = fixture();
+    std::fs::rename(
+        dir.path().join(".sops.yaml"),
+        dir.path().join("shared.sops.yaml"),
+    )
+    .unwrap();
+    symlink("shared.sops.yaml", dir.path().join(".sops.yaml")).unwrap();
+    std::fs::remove_file(dir.path().join(".env")).unwrap();
+    let before = read(dir.path().join(".env.encrypted"));
+    let (link, target) = (".sops.yaml", "shared.sops.yaml");
+    for args in [
+        &["decrypt", ".env.encrypted"][..],
+        &["decrypt", ".env.encrypted", "-o", "out.env"][..],
+        &["decrypt", ".env.encrypted", "-w"][..],
+        &["edit", ".env.encrypted"][..],
+        &["set", "NEW", "1", "-f", ".env.encrypted"][..],
+        &["unset", "FOO", "-f", ".env.encrypted"][..],
+        &["run", "-f", ".env.encrypted", "--", "true"][..],
+        &["rotate-data-key", ".env.encrypted"][..],
+    ] {
+        refuses(dir.path(), args, link, target);
+    }
+    assert!(!dir.path().join("out.env").exists());
+    assert!(!dir.path().join(".env").exists());
+    assert_eq!(read(dir.path().join(".env.encrypted")), before);
+
+    let nested = dir.path().join("sub");
+    std::fs::create_dir(&nested).unwrap();
+    let out = sopsy(&nested)
+        .args(["decrypt", "../.env.encrypted"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{text}");
+    assert!(text.contains("is a symlink to"), "{text}");
+    assert!(out.stdout.is_empty(), "plaintext was printed");
+}
