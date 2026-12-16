@@ -388,6 +388,14 @@ fn follow_link(canonical_repo: &Path, link: &Path, policy: LinkPolicy) -> Option
     }
 }
 
+/// Whether one of `globs` selects the repository-relative path `rel`, as
+/// discovery would. A glob [`encrypted_glob_problem`] refuses selects nothing.
+pub(crate) fn globs_select(globs: &[String], rel: &str) -> bool {
+    globs
+        .iter()
+        .any(|glob| encrypted_glob_problem(glob).is_none() && glob_match(glob, rel))
+}
+
 /// Minimal glob matcher: `*` matches any run of characters except `/`, `?`
 /// matches a single non-`/` character, everything else is literal. This avoids
 /// a glob-crate dependency; the encrypted-artifact patterns never need `**`.
@@ -463,8 +471,8 @@ mod tests {
         assert!(glob_match("*.encrypted", "deep.encrypted"));
         assert!(glob_match(".env.encrypted", ".env.encrypted"));
         assert!(glob_match(
-            "config/*.encrypted.yaml",
-            "config/db.encrypted.yaml"
+            "config/*.yaml.encrypted",
+            "config/db.yaml.encrypted"
         ));
         // `*` must not cross a path separator.
         assert!(!glob_match("*.encrypted", "nested/deep.encrypted"));
@@ -478,7 +486,7 @@ mod tests {
         let repo = dir.path();
         std::fs::write(repo.join(".env.encrypted"), "x").unwrap();
         std::fs::create_dir(repo.join("config")).unwrap();
-        std::fs::write(repo.join("config/db.encrypted.yaml"), "x").unwrap();
+        std::fs::write(repo.join("config/db.yaml.encrypted"), "x").unwrap();
         std::fs::create_dir(repo.join("nested")).unwrap();
         std::fs::write(repo.join("nested/deep.encrypted"), "x").unwrap();
 
@@ -489,8 +497,8 @@ mod tests {
 
         // A literal directory segment followed by a wildcard.
         assert_eq!(
-            expand_glob(repo, "config/*.encrypted.yaml"),
-            vec![repo.join("config/db.encrypted.yaml")]
+            expand_glob(repo, "config/*.yaml.encrypted"),
+            vec![repo.join("config/db.yaml.encrypted")]
         );
 
         // A fully literal pattern just checks existence.
@@ -593,10 +601,10 @@ mod tests {
     #[test]
     fn a_symlinked_directory_outside_the_repo_is_not_entered() {
         let (_dir, repo, outside) = repo_and_outside();
-        std::fs::write(outside.join("db.encrypted.yaml"), "k: ENC[z]\n").unwrap();
+        std::fs::write(outside.join("db.yaml.encrypted"), "k: ENC[z]\n").unwrap();
         std::os::unix::fs::symlink(&outside, repo.join("config")).unwrap();
 
-        for pattern in ["config/*.encrypted.yaml", "*/db.encrypted.yaml"] {
+        for pattern in ["config/*.yaml.encrypted", "*/db.yaml.encrypted"] {
             let policy = LinkPolicy::RepoOnly;
             assert!(
                 found(&repo, &[pattern], policy).is_empty(),
@@ -635,22 +643,22 @@ mod tests {
     fn a_symlinked_directory_inside_the_repo_is_entered() {
         let (_dir, repo, _outside) = repo_and_outside();
         std::fs::create_dir(repo.join("shared")).unwrap();
-        std::fs::write(repo.join("shared/db.encrypted.yaml"), "k: ENC[x]\n").unwrap();
-        std::fs::write(repo.join("shared/new.encrypted.yaml"), "k: ENC[y]\n").unwrap();
-        track(&repo, &["shared/db.encrypted.yaml"]);
+        std::fs::write(repo.join("shared/db.yaml.encrypted"), "k: ENC[x]\n").unwrap();
+        std::fs::write(repo.join("shared/new.yaml.encrypted"), "k: ENC[y]\n").unwrap();
+        track(&repo, &["shared/db.yaml.encrypted"]);
         std::os::unix::fs::symlink("shared", repo.join("config")).unwrap();
 
         let policy = LinkPolicy::RepoOnly;
-        let pattern = "config/*.encrypted.yaml";
+        let pattern = "config/*.yaml.encrypted";
         assert_eq!(
             found(&repo, &[pattern], policy),
-            vec![repo.join("shared/db.encrypted.yaml")]
+            vec![repo.join("shared/db.yaml.encrypted")]
         );
         assert_eq!(
             skips(&repo, &[pattern], policy),
             vec![(
-                repo.join("config/new.encrypted.yaml"),
-                SkipReason::UntrackedSymlinkTarget(repo.join("shared/new.encrypted.yaml"))
+                repo.join("config/new.yaml.encrypted"),
+                SkipReason::UntrackedSymlinkTarget(repo.join("shared/new.yaml.encrypted"))
             )]
         );
     }
@@ -816,13 +824,13 @@ mod tests {
         std::fs::write(repo.join("plain.env"), "A=b\n").unwrap();
         std::fs::write(repo.join(".sops.yaml"), "ENC[ignored]\n").unwrap();
         std::fs::create_dir(repo.join("config")).unwrap();
-        std::fs::write(repo.join("config/db.encrypted.yaml"), "k: ENC[z]\n").unwrap();
+        std::fs::write(repo.join("config/db.yaml.encrypted"), "k: ENC[z]\n").unwrap();
         // A `*.encrypted` file with no ENC marker must be excluded.
         std::fs::write(repo.join("decoy.encrypted"), "not really encrypted\n").unwrap();
 
         let globs = vec![
             "*.encrypted".to_string(),
-            "config/*.encrypted.yaml".to_string(),
+            "config/*.yaml.encrypted".to_string(),
         ];
         let found = collect_encrypted_files(repo, &globs, LinkPolicy::RepoOnly).unwrap();
         assert_eq!(
@@ -830,7 +838,7 @@ mod tests {
             vec![
                 repo.join(".env.encrypted"),
                 repo.join(".env.example.encrypted"),
-                repo.join("config/db.encrypted.yaml"),
+                repo.join("config/db.yaml.encrypted"),
             ],
             "all ENC artifacts matching the globs; plain/.sops.yaml/decoy excluded"
         );
