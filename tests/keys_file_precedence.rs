@@ -111,7 +111,7 @@ fn a_user_sops_age_key_leaves_the_inherited_key_file_alone() {
     let mut cmd = decrypt(dir.path());
     cmd.env("SOPSY_KEYS_FILE", &ours)
         .env("SOPS_AGE_KEY_FILE", &inherited)
-        .env("SOPS_AGE_KEY", "AGE-SECRET-KEY-1PLACEHOLDER");
+        .env("SOPS_AGE_KEY", "dummy");
     assert_eq!(
         child_key_file(&mut cmd),
         format!("KEYFILE={}", inherited.display())
