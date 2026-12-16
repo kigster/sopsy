@@ -52,7 +52,10 @@ fn write_sops_config(dir: &Path, public_key: &str) {
     std::fs::write(dir.join(".sops.yaml"), config).unwrap();
 }
 
+/// `#[serial]`: the fake-sops tests point `SOPSY_SOPS_BIN` at a temp file that
+/// is deleted when they finish, so this must not run alongside them.
 #[test]
+#[serial]
 fn ensure_available_succeeds_when_sops_present() {
     sops::ensure_available().unwrap();
 }
