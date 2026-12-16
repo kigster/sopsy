@@ -1119,6 +1119,27 @@ mod tests {
         );
     }
 
+    /// Review of #35: `globs_select` reads a glob as discovery expands it,
+    /// ignoring empty segments, so `encrypt -o` agrees with discovery.
+    #[test]
+    fn globs_select_ignores_empty_segments_like_discovery() {
+        for glob in [
+            "config//*.encrypted",
+            "config/*.encrypted/",
+            "/config/*.encrypted",
+        ] {
+            assert_eq!(
+                globs_select(&[glob.to_string()], "config/app.yaml.encrypted"),
+                encrypted_glob_problem(glob).is_none(),
+                "{glob}"
+            );
+        }
+        assert!(globs_select(
+            &["config//*.encrypted".to_string()],
+            "config/app.yaml.encrypted"
+        ));
+    }
+
     /// Review of #40: a tracked, rule-covered file missing from the working
     /// tree (sparse checkout, or deleted) cannot be re-keyed; discovery warns,
     /// which `RequireYes` turns into a refusal.
