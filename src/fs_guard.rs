@@ -103,11 +103,65 @@ fn open_without_following(path: &Path, private: bool, fix: SymlinkFix) -> Result
     }
     #[cfg(not(unix))]
     let _ = private;
+    #[cfg(all(test, unix))]
+    race::before_open(path);
     options.open(path).or_else(|err| {
         // `O_NOFOLLOW` fails with `ELOOP` on a link: name it properly.
         refuse_one(path, fix)?;
         Err(err.into())
     })
+}
+
+/// A test-only seam between a write site's own checks and the open, where a
+/// racing process would swap in a link. Tests use it to pin that every write
+/// site opens through [`open_without_following`]: a site that writes another
+/// way never reaches the seam.
+#[cfg(all(test, unix))]
+pub(crate) mod race {
+    use std::cell::{Cell, RefCell};
+    use std::path::{Path, PathBuf};
+    use std::rc::Rc;
+
+    type Hook = Box<dyn FnMut(&Path)>;
+
+    thread_local! {
+        static BEFORE_OPEN: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    /// Called by [`super::open_without_following`] right before it opens
+    /// `path`.
+    pub(super) fn before_open(path: &Path) {
+        BEFORE_OPEN.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().as_mut() {
+                hook(path);
+            }
+        });
+    }
+
+    /// Run `body`, and the first time it opens `target` through `fs_guard`,
+    /// replace `target` with a symlink to `victim` just before the open.
+    /// Returns what `body` returned and whether the swap happened.
+    pub(crate) fn swap_in_link<T>(
+        target: &Path,
+        victim: &Path,
+        body: impl FnOnce() -> T,
+    ) -> (T, bool) {
+        let swapped = Rc::new(Cell::new(false));
+        let (target, victim): (PathBuf, PathBuf) = (target.to_path_buf(), victim.to_path_buf());
+        let seen = Rc::clone(&swapped);
+        BEFORE_OPEN.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |path: &Path| {
+                if path == target && !seen.get() {
+                    let _ = std::fs::remove_file(path);
+                    std::os::unix::fs::symlink(&victim, path).unwrap();
+                    seen.set(true);
+                }
+            }));
+        });
+        let result = body();
+        BEFORE_OPEN.with(|hook| *hook.borrow_mut() = None);
+        (result, swapped.get())
+    }
 }
 
 /// Owner read and write only.
