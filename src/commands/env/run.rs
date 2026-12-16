@@ -11,6 +11,7 @@ use std::process::Command;
 use serde_yaml_ng::Value;
 
 use super::blocked::check_variables;
+use super::entries::top_level_entries;
 use super::{encrypted_file_type, program};
 use crate::cli::RunArgs;
 use crate::commands::keys::prompt_for_yubikey_if_needed;
@@ -145,31 +146,28 @@ fn start_error(name: &str, err: std::io::Error, pristine: bool) -> Error {
 /// The top-level values of a decrypted file, as environment variables.
 /// Strings pass through unchanged, numbers and booleans become their text, and
 /// `null` becomes empty. A nested map or list has no environment form, so it
-/// is an error naming the key. Names go through [`env_name`].
+/// is an error naming the key. Names go through [`env_name`]. A name set more
+/// than once takes its last value, as when a shell sources a dotenv file.
 fn parse_variables(json: &str, file: &str) -> Result<Vec<(String, String)>> {
-    let value: Value = serde_yaml_ng::from_str(json)
+    let entries = top_level_entries(json)
         .map_err(|e| Error::Validation(format!("could not read decrypted {file}: {e}")))?;
-    let Value::Mapping(map) = value else {
-        return Err(Error::Validation(format!(
-            "{file} does not decrypt to a map of names to values"
-        )));
-    };
-    map.into_iter()
-        .map(|(key, value)| {
-            let key = match key {
-                Value::String(key) => key,
-                other => scalar(&other).unwrap_or_default(),
-            };
-            let key = env_name(&key, file)?;
-            let value = scalar(&value).ok_or_else(|| {
-                Error::Validation(format!(
-                    "`{key}` in {file} is a nested value; `sopsy run` passes only \
-                     top-level names and values"
-                ))
-            })?;
-            Ok((key, value))
-        })
-        .collect()
+    let mut vars: Vec<(String, String)> = Vec::with_capacity(entries.len());
+    for (key, value) in entries {
+        let key = match key {
+            Value::String(key) => key,
+            other => scalar(&other).unwrap_or_default(),
+        };
+        let key = env_name(&key, file)?;
+        let value = scalar(&value).ok_or_else(|| {
+            Error::Validation(format!(
+                "`{key}` in {file} is a nested value; `sopsy run` passes only \
+                 top-level names and values"
+            ))
+        })?;
+        vars.retain(|(k, _)| *k != key);
+        vars.push((key, value));
+    }
+    Ok(vars)
 }
 
 /// The environment variable a decrypted `key` sets. A leading `export `
@@ -248,6 +246,15 @@ mod tests {
                 "{key:?}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn a_repeated_name_takes_its_last_value() {
+        let json = r#"{"FOO": "first", "export TOKEN": "old", "FOO": "second", "TOKEN": "new"}"#;
+        assert_eq!(
+            parse_variables(json, "f").unwrap(),
+            pairs(&[("FOO", "second"), ("TOKEN", "new")])
+        );
     }
 
     #[test]
