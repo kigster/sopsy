@@ -715,3 +715,125 @@ fn a_symlinked_sops_yaml_inside_a_repository_is_still_refused() {
         "shared.sops.yaml",
     );
 }
+
+/// Move `dir`'s `.sops.yaml` to `shared.sops.yaml` and link it back.
+fn link_sops_yaml(dir: &Path) {
+    std::fs::rename(dir.join(".sops.yaml"), dir.join("shared.sops.yaml")).unwrap();
+    symlink("shared.sops.yaml", dir.join(".sops.yaml")).unwrap();
+}
+
+/// Run `sopsy decrypt <file>` in `dir` with the key at `key`, and assert it
+/// refused a symlinked `.sops.yaml` without printing any plaintext.
+fn refuses_linked_config(dir: &Path, key: &Path, file: &str) {
+    let out = sopsy(dir)
+        .env("SOPSY_KEYS_FILE", key)
+        .args(["decrypt", file])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{text}");
+    assert!(text.contains(".sops.yaml` is a symlink to"), "{text}");
+    assert!(out.stdout.is_empty(), "plaintext was printed");
+}
+
+/// Review of #101: a symlinked `.sops.yaml` committed in an outer repository
+/// is refused from a repository cloned inside it, which has none of its own.
+#[test]
+fn a_linked_sops_yaml_in_an_outer_repository_is_refused_from_a_nested_one() {
+    let dir = fixture();
+    link_sops_yaml(dir.path());
+    let inner = dir.path().join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    git(&inner, &["init", "-q"]);
+    std::fs::copy(
+        dir.path().join(".env.encrypted"),
+        inner.join("x.env.encrypted"),
+    )
+    .unwrap();
+    let key = dir.path().join("key.txt");
+    refuses_linked_config(&inner, &key, "x.env.encrypted");
+    refuses_linked_config(dir.path(), &key, "inner/x.env.encrypted");
+}
+
+/// Review of #101: the same from a real submodule of that outer repository.
+#[test]
+fn a_linked_sops_yaml_in_a_superproject_is_refused_from_a_submodule() {
+    let dir = fixture();
+    link_sops_yaml(dir.path());
+    let library = TempDir::new().unwrap();
+    git(library.path(), &["init", "-q"]);
+    std::fs::copy(
+        dir.path().join(".env.encrypted"),
+        library.path().join("x.env.encrypted"),
+    )
+    .unwrap();
+    git(library.path(), &["add", "x.env.encrypted"]);
+    git(
+        library.path(),
+        &[
+            "-c",
+            "user.name=Sopsy Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "library",
+        ],
+    );
+    let source = library.path().to_string_lossy().into_owned();
+    git(
+        dir.path(),
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &source,
+            "vendor/lib",
+        ],
+    );
+    let submodule = dir.path().join("vendor/lib");
+    assert!(submodule.join(".git").is_file(), "not a submodule checkout");
+    refuses_linked_config(&submodule, &dir.path().join("key.txt"), "x.env.encrypted");
+}
+
+/// Review of #101: a repository git cannot read is a repository. A `.git`
+/// file pointing nowhere makes git say "not a git repository", and the link
+/// beside it is still refused.
+#[test]
+fn a_linked_sops_yaml_in_a_broken_repository_is_refused() {
+    let dir = fixture();
+    link_sops_yaml(dir.path());
+    std::fs::remove_dir_all(dir.path().join(".git")).unwrap();
+    std::fs::write(dir.path().join(".git"), "gitdir: /nonexistent\n").unwrap();
+    refuses_linked_config(dir.path(), &dir.path().join("key.txt"), ".env.encrypted");
+}
+
+/// Review of #101: when git fails for another reason than "not a git
+/// repository", sopsy cannot tell where the link lies, so it refuses it.
+#[test]
+fn a_linked_sops_yaml_is_refused_when_git_fails() {
+    let dir = fixture();
+    link_sops_yaml(dir.path());
+    let fakes = TempDir::new().unwrap();
+    let fake = support::fake_git(
+        fakes.path(),
+        "fatal: detected dubious ownership in repository at '/elsewhere'",
+    );
+    let out = sopsy(dir.path())
+        .env("SOPSY_GIT_BIN", &fake)
+        .args(["decrypt", ".env.encrypted"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{text}");
+    assert!(
+        text.contains(&refusal(".sops.yaml", "shared.sops.yaml")),
+        "{text}"
+    );
+    assert!(out.stdout.is_empty(), "plaintext was printed");
+}
