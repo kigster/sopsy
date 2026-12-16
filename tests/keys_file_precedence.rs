@@ -11,14 +11,16 @@ use assert_cmd::Command;
 use assert_fs::TempDir;
 
 /// A fake `sops` that calls every file encrypted (`filestatus`, which sopsy
-/// asks before decrypting) and otherwise reports the identity file it was given.
+/// asks before decrypting) and otherwise reports the identity file and the
+/// literal key it was given, one per line.
 fn fake_sops(dir: &Path) -> PathBuf {
     let fake = dir.join("fake-sops");
     std::fs::write(
         &fake,
         "#!/bin/sh\n\
          if [ \"$1\" = filestatus ]; then echo '{\"encrypted\":true}'; exit 0; fi\n\
-         printf 'KEYFILE=%s\\n' \"${SOPS_AGE_KEY_FILE-<unset>}\"\n",
+         printf 'KEYFILE=%s\\n' \"${SOPS_AGE_KEY_FILE-<unset>}\"\n\
+         printf 'AGEKEY=%s\\n' \"${SOPS_AGE_KEY-<unset>}\"\n",
     )
     .unwrap();
     #[cfg(unix)]
@@ -52,7 +54,8 @@ fn key_file(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
-fn child_key_file(cmd: &mut Command) -> String {
+/// Both lines the fake sops prints: `KEYFILE=…` and `AGEKEY=…`.
+fn child_env(cmd: &mut Command) -> String {
     let out = cmd.output().unwrap();
     assert!(
         out.status.success(),
@@ -60,6 +63,15 @@ fn child_key_file(cmd: &mut Command) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// The `KEYFILE=…` line only.
+fn child_key_file(cmd: &mut Command) -> String {
+    child_env(cmd)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string()
 }
 
 #[test]
@@ -119,4 +131,33 @@ fn a_user_sops_age_key_leaves_the_inherited_key_file_alone() {
         child_key_file(&mut cmd),
         format!("KEYFILE={}", inherited.display())
     );
+}
+
+/// A keyring-only setup: `SOPSY_KEYS_FILE` does not exist, but its keychain
+/// index names a key the (fake) OS keyring holds. sops gets that key through
+/// `SOPS_AGE_KEY`, and the inherited `SOPS_AGE_KEY_FILE` is removed.
+#[cfg(unix)]
+#[test]
+fn a_keyring_only_setup_drops_the_inherited_key_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new().unwrap();
+    let inherited = key_file(dir.path(), "b.txt");
+    std::fs::write(
+        dir.path().join("sopsy-keychain.txt"),
+        "# sopsy: test\nage1keyringonlypublickey\n",
+    )
+    .unwrap();
+    let keyring = dir.path().join("fake-keyring");
+    std::fs::write(
+        &keyring,
+        "#!/bin/sh\ncase \"$1\" in find-generic-password|lookup) echo dummy;; esac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&keyring, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut cmd = decrypt(dir.path());
+    cmd.env("SOPSY_KEYS_FILE", dir.path().join("missing.txt"))
+        .env("SOPS_AGE_KEY_FILE", &inherited)
+        .env("SOPSY_KEYCHAIN_BIN", &keyring);
+    assert_eq!(child_env(&mut cmd), "KEYFILE=<unset>\nAGEKEY=dummy");
 }
