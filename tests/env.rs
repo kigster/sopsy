@@ -502,3 +502,28 @@ fn run_type_overrides_the_detected_type() {
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "bar");
 }
+
+/// An empty pipe is a mistake (a variable that was never set, a closed
+/// stdin), not a request for an empty value: `set` refuses it and leaves the
+/// file alone. An empty value given on the command line is still stored.
+#[test]
+fn set_refuses_empty_stdin_but_stores_an_explicit_empty_value() {
+    let dir = fixture();
+    let before = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
+    for input in ["", "\n", "\r\n"] {
+        sopsy(dir.path())
+            .args(["set", "TOKEN"])
+            .write_stdin(input)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("no value for TOKEN on stdin"));
+    }
+    let after = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
+    assert_eq!(before, after, "the ciphertext changed");
+
+    sopsy(dir.path())
+        .args(["set", "TOKEN", ""])
+        .assert()
+        .success();
+    assert_eq!(run_echo(dir.path(), "[${TOKEN-unset}]"), "[]");
+}
