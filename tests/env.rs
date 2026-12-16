@@ -178,6 +178,57 @@ fn set_and_unset_change_one_value() {
     assert!(!raw.contains("sEcReT"), "values stay encrypted:\n{raw}");
 }
 
+/// `sopsy <args>` run on a pseudo-terminal through `script(1)`, so its stdin is
+/// a terminal. `None` where `script` is missing. A sopsy that wrongly reads
+/// the terminal gets end-of-file (BSD `script`) or is killed by the timeout.
+#[cfg(unix)]
+fn sopsy_on_a_terminal(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
+    let bin = assert_cmd::cargo::cargo_bin("sopsy");
+    let mut line = vec![bin.display().to_string()];
+    line.extend(args.iter().map(|a| a.to_string()));
+    let mut cmd = Command::new("script");
+    if cfg!(target_os = "linux") {
+        cmd.args(["-qec", &line.join(" "), "/dev/null"]);
+    } else {
+        cmd.args(["-q", "/dev/null"]).args(&line);
+    }
+    let out = cmd
+        .current_dir(dir)
+        .env("SOPSY_KEYS_FILE", dir.join("key.txt"))
+        .env_remove("SOPS_AGE_KEY")
+        .env_remove("SOPS_AGE_KEY_FILE")
+        .timeout(std::time::Duration::from_secs(20))
+        .output();
+    match out {
+        Ok(out) => Some(out),
+        Err(err) if err.to_string().contains("No such file") => None,
+        Err(err) => panic!("{err}"),
+    }
+}
+
+/// Without a value, `set -y` on a terminal fails at once instead of waiting
+/// for input nobody will type, and the file is left alone.
+#[cfg(unix)]
+#[test]
+fn set_without_a_value_fails_fast_when_prompts_are_off_and_stdin_is_a_terminal() {
+    for flag in ["-y", "--non-interactive"] {
+        let dir = fixture();
+        let before = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
+        let Some(out) = sopsy_on_a_terminal(dir.path(), &[flag, "set", "API_KEY"]) else {
+            eprintln!("skipped: `script` is not installed");
+            return;
+        };
+        let text = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(
+            text.contains("interactive input required"),
+            "{flag}: expected a NonInteractive error, got:\n{text}"
+        );
+        let after = std::fs::read_to_string(dir.path().join(".env.encrypted")).unwrap();
+        assert_eq!(before, after, "{flag}: the file changed");
+    }
+}
+
 #[test]
 fn rotate_data_key_reencrypts_and_still_decrypts() {
     let dir = fixture();
