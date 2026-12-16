@@ -58,10 +58,15 @@ Issue #95.
   - an `-o`/`-w` destination, so no plaintext or ciphertext and no backup lands through a link;
   - the repository's own files: `.sopsy.yml`, `.sopsy.sha`, `.sops.yaml`, and the `.gitignore` sopsy edits (`init` checks them all before it generates a key);
   - every encrypted file discovery meets, tracked or not, and every symlinked directory a glob names.
-- `recipient add/remove/rotate`, `approve`, the break-glass and CI ceremonies and `rotate-data-key` refuse before changing anything. `check` fails such a file as `symlinked-encrypted`.
+- The error says what to do: "use `X` itself" for an argument or destination, "replace the link with the file it points at" for a file sopsy finds by name, and "remove the link" when the link leads to nothing. Several links are one error, one line each.
+- A symlink refusal is never downgraded to a warning, a default or a fallback, and `-y` does not accept it.
+- `recipient add/remove/rotate`, `approve`, the break-glass and CI ceremonies and `rotate-data-key` refuse before changing anything. A symlinked `.sops.yaml` met while following the creation rules is a refusal too.
+- `check` fails, as `symlinked-encrypted`, every link re-keying would refuse, in the same words.
+- A wildcard directory segment (`*/app.encrypted`) refuses a symlinked directory only when the rest of the glob selects something through it, so an unrelated `node_modules` or `vendor` link never blocks re-keying. A literal segment naming a linked directory is always refused.
+- Destinations are opened with `O_NOFOLLOW` and narrowed to 0600 through the open descriptor, so a link swapped in after the check is refused, not written through. `decrypt` refuses a symlinked `.gitignore` before any backup it might edit it for.
 - A link's target is re-keyed only when a glob or creation rule selects it as a real file in its own right. A file has one set of recipients, decided by its own path.
 - Only the last component of a path is checked: a real file reached through a linked directory outside the repository (macOS `/var`, a linked home) is a real file. `encrypt -o` through a linked directory inside the repository warns, since discovery refuses that link.
 - Hard links are real files: commands accept them, and discovery skips a file with more than one link, with a note.
 - The per-user age keys file outside the repository may be a symlink: dotfile managers link it, and it holds only non-secret hardware handles.
-- One helper enforces the rule: `fs_guard::require_real_file`.
+- One module enforces the rule: `fs_guard` (`require_real_file`, `require_real_repo_file`, `create_real_file`).
 - Pinned by `tests/real_files.rs` and by `a_tracked_symlinked_encrypted_file_makes_recipient_add_refuse_and_check_fail` in `tests/recipient.rs`.
