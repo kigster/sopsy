@@ -17,52 +17,76 @@ fn expand_glob(repo: &Path, pattern: &str) -> Vec<PathBuf> {
 /// There is no `**`, and `*` never crosses `/`, so the work is bounded to the
 /// directories the pattern actually names — no recursive descent.
 ///
-/// A segment that is a symbolic link, to a file or a directory, is never
-/// crossed: it is recorded in `links` and neither returned nor listed.
-/// Callers have already refused `..` and `.` segments, so nothing leaves
-/// `repo`.
+/// No symbolic link is ever returned. Which ones are recorded in `links`, as
+/// refusals, depends on how the pattern reaches them:
+///
+/// - a link the last segment selects, or a symlinked directory a literal
+///   segment names, always: the glob names it;
+/// - a symlinked directory a wildcard segment matches only when the rest of
+///   the pattern, listed through it, selects something there. An unrelated
+///   `node_modules` or `vendor` link that holds nothing the glob selects is
+///   ignored, so it cannot block re-keying.
+///
+/// Listing through such a link reads directory names only and stays bounded
+/// by the pattern; nothing found there is returned. Callers have already
+/// refused `..` and `.` segments, so nothing leaves `repo`.
 pub(super) fn expand_glob_into(
     repo: &Path,
     pattern: &str,
     links: &mut Vec<PathBuf>,
 ) -> Vec<PathBuf> {
-    let mut current = vec![repo.to_path_buf()];
-    for segment in pattern.split('/').filter(|s| !s.is_empty()) {
+    let segments: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
+    // Each path, and the wildcard-matched symlinked directory it was reached
+    // through, if any.
+    let mut current: Vec<(PathBuf, Option<PathBuf>)> = vec![(repo.to_path_buf(), None)];
+    for (index, segment) in segments.iter().enumerate() {
+        let last = index + 1 == segments.len();
         let mut next = Vec::new();
-        let mut keep = |path: PathBuf, is_link: bool| {
-            if is_link {
-                links.push(path);
-            } else {
-                next.push(path);
-            }
-        };
-        if segment.contains(['*', '?']) {
-            for dir in &current {
-                let Ok(entries) = std::fs::read_dir(dir) else {
-                    continue;
-                };
-                for entry in entries.flatten() {
-                    let name = entry.file_name();
-                    if !glob_match(segment, &name.to_string_lossy()) {
-                        continue;
-                    }
-                    // `DirEntry::file_type` does not follow symlinks.
-                    if let Ok(kind) = entry.file_type() {
-                        keep(dir.join(&name), kind.is_symlink());
-                    }
-                }
-            }
-        } else {
-            for dir in &current {
-                let candidate = dir.join(segment);
-                if let Ok(meta) = std::fs::symlink_metadata(&candidate) {
-                    keep(candidate, meta.file_type().is_symlink());
+        let wildcard = segment.contains(['*', '?']);
+        for (dir, via) in &current {
+            for (path, is_link) in matches(dir, segment, wildcard) {
+                match via {
+                    Some(_) => next.push((path, via.clone())),
+                    None if !is_link => next.push((path, None)),
+                    None if wildcard && !last => next.push((path.clone(), Some(path))),
+                    None => links.push(path),
                 }
             }
         }
         current = next;
     }
-    current
+    let mut found = Vec::new();
+    for (path, via) in current {
+        match via {
+            Some(link) => links.push(link),
+            None => found.push(path),
+        }
+    }
+    found
+}
+
+/// The entries of `dir` that `segment` selects, each with whether it is a
+/// symbolic link: a listing for a `wildcard` segment, one join otherwise.
+fn matches(dir: &Path, segment: &str, wildcard: bool) -> Vec<(PathBuf, bool)> {
+    if !wildcard {
+        let candidate = dir.join(segment);
+        return match std::fs::symlink_metadata(&candidate) {
+            Ok(meta) => vec![(candidate, meta.file_type().is_symlink())],
+            Err(_) => Vec::new(),
+        };
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| glob_match(segment, &entry.file_name().to_string_lossy()))
+        // `DirEntry::file_type` does not follow symlinks.
+        .filter_map(|entry| {
+            let is_link = entry.file_type().ok()?.is_symlink();
+            Some((dir.join(entry.file_name()), is_link))
+        })
+        .collect()
 }
 
 /// Whether one of `globs` selects the repository-relative path `rel`, as

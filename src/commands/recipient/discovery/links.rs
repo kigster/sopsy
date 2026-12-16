@@ -149,6 +149,28 @@ mod tests {
         );
     }
 
+    /// Review of #98: a wildcard ignores a symlinked directory that holds
+    /// nothing the rest of the glob selects, and never returns what it holds.
+    #[cfg(unix)]
+    #[test]
+    fn a_wildcard_ignores_a_symlinked_directory_it_selects_nothing_in() {
+        let (_dir, repo, outside) = repo_and_outside();
+        std::fs::write(outside.join("index.js"), "x\n").unwrap();
+        std::os::unix::fs::symlink(&outside, repo.join("node_modules")).unwrap();
+        std::fs::create_dir(repo.join("app")).unwrap();
+        std::fs::write(repo.join("app/db.yaml.encrypted"), "k: ENC[x]\n").unwrap();
+        assert!(links(&repo, &["*/db.yaml.encrypted"]).is_empty());
+        assert_eq!(
+            found(&repo, &["*/db.yaml.encrypted"]),
+            vec![repo.join("app/db.yaml.encrypted")]
+        );
+        // A literal segment naming the link is still refused.
+        assert_eq!(
+            links(&repo, &["node_modules/*.encrypted"]),
+            vec![repo.join("node_modules")]
+        );
+    }
+
     /// A dangling symlink is a symlink too.
     #[cfg(unix)]
     #[test]
