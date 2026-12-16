@@ -105,3 +105,46 @@ fn plugin_commands_pass_arguments_through() {
             .stderr(predicate::str::contains("see the plugin's output above"));
     }
 }
+
+// ----------------------------------------------------------------------------
+// `--force` is gone: each flag names the action it allows
+// ----------------------------------------------------------------------------
+
+#[test]
+fn force_is_rejected_by_every_command_that_once_had_it() {
+    let commands: [&[&str]; 5] = [
+        &["recipient", "break-glass"],
+        &["recipient", "ci"],
+        &["init"],
+        &["approve"],
+        &["approve", "bob"],
+    ];
+    for command in commands {
+        sopsy()
+            .args(command)
+            .arg("--force")
+            .assert()
+            .failure()
+            .code(2)
+            .stderr(predicate::str::contains("unexpected argument '--force'"));
+    }
+}
+
+#[test]
+fn renamed_flags_appear_in_help() {
+    for (command, flag) in [
+        (&["recipient", "break-glass"][..], "--overwrite"),
+        (&["recipient", "ci"][..], "--overwrite"),
+        (&["init"][..], "--overwrite"),
+        (&["init"][..], "--allow-ancestor-repo"),
+        (&["approve"][..], "--allow-expired"),
+    ] {
+        sopsy()
+            .args(command)
+            .arg("--help")
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(flag))
+            .stdout(predicate::str::contains("--force").not());
+    }
+}
