@@ -68,9 +68,37 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 
 ______________________________________________________________________
 
+## Table of Contents
+
+- [What it is](#what-it-is)
+- [Philosophy](#philosophy)
+- [Features](#features)
+- [Demo](#demo)
+- [Encryption & Team Onboarding Flow](#encryption--team-onboarding-flow)
+- [Prerequisites](#prerequisites)
+- [Install](#install)
+- [Quick Start](#quick-start)
+- [Screenshot](#screenshot)
+- [Architecture](#architecture)
+- [How encryption flows](#how-encryption-flows)
+- [How sopsy picks a key store](#how-sopsy-picks-a-key-store)
+- [Team scenarios](#team-scenarios)
+- [The Secure Enclave security model](#the-secure-enclave-security-model)
+- [YubiKey keys](#yubikey-keys)
+- [Keychain keys](#keychain-keys)
+- [Plaintext key file](#plaintext-key-file)
+- [Break-glass keys](#break-glass-keys)
+- [Files sopsy manages](#files-sopsy-manages)
+- [Why sopsy works on real files only](#why-sopsy-works-on-real-files-only)
+- [Command Reference](#command-reference)
+- [Using sopsy in CI](#using-sopsy-in-ci)
+- [Environment variables](#environment-variables)
+- [Scope and roadmap](#scope-and-roadmap)
+- [Further reading](#further-reading)
+
 ## What it is
 
-`sopsy` is a small, fast, colorful Rust CLI that makes it delightful to keep encrypted secrets in Git. It bootstraps a repository in minutes, generates hardware-backed identities in the macOS **Secure Enclave** or on a **YubiKey** (macOS and Linux), manages the team's recipients, and ships a CI gate that fails the build the moment a plaintext secret sneaks in.
+`sopsy` is a small, fast, colorful Rust CLI that makes it delightful to keep encrypted secrets in Git. It bootstraps a repository in minutes, generates hardware-backed identities in the macOS **Secure Enclave** or on a **YubiKey** (macOS and Linux), manages the team's recipients, and ships a CI gate that fails the build when a plaintext secret file, such as `.env`, is tracked.
 
 > [!NOTE]
 >
