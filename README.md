@@ -1259,7 +1259,7 @@ Change one value in an encrypted file without opening an editor. The value reach
 | Argument / Flag | Description |
 | --- | --- |
 | `KEY` | A top-level name (`API_KEY`), or a full sops path for nested files (`'["db"]["password"]'`). A key that starts with `[` is passed to sops as a path, unchecked. |
-| `[VALUE]` | `set` only. Omit it to be asked with hidden input, or, without a terminal, to read it from stdin. A value typed on the command line lands in your shell history. |
+| `[VALUE]` | `set` only. Omit it to be asked with hidden input, or, without a terminal, to read it from stdin. With prompts off (`-y`) and stdin still a terminal, `set` fails at once rather than wait for input; pipe the value in (`printf %s "$TOKEN" \| sopsy -y set API_KEY`). A value typed on the command line lands in your shell history. |
 | `-f, --file <FILE>` | The encrypted file. Default `.env.encrypted`. |
 | `--type <TYPE>` | Override the detected file type. |
 

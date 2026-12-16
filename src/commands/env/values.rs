@@ -1,6 +1,7 @@
 //! `sopsy set` / `sopsy unset`: change one value in an encrypted file through
 //! `sops set --value-stdin` / `sops unset`.
 
+use std::io::IsTerminal;
 use std::path::Path;
 
 use super::encrypted_file_type;
@@ -17,8 +18,16 @@ pub fn set(ui: &Ui, args: &SetArgs) -> Result<()> {
     let file_type = editable_file_type(&args.file, args.file_type)?;
     let value = match &args.value {
         Some(value) => value.clone(),
-        None if ui.is_interactive() => ui.secret(&format!("Value for {}:", args.key), "VALUE")?,
-        None => read_stdin_value()?,
+        None => match missing_value_source(ui.is_interactive(), std::io::stdin().is_terminal()) {
+            ValueSource::Prompt => ui.secret(&format!("Value for {}:", args.key), "VALUE")?,
+            ValueSource::Stdin => read_stdin_value()?,
+            ValueSource::Refuse => {
+                return Err(Error::NonInteractive {
+                    prompt: format!("the value of {}", args.key),
+                    flag: "VALUE, or pipe it on stdin".into(),
+                });
+            }
+        },
     };
     prompt_for_yubikey_if_needed(ui)?;
     sops::set_value(
@@ -55,6 +64,26 @@ fn editable_file_type(file: &Path, explicit: Option<FileType>) -> Result<FileTyp
         )));
     }
     Ok(file_type)
+}
+
+/// Where `set` gets a value missing from the command line.
+#[derive(Debug, PartialEq, Eq)]
+enum ValueSource {
+    /// Ask for it, hidden.
+    Prompt,
+    /// Read it from a pipe or a file.
+    Stdin,
+    /// Prompts are off and stdin is a terminal: reading it would wait for
+    /// input nobody types (and echo a secret), so fail instead.
+    Refuse,
+}
+
+fn missing_value_source(interactive: bool, stdin_is_terminal: bool) -> ValueSource {
+    match (interactive, stdin_is_terminal) {
+        (true, _) => ValueSource::Prompt,
+        (false, false) => ValueSource::Stdin,
+        (false, true) => ValueSource::Refuse,
+    }
 }
 
 fn read_stdin_value() -> Result<String> {
@@ -118,6 +147,13 @@ mod tests {
         assert_eq!(json_string("plain"), r#""plain""#);
         assert_eq!(json_string("a\"b\\c\nd\r\te"), r#""a\"b\\c\nd\r\te""#);
         assert_eq!(json_string("\u{1}"), r#""\u0001""#);
+    }
+
+    #[test]
+    fn a_missing_value_is_asked_for_piped_or_refused() {
+        assert_eq!(missing_value_source(true, true), ValueSource::Prompt);
+        assert_eq!(missing_value_source(false, false), ValueSource::Stdin);
+        assert_eq!(missing_value_source(false, true), ValueSource::Refuse);
     }
 
     #[test]
