@@ -3,24 +3,12 @@
 
 use std::path::{Path, PathBuf};
 
-use super::links::{Candidate, step};
-use super::{LinkPolicy, Skipped};
 use crate::config::encrypted_glob_problem;
 
-/// [`expand_glob_into`] under the default policy, without the skip report.
+/// [`expand_glob_into`] without the link report.
 #[cfg(test)]
 fn expand_glob(repo: &Path, pattern: &str) -> Vec<PathBuf> {
-    let canonical_repo = std::fs::canonicalize(repo).unwrap();
-    expand_glob_into(
-        repo,
-        &canonical_repo,
-        pattern,
-        LinkPolicy::RepoOnly,
-        &mut Vec::new(),
-    )
-    .into_iter()
-    .map(|candidate| candidate.path)
-    .collect()
+    expand_glob_into(repo, pattern, &mut Vec::new())
 }
 
 /// Expand a glob `pattern` against the filesystem under `repo`, one path segment
@@ -29,31 +17,28 @@ fn expand_glob(repo: &Path, pattern: &str) -> Vec<PathBuf> {
 /// There is no `**`, and `*` never crosses `/`, so the work is bounded to the
 /// directories the pattern actually names — no recursive descent.
 ///
-/// A segment that is a symbolic link is crossed only when the policy allows its
-/// target (see [`follow_link`]); otherwise it is recorded in `skipped` and
-/// neither returned nor listed. Callers have already refused `..` and `.`
-/// segments, so without a link nothing leaves `repo`.
-///
-/// [`follow_link`]: super::links
+/// A segment that is a symbolic link, to a file or a directory, is never
+/// crossed: it is recorded in `links` and neither returned nor listed.
+/// Callers have already refused `..` and `.` segments, so nothing leaves
+/// `repo`.
 pub(super) fn expand_glob_into(
     repo: &Path,
-    canonical_repo: &Path,
     pattern: &str,
-    policy: LinkPolicy,
-    skipped: &mut Vec<Skipped>,
-) -> Vec<Candidate> {
-    let mut current = vec![Candidate {
-        path: repo.to_path_buf(),
-        via_link: false,
-    }];
+    links: &mut Vec<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut current = vec![repo.to_path_buf()];
     for segment in pattern.split('/').filter(|s| !s.is_empty()) {
         let mut next = Vec::new();
-        let mut keep = |parent: &Candidate, path: PathBuf, is_link: bool| {
-            next.extend(step(canonical_repo, policy, skipped, parent, path, is_link));
+        let mut keep = |path: PathBuf, is_link: bool| {
+            if is_link {
+                links.push(path);
+            } else {
+                next.push(path);
+            }
         };
         if segment.contains(['*', '?']) {
             for dir in &current {
-                let Ok(entries) = std::fs::read_dir(&dir.path) else {
+                let Ok(entries) = std::fs::read_dir(dir) else {
                     continue;
                 };
                 for entry in entries.flatten() {
@@ -63,15 +48,15 @@ pub(super) fn expand_glob_into(
                     }
                     // `DirEntry::file_type` does not follow symlinks.
                     if let Ok(kind) = entry.file_type() {
-                        keep(dir, dir.path.join(&name), kind.is_symlink());
+                        keep(dir.join(&name), kind.is_symlink());
                     }
                 }
             }
         } else {
             for dir in &current {
-                let candidate = dir.path.join(segment);
+                let candidate = dir.join(segment);
                 if let Ok(meta) = std::fs::symlink_metadata(&candidate) {
-                    keep(dir, candidate, meta.file_type().is_symlink());
+                    keep(candidate, meta.file_type().is_symlink());
                 }
             }
         }
@@ -177,8 +162,8 @@ mod tests {
         assert!(expand_glob(repo, "missing.encrypted").is_empty());
     }
 
-    /// Review of #39: a `..`, `.` or absolute glob selects nothing, even with
-    /// `--external-symlinks`, and no link involved.
+    /// Review of #39: a `..`, `.` or absolute glob selects nothing, with no
+    /// link involved.
     #[test]
     fn a_glob_that_leaves_the_repo_selects_nothing() {
         let (_dir, repo, outside) = repo_and_outside();
@@ -187,12 +172,10 @@ mod tests {
         let absolute = format!("{}/*.encrypted", outside.display());
 
         for pattern in ["../outside/*.encrypted", "./*.encrypted", absolute.as_str()] {
-            for policy in [LinkPolicy::RepoOnly, LinkPolicy::AllowExternal] {
-                assert!(
-                    found(&repo, &[pattern], policy).is_empty(),
-                    "`{pattern}` selected a file"
-                );
-            }
+            assert!(
+                found(&repo, &[pattern]).is_empty(),
+                "`{pattern}` selected a file"
+            );
         }
     }
 

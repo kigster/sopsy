@@ -7,7 +7,7 @@ use super::encrypted_file_type;
 use crate::cli::RotateDataKeyArgs;
 use crate::commands::keys::prompt_for_yubikey_if_needed;
 use crate::commands::recipient::{
-    Fallback, LinkPolicy, current_repo_root, discover_and_warn, verify_before_rewrite,
+    Fallback, current_repo_root, discover_and_warn, verify_before_rewrite,
 };
 use crate::error::{Error, Result};
 use crate::sops;
@@ -44,9 +44,7 @@ pub fn rotate_data_key(ui: &Ui, args: &RotateDataKeyArgs) -> Result<()> {
     for file in &files {
         let rotated = repo
             .as_deref()
-            .map_or(Ok(()), |repo| {
-                verify_before_rewrite(repo, file, LinkPolicy::from_ui(ui))
-            })
+            .map_or(Ok(()), |repo| verify_before_rewrite(repo, file))
             .and_then(|()| encrypted_file_type(file, None))
             .and_then(|ty| sops::rotate_in_place(file, ty));
         match rotated {

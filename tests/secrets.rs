@@ -444,10 +444,11 @@ fn encrypt_refuses_a_linked_destination_and_warns_about_a_hard_link() {
         .stdout(predicate::str::contains("hard link"));
 }
 
-/// Review of #35: a destination reached through a symlinked directory is
-/// matched by the path discovery uses, the alias, not its target.
+/// Review of #35, and #95: a destination reached through a symlinked
+/// directory is matched by the alias, as written, which discovery refuses, so
+/// `encrypt` warns and names the real path.
 #[test]
-fn encrypt_matches_globs_through_a_directory_alias() {
+fn encrypt_warns_about_a_destination_through_a_directory_alias() {
     let (dir, _key_file) = legacy_repo();
     std::fs::write(
         dir.path().join(".sopsy.yml"),
@@ -468,7 +469,10 @@ fn encrypt_matches_globs_through_a_directory_alias() {
         .args(["encrypt", "app.yaml", "-o", "alias/db.yaml.encrypted"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("⚠").not());
+        .stdout(
+            predicate::str::contains("reached through a symlinked directory")
+                .and(predicate::str::contains("`shared/db.yaml.encrypted`")),
+        );
 }
 
 #[test]

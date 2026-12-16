@@ -1,22 +1,16 @@
-//! Admission: whether a candidate path is a managed encrypted file, carrying
-//! sops ciphertext and passing the link policy, and the path to rewrite.
+//! Admission: whether a candidate path is a managed encrypted file, a real
+//! file carrying sops ciphertext with no other hard links.
 
 use std::path::{Path, PathBuf};
 
-use super::links::{Candidate, has_other_hard_links};
-use super::{LinkPolicy, SkipReason, Skipped};
+use super::links::has_other_hard_links;
+use super::{SkipReason, Skipped};
 
-/// Decide whether a candidate is a managed encrypted file, returning the path
-/// to rewrite. Non-files and files without ciphertext are dropped silently;
-/// anything the [`LinkPolicy`] refuses is recorded in `skipped`.
-pub(super) fn admit(
-    repo: &Path,
-    canonical_repo: &Path,
-    candidate: Candidate,
-    policy: LinkPolicy,
-    skipped: &mut Vec<Skipped>,
-) -> Option<PathBuf> {
-    let Candidate { path, via_link } = candidate;
+/// Decide whether `path`, reached without crossing a symlink, is a managed
+/// encrypted file, returning it when it is. Non-files (a symlink included)
+/// and files without ciphertext are dropped silently; a hard-linked or
+/// unreadable file is recorded in `skipped`.
+pub(super) fn admit(path: PathBuf, skipped: &mut Vec<Skipped>) -> Option<PathBuf> {
     let mut skip = |reason| {
         skipped.push(Skipped {
             path: path.clone(),
@@ -24,13 +18,9 @@ pub(super) fn admit(
         });
         None
     };
-    // `metadata` follows links; a link that was crossed has already been vetted.
-    let Ok(meta) = std::fs::metadata(&path) else {
-        return if via_link {
-            skip(SkipReason::BrokenSymlink)
-        } else {
-            None
-        };
+    // `symlink_metadata`: a link is never followed.
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return None;
     };
     if !meta.is_file() {
         return None;
@@ -40,29 +30,10 @@ pub(super) fn admit(
         Ok(false) => return None,
         Err(_) => return skip(SkipReason::Unreadable),
     }
-    let Ok(canonical) = std::fs::canonicalize(&path) else {
-        return skip(SkipReason::BrokenSymlink);
-    };
-    let Some(inside) = canonical
-        .strip_prefix(canonical_repo)
-        .ok()
-        .map(|rel| repo.join(rel))
-    else {
-        return match policy {
-            LinkPolicy::AllowExternal => Some(canonical),
-            LinkPolicy::RepoOnly => skip(SkipReason::ExternalSymlink),
-        };
-    };
-    if policy == LinkPolicy::AllowExternal {
-        return Some(inside);
-    }
     if has_other_hard_links(&meta) {
         return skip(SkipReason::HardLink);
     }
-    if via_link && !crate::git::is_tracked(repo, &inside).unwrap_or(false) {
-        return skip(SkipReason::UntrackedSymlinkTarget(inside));
-    }
-    Some(inside)
+    Some(path)
 }
 
 /// Whether `path` holds sops ciphertext (an `ENC[` marker); `.sops.yaml`

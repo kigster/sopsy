@@ -33,8 +33,8 @@ mod discovery;
 mod rotate;
 
 pub(crate) use discovery::{
-    Fallback, LinkPolicy, collect_encrypted_files, discover_and_warn, globs_select, link_problem,
-    refuse_incomplete_rekey, verify_before_rewrite,
+    Fallback, collect_encrypted_files, discover_and_warn, globs_select, is_hard_linked,
+    preflight_rekey, verify_before_rewrite,
 };
 
 pub(crate) use crate::sops::SOPS_CONFIG_FILE as SOPS_CONFIG_FILE_NAME;
@@ -96,7 +96,7 @@ pub(crate) fn load_config(repo: &Path) -> Result<Config> {
 /// (`.sops.yaml`, `.sopsy.yml`, `.sopsy.sha`) plus every managed encrypted file
 /// (which `sops updatekeys` re-wraps). Handed to [`crate::git::stage_and_advise`]
 /// for the `--git` flow; absent entries are skipped there.
-pub(crate) fn membership_paths(repo: &Path, policy: LinkPolicy) -> Vec<PathBuf> {
+pub(crate) fn membership_paths(repo: &Path) -> Vec<PathBuf> {
     let sopsy = repo.join(CONFIG_FILE_NAME);
     let mut paths = vec![
         repo.join(SOPS_CONFIG_FILE_NAME),
@@ -106,14 +106,7 @@ pub(crate) fn membership_paths(repo: &Path, policy: LinkPolicy) -> Vec<PathBuf> 
     let globs = load_config(repo)
         .map(|c| c.encrypted_globs)
         .unwrap_or_else(|_| Config::default().encrypted_globs);
-    // Under `--external-symlinks` a re-keyed file may live outside the
-    // repository; git cannot stage it, so only the repository's own are listed.
-    paths.extend(
-        collect_encrypted_files(repo, &globs, policy)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|path| path.starts_with(repo)),
-    );
+    paths.extend(collect_encrypted_files(repo, &globs).unwrap_or_default());
     paths
 }
 
@@ -122,7 +115,7 @@ pub(crate) fn membership_paths(repo: &Path, policy: LinkPolicy) -> Vec<PathBuf> 
 /// user's explicit request, so a failure to stage should be surfaced.
 pub(crate) fn maybe_stage(ui: &Ui, repo: &Path, subject: &str) -> Result<()> {
     if ui.stage_requested() {
-        let paths = membership_paths(repo, LinkPolicy::from_ui(ui));
+        let paths = membership_paths(repo);
         crate::git::stage_and_advise(ui, repo, &paths, subject)?;
     }
     Ok(())
@@ -198,9 +191,14 @@ fn add(ui: &Ui, args: &RecipientAddArgs) -> Result<()> {
         )));
     }
 
+    // Refuse a re-key through a symlink before changing anything.
+    if !args.no_updatekeys {
+        preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::Warn)?;
+    }
+
     // Snapshot the config files so a failed re-encryption rolls back cleanly,
     // never leaving a recipient listed that the secrets were not re-wrapped for.
-    let snapshot = ConfigSnapshot::capture(&repo, &sops_config, LinkPolicy::from_ui(ui));
+    let snapshot = ConfigSnapshot::capture(&repo, &sops_config);
 
     // Append to `.sopsy.yml`.
     let recipient = Recipient {
@@ -277,13 +275,14 @@ fn remove(ui: &Ui, args: &RecipientRemoveArgs) -> Result<()> {
         ));
     }
 
-    // Refuse a re-key that would miss files before changing anything.
+    // Refuse a re-key through a symlink, or one that would miss files,
+    // before changing anything.
     if !args.no_updatekeys {
-        refuse_incomplete_rekey(ui, &repo, &config.encrypted_globs)?;
+        preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::RequireYes)?;
     }
 
     // Snapshot for rollback if re-encryption fails (see `add`).
-    let snapshot = ConfigSnapshot::capture(&repo, &sops_config, LinkPolicy::from_ui(ui));
+    let snapshot = ConfigSnapshot::capture(&repo, &sops_config);
 
     config.recipients.retain(|r| r.name != name);
     config.save_to_dir(&repo)?;
@@ -336,7 +335,7 @@ impl ConfigSnapshot {
     /// Capture the current bytes of the config files (`None` if absent) —
     /// `.sopsy.yml`, its `.sopsy.sha` integrity sidecar, and `.sops.yaml` — plus
     /// the bytes of every managed encrypted file that `run_updatekeys` will touch.
-    pub(crate) fn capture(repo: &Path, sops_config: &Path, policy: LinkPolicy) -> Self {
+    pub(crate) fn capture(repo: &Path, sops_config: &Path) -> Self {
         let sopsy = repo.join(CONFIG_FILE_NAME);
         let sha = Config::checksum_path(&sopsy);
         // Resolve globs the same way `run_updatekeys` does (falling back to the
@@ -345,7 +344,7 @@ impl ConfigSnapshot {
         let globs = load_config(repo)
             .map(|c| c.encrypted_globs)
             .unwrap_or_else(|_| Config::default().encrypted_globs);
-        let encrypted = collect_encrypted_files(repo, &globs, policy)
+        let encrypted = collect_encrypted_files(repo, &globs)
             .unwrap_or_default()
             .into_iter()
             .filter_map(|path| std::fs::read(&path).ok().map(|bytes| (path, bytes)))
@@ -608,9 +607,8 @@ pub(crate) fn run_updatekeys(ui: &Ui, repo: &Path, skip: bool, fallback: Fallbac
         return Ok(());
     }
     ui.info("re-encrypting secrets for the updated recipient set (your key may ask for a touch or PIN)…");
-    let policy = LinkPolicy::from_ui(ui);
     for file in &files {
-        verify_before_rewrite(repo, file, policy)?;
+        verify_before_rewrite(repo, file)?;
         updatekeys_file(file)?;
     }
     ui.success(format!(

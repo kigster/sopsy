@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 
 use super::admission::admit;
 use super::glob::expand_glob_into;
-use super::policy::relative;
+use super::links::refuse_links;
 use super::rule_source::{rule_covered_paths, walk_literal};
-use super::{LinkPolicy, SkipReason, Skipped};
+use super::skipped::relative;
+use super::{SkipReason, Skipped};
 use crate::config::encrypted_glob_problem;
 use crate::error::Result;
 
@@ -21,63 +22,60 @@ use crate::error::Result;
 /// it. Expansion is bounded (see [`expand_glob_into`]): `*` never crosses `/`,
 /// so a glob like `*.encrypted` lists one directory, never a recursive walk of
 /// (say) `$HOME`. The `*.encrypted` files git lists that a `.sops.yaml`
-/// creation rule covers are added at any depth. Each match must also carry the `ENC[` marker to
-/// count.
+/// creation rule covers are added at any depth. Each match must also carry the
+/// `ENC[` marker to count.
 ///
-/// Links are handled as the module documentation describes; see
-/// [`discover_encrypted_files`].
-pub(crate) fn collect_encrypted_files(
-    repo: &Path,
-    globs: &[String],
-    policy: LinkPolicy,
-) -> Result<Vec<PathBuf>> {
-    Ok(discover_encrypted_files(repo, globs, policy).files)
+/// Only the real files are returned; the symlinks met on the way are in
+/// [`discover_encrypted_files`]'s report, which the rewriting commands refuse
+/// on before they change anything.
+pub(crate) fn collect_encrypted_files(repo: &Path, globs: &[String]) -> Result<Vec<PathBuf>> {
+    Ok(discover_encrypted_files(repo, globs).files)
 }
 
 /// What [`discover_encrypted_files`] found under a repository.
 #[derive(Debug, Default)]
 pub(crate) struct Discovery {
-    /// Files that a glob or creation rule selects, carry sops ciphertext and pass the
-    /// [`LinkPolicy`]. A file reached through a symlink is listed under the path
-    /// it resolves to, so each file appears once.
+    /// Real files that a glob or creation rule selects, carrying sops
+    /// ciphertext and no other hard links.
     pub(crate) files: Vec<PathBuf>,
-    /// Paths that were refused, and why.
+    /// The symlinks a glob or creation rule met, to a file or a directory.
+    /// sopsy works on real files only, so any of them is a refusal.
+    pub(crate) links: Vec<PathBuf>,
+    /// Paths that were left alone, and why.
     pub(crate) skipped: Vec<Skipped>,
     /// Why the creation rules could not be followed, when they could not.
     pub(crate) warnings: Vec<String>,
 }
 
-/// Expand `globs` under `repo` into the managed encrypted files, reporting what
-/// was refused on the way.
+impl Discovery {
+    /// Refuse, naming each link and its target, when discovery met a symlink.
+    pub(crate) fn refuse_links(&self, repo: &Path) -> Result<()> {
+        refuse_links(repo, &self.links)
+    }
+}
+
+/// Expand `globs` under `repo` into the managed encrypted files, reporting
+/// what was refused or left alone on the way.
 ///
 /// A membership change hands every selected path to `sops updatekeys`, which
 /// rewrites the file it is given. A planted link (symbolic or hard) or a `..`
 /// glob could otherwise point that rewrite at ciphertext outside the repository
-/// and grant the new recipient a stanza there (#39).
+/// and grant the new recipient a stanza there (#39). So no symlink is ever
+/// crossed (#95): each one met is reported in [`Discovery::links`].
 ///
 /// The check and the later `sops` run are separate steps; [`verify_before_rewrite`]
 /// repeats the check immediately before each file is rewritten.
 ///
 /// [`verify_before_rewrite`]: super::verify_before_rewrite
-pub(crate) fn discover_encrypted_files(
-    repo: &Path,
-    globs: &[String],
-    policy: LinkPolicy,
-) -> Discovery {
-    let canonical_repo = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+pub(crate) fn discover_encrypted_files(repo: &Path, globs: &[String]) -> Discovery {
     let mut skipped = Vec::new();
+    let mut links = Vec::new();
     let mut candidates = Vec::new();
     for pattern in globs {
         if encrypted_glob_problem(pattern).is_some() {
             continue;
         }
-        candidates.extend(expand_glob_into(
-            repo,
-            &canonical_repo,
-            pattern,
-            policy,
-            &mut skipped,
-        ));
+        candidates.extend(expand_glob_into(repo, pattern, &mut links));
     }
     let mut warnings = Vec::new();
     match rule_covered_paths(repo) {
@@ -95,13 +93,7 @@ pub(crate) fn discover_encrypted_files(
                     ));
                     continue;
                 }
-                candidates.extend(walk_literal(
-                    repo,
-                    &canonical_repo,
-                    rel,
-                    policy,
-                    &mut skipped,
-                ));
+                candidates.extend(walk_literal(repo, rel, &mut links, &mut skipped));
             }
         }
         Err(reason) => warnings.push(format!(
@@ -111,7 +103,7 @@ pub(crate) fn discover_encrypted_files(
     }
     let mut files = BTreeSet::new();
     for candidate in candidates {
-        if let Some(file) = admit(repo, &canonical_repo, candidate, policy, &mut skipped) {
+        if let Some(file) = admit(candidate, &mut skipped) {
             files.insert(file);
         }
     }
@@ -127,16 +119,13 @@ pub(crate) fn discover_encrypted_files(
         ));
         false
     });
-    // A link to a file that was also selected under its own name costs nothing:
-    // that file is re-keyed either way, so there is nothing to warn about.
-    skipped.retain(|skip| match &skip.reason {
-        SkipReason::UntrackedSymlinkTarget(target) => !files.contains(target),
-        _ => true,
-    });
     skipped.sort_by(|a, b| a.path.cmp(&b.path));
     skipped.dedup();
+    links.sort();
+    links.dedup();
     Discovery {
         files: files.into_iter().collect(),
+        links,
         skipped,
         warnings,
     }
@@ -167,7 +156,7 @@ mod tests {
         std::fs::write(&locked, "X=ENC[v]\n").unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
         let readable = std::fs::read(&locked).is_ok(); // root reads anyway
-        let discovery = discover_encrypted_files(repo, &[], LinkPolicy::RepoOnly);
+        let discovery = discover_encrypted_files(repo, &[]);
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
         if readable {
             return;
@@ -202,7 +191,7 @@ mod tests {
             "*.encrypted".to_string(),
             "config/*.yaml.encrypted".to_string(),
         ];
-        let found = collect_encrypted_files(repo, &globs, LinkPolicy::RepoOnly).unwrap();
+        let found = collect_encrypted_files(repo, &globs).unwrap();
         assert_eq!(
             found,
             vec![

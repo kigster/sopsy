@@ -3,14 +3,14 @@
 //!
 //! Membership changes and `rotate-data-key` re-key the files `.sopsy.yml`'s
 //! `encrypted_globs` select, and the `*.encrypted` files git lists that a
-//! `.sops.yaml` creation rule covers, under discovery's link rules. `encrypt -o`
+//! `.sops.yaml` creation rule covers, never through a symlink. `encrypt -o`
 //! writes any name, so it compares the destination with that set and warns
 //! when the two disagree. It also picks the name sops matches against the
 //! creation rules, so encryption and re-keying choose the same rule.
 
 use std::path::{Component, Path, PathBuf};
 
-use crate::commands::recipient::{LinkPolicy, globs_select, link_problem};
+use crate::commands::recipient::{globs_select, is_hard_linked};
 use crate::config::{CONFIG_FILE_NAME, Config};
 use crate::error::{Error, Result};
 use crate::git;
@@ -28,8 +28,11 @@ enum Standing {
     SelectedButMisnamed,
     /// Not selected: membership changes will not re-key it.
     Unmanaged { ignored: bool },
-    /// Selected, but a link discovery's policy skips.
-    SkippedLink(&'static str),
+    /// Selected, but a file with other hard links, which discovery skips.
+    HardLinked,
+    /// Selected, but reached through a symlinked directory, which discovery
+    /// refuses: sopsy works on real files only. Holds the real path.
+    ThroughLink(PathBuf),
     /// Not inside a sopsy repository: nothing is re-keyed anywhere.
     NoRepository,
     /// `.sopsy.yml`, `.sops.yaml` or git failed, so the answer is unknown.
@@ -74,7 +77,7 @@ pub(super) fn warn_if_unmanaged(
             recipient_name.display()
         ));
     }
-    let standing = standing(destination, conventional, LinkPolicy::from_ui(ui));
+    let standing = standing(destination, conventional);
     match &standing {
         Standing::Managed => {}
         Standing::SelectedButMisnamed => ui.warn(format!(
@@ -82,9 +85,15 @@ pub(super) fn warn_if_unmanaged(
              rule covers that name, so membership changes will fail on it; name it `{}`",
             suggested_name(destination).display()
         )),
-        Standing::SkippedLink(what) => ui.warn(format!(
-            "`{shown}` is {what}, so membership changes and `rotate-data-key` skip it \
-             unless run with --external-symlinks"
+        Standing::HardLinked => ui.warn(format!(
+            "`{shown}` is a file with more than one hard link, so membership changes and \
+             `rotate-data-key` skip it"
+        )),
+        Standing::ThroughLink(real) => ui.warn(format!(
+            "`{shown}` is reached through a symlinked directory, and sopsy works on real \
+             files only: membership changes and `rotate-data-key` refuse the link. Use \
+             its real path `{}`",
+            real.display()
         )),
         Standing::NoRepository if conventional => {}
         Standing::Unknown(reason) => ui.warn(format!(
@@ -121,7 +130,7 @@ pub(super) fn warn_if_unmanaged(
 }
 
 /// Classify `destination` against the repository it lands in.
-fn standing(destination: &Path, conventional: bool, policy: LinkPolicy) -> Standing {
+fn standing(destination: &Path, conventional: bool) -> Standing {
     let Place { repo, rel, real } = match locate(destination) {
         Ok(Some(place)) => place,
         Ok(None) => return Standing::NoRepository,
@@ -156,9 +165,10 @@ fn standing(destination: &Path, conventional: bool, policy: LinkPolicy) -> Stand
         (false, _) if discovered => Standing::Managed,
         (false, _) => Standing::Unmanaged { ignored },
     };
-    match link_problem(&repo, destination, policy) {
-        Some(what) if standing == Standing::Managed => Standing::SkippedLink(what),
-        _ => standing,
+    match standing {
+        Standing::Managed if rel != real => Standing::ThroughLink(real),
+        Standing::Managed if is_hard_linked(destination) => Standing::HardLinked,
+        other => other,
     }
 }
 
@@ -174,8 +184,8 @@ fn named_encrypted(path: &Path) -> bool {
 struct Place {
     /// The canonical repository root.
     repo: PathBuf,
-    /// The path relative to `repo` as discovery names it: through a symlinked
-    /// directory's alias, as written, when the path reaches `repo` that way.
+    /// The path relative to `repo` as written: through a symlinked directory's
+    /// alias when the path reaches `repo` that way (which discovery refuses).
     rel: PathBuf,
     /// The path relative to `repo` with every directory link resolved, which
     /// is the path git knows.
@@ -267,7 +277,7 @@ mod tests {
     fn outside_a_repository_nothing_is_managed() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
-            standing(&dir.path().join("x.encrypted"), true, LinkPolicy::RepoOnly),
+            standing(&dir.path().join("x.encrypted"), true),
             Standing::NoRepository
         );
     }

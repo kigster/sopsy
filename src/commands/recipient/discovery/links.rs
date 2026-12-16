@@ -1,44 +1,12 @@
-//! Link safety: which symbolic and hard links discovery may cross or select,
-//! and the re-check made immediately before `sops` rewrites a selected file.
+//! Link safety. sopsy works on real files only (#95): discovery refuses every
+//! symlink it meets, hard-linked files are skipped, and each selected file is
+//! re-checked immediately before `sops` rewrites it.
 
 use std::path::{Path, PathBuf};
 
-use super::policy::relative;
-use super::{LinkPolicy, SkipReason, Skipped};
+use super::skipped::relative;
 use crate::error::{Error, Result};
-
-/// A path reached while expanding a glob, and whether a symlink was crossed to
-/// reach it.
-pub(super) struct Candidate {
-    pub(super) path: PathBuf,
-    pub(super) via_link: bool,
-}
-
-/// Move from `parent` to its entry `path`: kept as is when it is not a link,
-/// crossed when [`follow_link`] allows, otherwise recorded in `skipped`.
-pub(super) fn step(
-    canonical_repo: &Path,
-    policy: LinkPolicy,
-    skipped: &mut Vec<Skipped>,
-    parent: &Candidate,
-    path: PathBuf,
-    is_link: bool,
-) -> Option<Candidate> {
-    if !is_link {
-        return Some(Candidate {
-            path,
-            via_link: parent.via_link,
-        });
-    }
-    if let Some(reason) = follow_link(canonical_repo, &path, policy) {
-        skipped.push(Skipped { path, reason });
-        return None;
-    }
-    Some(Candidate {
-        path,
-        via_link: true,
-    })
-}
+use crate::fs_guard::symlink_target;
 
 /// Whether the file behind `meta` has more than one name on its filesystem.
 #[cfg(unix)]
@@ -53,19 +21,50 @@ pub(super) fn has_other_hard_links(_meta: &std::fs::Metadata) -> bool {
     false
 }
 
+/// Whether `path` is a regular file with other hard links, which discovery
+/// skips. `encrypt -o` uses it to warn about a destination membership changes
+/// will leave alone.
+pub(crate) fn is_hard_linked(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && has_other_hard_links(&meta))
+}
+
+/// Refuse the symlinks discovery met under `repo`, naming each link and the
+/// real file at its end, relative to `repo` where they lie inside it. `Ok`
+/// when there are none.
+pub(super) fn refuse_links(repo: &Path, links: &[PathBuf]) -> Result<()> {
+    let mut refusals: Vec<Error> = links
+        .iter()
+        .map(|link| Error::Symlink {
+            link: PathBuf::from(relative(repo, link)),
+            target: PathBuf::from(relative(
+                repo,
+                &symlink_target(link).unwrap_or_else(|| link.clone()),
+            )),
+        })
+        .collect();
+    match refusals.len() {
+        0 => Ok(()),
+        1 => Err(refusals.remove(0)),
+        _ => Err(Error::Validation(
+            refusals
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; "),
+        )),
+    }
+}
+
 /// Re-check `file` immediately before `sops` rewrites it, narrowing the window
 /// in which a file vetted by [`discover_encrypted_files`] could be swapped for a
-/// link. Under [`LinkPolicy::RepoOnly`] the file must still be a regular file
-/// with one hard link, inside `repo`, with no symlink anywhere below `repo`.
+/// link. The file must still be a regular file with one hard link, inside
+/// `repo`, with no symlink anywhere below `repo`.
 ///
 /// `sops` opens the file by name itself, so the window cannot be closed from
 /// here, only narrowed.
 ///
 /// [`discover_encrypted_files`]: super::discover_encrypted_files
-pub(crate) fn verify_before_rewrite(repo: &Path, file: &Path, policy: LinkPolicy) -> Result<()> {
-    if policy == LinkPolicy::AllowExternal {
-        return Ok(());
-    }
+pub(crate) fn verify_before_rewrite(repo: &Path, file: &Path) -> Result<()> {
     let refused = || {
         Error::Validation(format!(
             "`{}` changed after sopsy selected it (it is now a link, or has left the \
@@ -85,219 +84,145 @@ pub(crate) fn verify_before_rewrite(repo: &Path, file: &Path, policy: LinkPolicy
     }
 }
 
-/// Whether the symlink at `link` may be crossed, as `None`, or why not.
-///
-/// Under [`LinkPolicy::RepoOnly`] the link must resolve inside the repository.
-/// Whether a file it reaches is tracked is decided later, in [`admit`].
-///
-/// [`admit`]: super::admission::admit
-fn follow_link(canonical_repo: &Path, link: &Path, policy: LinkPolicy) -> Option<SkipReason> {
-    let Ok(target) = std::fs::canonicalize(link) else {
-        return Some(SkipReason::BrokenSymlink);
-    };
-    match policy {
-        LinkPolicy::AllowExternal => None,
-        LinkPolicy::RepoOnly if target.starts_with(canonical_repo) => None,
-        LinkPolicy::RepoOnly => Some(SkipReason::ExternalSymlink),
-    }
-}
-
-/// Why discovery would skip the existing file at `path` for being a link, or
-/// `None` when it would not, or nothing is there yet. `encrypt -o` uses it to
-/// warn about a destination membership changes will leave alone.
-pub(crate) fn link_problem(
-    canonical_repo: &Path,
-    path: &Path,
-    policy: LinkPolicy,
-) -> Option<&'static str> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    if meta.file_type().is_symlink() {
-        return follow_link(canonical_repo, path, policy)
-            .map(|_| "a symlink that leads outside the repository, or nowhere");
-    }
-    (policy == LinkPolicy::RepoOnly && meta.is_file() && has_other_hard_links(&meta))
-        .then_some("a file with more than one hard link")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::recipient::discovery::SkipReason;
     use crate::commands::recipient::discovery::test_support::{
-        found, git, repo_and_outside, skips, track,
+        found, links, repo_and_outside, skips, track,
     };
 
-    /// Issue #39: a matching symlink that leaves the repository is never
-    /// selected by default.
+    /// Issues #39 and #95: a matching symlink that leaves the repository is
+    /// refused, never followed.
     #[cfg(unix)]
     #[test]
-    fn a_symlink_to_a_file_outside_the_repo_is_skipped() {
+    fn a_symlink_to_a_file_outside_the_repo_is_refused() {
         let (_dir, repo, outside) = repo_and_outside();
         std::fs::write(repo.join(".env.encrypted"), "A=ENC[x]\n").unwrap();
         std::fs::write(outside.join("victim.env.encrypted"), "B=ENC[y]\n").unwrap();
         let link = repo.join("planted.env.encrypted");
         std::os::unix::fs::symlink(outside.join("victim.env.encrypted"), &link).unwrap();
 
-        let policy = LinkPolicy::RepoOnly;
         assert_eq!(
-            found(&repo, &["*.encrypted"], policy),
+            found(&repo, &["*.encrypted"]),
             vec![repo.join(".env.encrypted")]
         );
-        assert_eq!(
-            skips(&repo, &["*.encrypted"], policy),
-            vec![(link, SkipReason::ExternalSymlink)]
-        );
+        assert_eq!(links(&repo, &["*.encrypted"]), vec![link]);
     }
 
-    /// `--external-symlinks` follows the same link, to the file it resolves to.
+    /// Issue #95: a symlink to a tracked file inside the repository is refused
+    /// too. Its target is selected only when a glob or rule selects it as a
+    /// real file in its own right.
     #[cfg(unix)]
     #[test]
-    fn external_symlinks_are_followed_when_allowed() {
-        let (_dir, repo, outside) = repo_and_outside();
-        let victim = outside.join("victim.env.encrypted");
-        std::fs::write(&victim, "B=ENC[y]\n").unwrap();
-        std::os::unix::fs::symlink(&victim, repo.join("planted.env.encrypted")).unwrap();
-
-        let policy = LinkPolicy::AllowExternal;
-        assert_eq!(
-            found(&repo, &["*.encrypted"], policy),
-            vec![std::fs::canonicalize(&victim).unwrap()]
-        );
-        assert!(skips(&repo, &["*.encrypted"], policy).is_empty());
-    }
-
-    /// Issue #39: a symlinked directory that leaves the repository is not
-    /// entered, whether the pattern names it literally or through a wildcard.
-    #[cfg(unix)]
-    #[test]
-    fn a_symlinked_directory_outside_the_repo_is_not_entered() {
-        let (_dir, repo, outside) = repo_and_outside();
-        std::fs::write(outside.join("db.yaml.encrypted"), "k: ENC[z]\n").unwrap();
-        std::os::unix::fs::symlink(&outside, repo.join("config")).unwrap();
-
-        for pattern in ["config/*.yaml.encrypted", "*/db.yaml.encrypted"] {
-            let policy = LinkPolicy::RepoOnly;
-            assert!(
-                found(&repo, &[pattern], policy).is_empty(),
-                "pattern `{pattern}` reached through the symlinked directory"
-            );
-            assert_eq!(
-                skips(&repo, &[pattern], policy),
-                vec![(repo.join("config"), SkipReason::ExternalSymlink)]
-            );
-        }
-    }
-
-    /// A symlink to a tracked file inside the repository is followed, and the
-    /// file is listed once, under its own name.
-    #[cfg(unix)]
-    #[test]
-    fn a_symlink_to_a_tracked_file_inside_the_repo_is_followed() {
+    fn a_symlink_to_a_tracked_file_inside_the_repo_is_refused() {
         let (_dir, repo, _outside) = repo_and_outside();
         std::fs::create_dir(repo.join("secrets")).unwrap();
         std::fs::write(repo.join("secrets/app.yaml"), "k: ENC[x]\n").unwrap();
         track(&repo, &["secrets/app.yaml"]);
-        std::os::unix::fs::symlink("secrets/app.yaml", repo.join("app.encrypted")).unwrap();
+        let link = repo.join("app.encrypted");
+        std::os::unix::fs::symlink("secrets/app.yaml", &link).unwrap();
 
-        let policy = LinkPolicy::RepoOnly;
-        assert_eq!(
-            found(&repo, &["*.encrypted"], policy),
-            vec![repo.join("secrets/app.yaml")]
-        );
-        assert!(skips(&repo, &["*.encrypted"], policy).is_empty());
+        assert!(found(&repo, &["*.encrypted"]).is_empty());
+        assert_eq!(links(&repo, &["*.encrypted"]), vec![link.clone()]);
+        let both = ["*.encrypted", "secrets/*.yaml"];
+        assert_eq!(found(&repo, &both), vec![repo.join("secrets/app.yaml")]);
+        assert_eq!(links(&repo, &both), vec![link]);
     }
 
-    /// A symlinked directory inside the repository is entered, and each file
-    /// reached through it must be tracked.
+    /// Issues #39 and #95: a symlinked directory is never entered, inside the
+    /// repository or out, whether the pattern names it literally or through a
+    /// wildcard.
     #[cfg(unix)]
     #[test]
-    fn a_symlinked_directory_inside_the_repo_is_entered() {
-        let (_dir, repo, _outside) = repo_and_outside();
+    fn a_symlinked_directory_is_refused_not_entered() {
+        let (_dir, repo, outside) = repo_and_outside();
+        std::fs::write(outside.join("db.yaml.encrypted"), "k: ENC[z]\n").unwrap();
+        std::os::unix::fs::symlink(&outside, repo.join("config")).unwrap();
         std::fs::create_dir(repo.join("shared")).unwrap();
         std::fs::write(repo.join("shared/db.yaml.encrypted"), "k: ENC[x]\n").unwrap();
-        std::fs::write(repo.join("shared/new.yaml.encrypted"), "k: ENC[y]\n").unwrap();
-        track(&repo, &["shared/db.yaml.encrypted"]);
-        std::os::unix::fs::symlink("shared", repo.join("config")).unwrap();
+        std::os::unix::fs::symlink("shared", repo.join("alias")).unwrap();
 
-        let policy = LinkPolicy::RepoOnly;
-        let pattern = "config/*.yaml.encrypted";
+        for (dir, pattern) in [
+            ("config", "config/*.yaml.encrypted"),
+            ("alias", "alias/*.yaml.encrypted"),
+        ] {
+            assert!(
+                found(&repo, &[pattern]).is_empty(),
+                "pattern `{pattern}` reached through the symlinked directory"
+            );
+            assert_eq!(links(&repo, &[pattern]), vec![repo.join(dir)]);
+        }
         assert_eq!(
-            found(&repo, &[pattern], policy),
+            links(&repo, &["*/db.yaml.encrypted"]),
+            vec![repo.join("alias"), repo.join("config")]
+        );
+        assert_eq!(
+            found(&repo, &["*/db.yaml.encrypted"]),
             vec![repo.join("shared/db.yaml.encrypted")]
         );
-        assert_eq!(
-            skips(&repo, &[pattern], policy),
-            vec![(
-                repo.join("config/new.yaml.encrypted"),
-                SkipReason::UntrackedSymlinkTarget(repo.join("shared/new.yaml.encrypted"))
-            )]
-        );
     }
 
-    /// A symlink to an untracked file inside the repository is skipped, unless
-    /// that file is selected under its own name anyway.
+    /// A dangling symlink is a symlink too.
     #[cfg(unix)]
     #[test]
-    fn a_symlink_to_an_untracked_file_is_skipped_unless_already_selected() {
-        let (_dir, repo, _outside) = repo_and_outside();
-        git(&repo, &["init", "-q"]);
-        std::fs::write(repo.join(".env.encrypted"), "A=ENC[x]\n").unwrap();
-        std::fs::write(repo.join("loose.yaml"), "k: ENC[y]\n").unwrap();
-        std::os::unix::fs::symlink(".env.encrypted", repo.join("alias.encrypted")).unwrap();
-        std::os::unix::fs::symlink("loose.yaml", repo.join("loose.encrypted")).unwrap();
-
-        let policy = LinkPolicy::RepoOnly;
-        assert_eq!(
-            found(&repo, &["*.encrypted"], policy),
-            vec![repo.join(".env.encrypted")]
-        );
-        assert_eq!(
-            skips(&repo, &["*.encrypted"], policy),
-            vec![(
-                repo.join("loose.encrypted"),
-                SkipReason::UntrackedSymlinkTarget(repo.join("loose.yaml"))
-            )]
-        );
-        // Allowed explicitly, both are re-keyed, each once.
-        assert_eq!(
-            found(&repo, &["*.encrypted"], LinkPolicy::AllowExternal),
-            vec![repo.join(".env.encrypted"), repo.join("loose.yaml")]
-        );
-    }
-
-    /// A dangling symlink is reported, never followed.
-    #[cfg(unix)]
-    #[test]
-    fn a_broken_symlink_is_reported() {
+    fn a_broken_symlink_is_refused() {
         let (_dir, repo, _outside) = repo_and_outside();
         let link = repo.join("gone.encrypted");
         std::os::unix::fs::symlink("nowhere.encrypted", &link).unwrap();
 
-        assert!(found(&repo, &["*.encrypted"], LinkPolicy::AllowExternal).is_empty());
-        assert_eq!(
-            skips(&repo, &["*.encrypted"], LinkPolicy::RepoOnly),
-            vec![(link, SkipReason::BrokenSymlink)]
+        assert!(found(&repo, &["*.encrypted"]).is_empty());
+        assert_eq!(links(&repo, &["*.encrypted"]), vec![link]);
+    }
+
+    /// The refusal names each link and the real file at its end, relative to
+    /// the repository.
+    #[cfg(unix)]
+    #[test]
+    fn refuse_links_names_each_link_and_its_target() {
+        let (_dir, repo, _outside) = repo_and_outside();
+        assert!(refuse_links(&repo, &[]).is_ok());
+        std::fs::write(repo.join("real.encrypted"), "A=ENC[x]\n").unwrap();
+        std::os::unix::fs::symlink("real.encrypted", repo.join("one.encrypted")).unwrap();
+        std::os::unix::fs::symlink("one.encrypted", repo.join("two.encrypted")).unwrap();
+
+        let one = refuse_links(&repo, &[repo.join("one.encrypted")]).unwrap_err();
+        assert!(matches!(one, Error::Symlink { .. }), "{one:?}");
+        assert!(
+            one.to_string()
+                .contains("`one.encrypted` is a symlink to `real.encrypted`"),
+            "{one}"
+        );
+        let both = refuse_links(
+            &repo,
+            &[repo.join("one.encrypted"), repo.join("two.encrypted")],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            both.contains("`two.encrypted` is a symlink to `real.encrypted`"),
+            "{both}"
         );
     }
 
     /// A hard link may share its inode with a file outside the repository,
-    /// which `sops` would rewrite too, so it is skipped by default.
+    /// which `sops` would rewrite too, so it is skipped.
     #[cfg(unix)]
     #[test]
-    fn a_hard_linked_file_is_skipped_unless_allowed() {
+    fn a_hard_linked_file_is_skipped() {
         let (_dir, repo, outside) = repo_and_outside();
         let victim = outside.join("victim.env.encrypted");
         std::fs::write(&victim, "B=ENC[y]\n").unwrap();
         let link = repo.join("planted.env.encrypted");
         std::fs::hard_link(&victim, &link).unwrap();
 
-        assert!(found(&repo, &["*.encrypted"], LinkPolicy::RepoOnly).is_empty());
+        assert!(is_hard_linked(&link));
+        assert!(!is_hard_linked(&repo.join("missing")));
+        assert!(found(&repo, &["*.encrypted"]).is_empty());
+        assert!(links(&repo, &["*.encrypted"]).is_empty());
         assert_eq!(
-            skips(&repo, &["*.encrypted"], LinkPolicy::RepoOnly),
-            vec![(link.clone(), SkipReason::HardLink)]
-        );
-        assert_eq!(
-            found(&repo, &["*.encrypted"], LinkPolicy::AllowExternal),
-            vec![link]
+            skips(&repo, &["*.encrypted"]),
+            vec![(link, SkipReason::HardLink)]
         );
     }
 
@@ -307,33 +232,31 @@ mod tests {
         let (_dir, repo, outside) = repo_and_outside();
         let file = repo.join("own.encrypted");
         std::fs::write(&file, "A=ENC[x]\n").unwrap();
-        let strict = LinkPolicy::RepoOnly;
-        assert!(verify_before_rewrite(&repo, &file, strict).is_ok());
+        assert!(verify_before_rewrite(&repo, &file).is_ok());
 
         // Swapped for a symlink after discovery.
         let victim = outside.join("victim.encrypted");
         std::fs::write(&victim, "B=ENC[y]\n").unwrap();
         std::fs::remove_file(&file).unwrap();
         std::os::unix::fs::symlink(&victim, &file).unwrap();
-        let err = verify_before_rewrite(&repo, &file, strict).unwrap_err();
+        let err = verify_before_rewrite(&repo, &file).unwrap_err();
         assert!(err.to_string().contains("refusing to rewrite"), "{err}");
-        assert!(verify_before_rewrite(&repo, &file, LinkPolicy::AllowExternal).is_ok());
 
         // Swapped for a hard link.
         std::fs::remove_file(&file).unwrap();
         std::fs::hard_link(&victim, &file).unwrap();
-        assert!(verify_before_rewrite(&repo, &file, strict).is_err());
+        assert!(verify_before_rewrite(&repo, &file).is_err());
 
         // A parent directory swapped for a symlink.
         std::fs::create_dir(repo.join("config")).unwrap();
         let nested = repo.join("config/db.encrypted");
         std::fs::write(&nested, "k: ENC[z]\n").unwrap();
-        assert!(verify_before_rewrite(&repo, &nested, strict).is_ok());
+        assert!(verify_before_rewrite(&repo, &nested).is_ok());
         std::fs::rename(repo.join("config"), outside.join("config")).unwrap();
         std::os::unix::fs::symlink(outside.join("config"), repo.join("config")).unwrap();
-        assert!(verify_before_rewrite(&repo, &nested, strict).is_err());
+        assert!(verify_before_rewrite(&repo, &nested).is_err());
 
         // Gone altogether.
-        assert!(verify_before_rewrite(&repo, &repo.join("missing"), strict).is_err());
+        assert!(verify_before_rewrite(&repo, &repo.join("missing")).is_err());
     }
 }

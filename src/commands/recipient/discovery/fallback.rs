@@ -1,9 +1,10 @@
-//! What a rewriting command does when discovery is incomplete: warn and go on,
-//! or refuse unless `-y/--yes` accepts a glob-only re-key.
+//! What a rewriting command does before it re-keys: refuse when discovery met
+//! a symlink, and, when discovery is incomplete, warn and go on or refuse
+//! unless `-y/--yes` accepts a glob-only re-key.
 
 use std::path::{Path, PathBuf};
 
-use super::{Discovery, LinkPolicy, discover_encrypted_files};
+use super::{Discovery, discover_encrypted_files};
 use crate::error::{Error, Result};
 use crate::ui::Ui;
 
@@ -21,19 +22,23 @@ pub(crate) enum Fallback {
     RequireYes,
 }
 
-/// [`discover_encrypted_files`], warning about every skipped path on `ui`.
-/// For the commands that are about to rewrite the files it returns.
+/// [`discover_encrypted_files`] for a command about to rewrite the files it
+/// returns: refuses when discovery met a symlink, applies `fallback` to its
+/// warnings, and warns about every skipped path on `ui`.
 pub(crate) fn discover_and_warn(
     ui: &Ui,
     repo: &Path,
     globs: &[String],
     fallback: Fallback,
 ) -> Result<Vec<PathBuf>> {
+    let discovery = discover_encrypted_files(repo, globs);
+    discovery.refuse_links(repo)?;
     let Discovery {
         files,
         skipped,
         warnings,
-    } = discover_encrypted_files(repo, globs, LinkPolicy::from_ui(ui));
+        ..
+    } = discovery;
     for warning in &warnings {
         ui.warn(warning);
     }
@@ -46,22 +51,27 @@ pub(crate) fn discover_and_warn(
     Ok(files)
 }
 
-/// Refuse, before a revoking or rotating command changes anything, when its
-/// re-key would miss files and `-y/--yes` has not accepted that. Checking up
-/// front means a refusal needs no rollback and generates no key. Without a
-/// refusal it prints nothing: the re-key itself reports what it skips.
-pub(crate) fn refuse_incomplete_rekey(ui: &Ui, repo: &Path, globs: &[String]) -> Result<()> {
-    if ui.accepts_fallback() {
+/// Refuse, before a re-keying command changes anything, when discovery meets
+/// a symlink (sopsy works on real files only), or when the re-key would miss
+/// files under [`Fallback::RequireYes`] and `-y/--yes` has not accepted that.
+/// Checking up front means a refusal needs no rollback and generates no key.
+/// Without a refusal it prints nothing: the re-key itself reports what it
+/// skips.
+pub(crate) fn preflight_rekey(
+    ui: &Ui,
+    repo: &Path,
+    globs: &[String],
+    fallback: Fallback,
+) -> Result<()> {
+    let discovery = discover_encrypted_files(repo, globs);
+    discovery.refuse_links(repo)?;
+    if fallback == Fallback::Warn || ui.accepts_fallback() || discovery.warnings.is_empty() {
         return Ok(());
     }
-    let warnings = discover_encrypted_files(repo, globs, LinkPolicy::from_ui(ui)).warnings;
-    if warnings.is_empty() {
-        return Ok(());
-    }
-    for warning in &warnings {
+    for warning in &discovery.warnings {
         ui.warn(warning);
     }
-    Err(fallback_refused(&warnings))
+    Err(fallback_refused(&discovery.warnings))
 }
 
 /// The refusal [`Fallback::RequireYes`] raises for discovery `warnings`.

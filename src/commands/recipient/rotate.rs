@@ -36,8 +36,9 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
         )));
     }
     check_owner(&old, user.as_deref(), args.skip_owner_check)?;
-    // Refuse a re-key that would miss files before a new key is generated.
-    refuse_incomplete_rekey(ui, &repo, &config.encrypted_globs)?;
+    // Refuse a re-key through a symlink, or one that would miss files,
+    // before a new key is generated.
+    preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::RequireYes)?;
 
     let allowed = config.allowed_stores()?;
     let identity = keys::generate(
@@ -64,7 +65,7 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
         )));
     }
 
-    let snapshot = ConfigSnapshot::capture(&repo, &sops_config, LinkPolicy::from_ui(ui));
+    let snapshot = ConfigSnapshot::capture(&repo, &sops_config);
     if let Some(member) = config.recipients.iter_mut().find(|r| r.name == name) {
         member.public_key = identity.public_key.clone();
         member.store = Some(identity.store);
@@ -159,9 +160,8 @@ fn check_owner(old: &Recipient, me: Option<&str>, skip: bool) -> Result<()> {
 /// Re-encrypt every managed file under a new data key (`sops rotate -i`).
 fn new_data_key(ui: &Ui, repo: &Path) -> Result<()> {
     let globs = load_config(repo)?.encrypted_globs;
-    let policy = LinkPolicy::from_ui(ui);
     for file in discover_and_warn(ui, repo, &globs, Fallback::RequireYes)? {
-        verify_before_rewrite(repo, &file, policy)?;
+        verify_before_rewrite(repo, &file)?;
         sops::rotate_in_place(&file, sops::FileType::from_path(&file))?;
         ui.success(format!(
             "new data key for {}",
