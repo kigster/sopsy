@@ -224,7 +224,8 @@ pub struct SetArgs {
     pub key: String,
 
     /// The value. Omit it to be asked (hidden) or, without a terminal, to read
-    /// it from stdin; a value typed here lands in your shell history.
+    /// it from stdin; a value typed here lands in your shell history. With
+    /// prompts off (`-y`) and no pipe on stdin, `set` fails instead of waiting.
     pub value: Option<String>,
 
     /// The encrypted file to change.
