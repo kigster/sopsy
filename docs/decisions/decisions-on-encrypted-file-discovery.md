@@ -35,5 +35,16 @@ flowchart LR
 - Discovery is incomplete when the rules cannot be followed (unreadable `.sops.yaml`, no creation rule, a `path_regex` with syntax the matcher cannot read, a git failure), when a listed file is missing from the working tree (sparse checkout, unstaged deletion), or when a selected file cannot be read.
   - `recipient add`, `approve`, break-glass and CI ceremonies: warn, re-key what was found, succeed.
   - `recipient remove`, `recipient rotate` (and `--new-data-key`), `rotate-data-key`: fail with an error, unless `-y/--yes` (or `SOPSY_ASSUME_YES`) accepts it. A missed file there keeps a revoked key silently. `remove` and `rotate` check before changing anything, so a refusal needs no rollback and `rotate` generates no key.
-- Regex matching is sopsy's small matcher, shared with `sopsy check` in `src/sops/rules.rs`. It supports `^ $ . *`, the classes `\d \w \s \D \W \S` with Go RE2's ASCII meaning (sops is written in Go), and `\` before punctuation as a literal. Any other syntax makes the rules unfollowable rather than matching literally: `( ) | [ ] { } + ?`, and any other escaped letter or digit (`\b`, `\A`, `\pL`, `\1`, `\t`).
+- Regex matching is sopsy's small matcher, shared with `sopsy check` in `src/sops/rules.rs`. It reads a `path_regex` exactly as Go's [`regexp`](https://pkg.go.dev/regexp/syntax) does (sops is written in Go), or refuses it. It supports:
+  - a `^` as the first character and a `$` as the last, anchoring the path's start and end;
+  - `.`, any character but a newline;
+  - `*` after a character, `.`, class or escape, repeating it zero or more times;
+  - the classes `\d \w \s \D \W \S`, with Go RE2's ASCII meaning;
+  - `\` before ASCII punctuation, as that literal character (`\.`, `\$`, `\^`, `\\`);
+  - any other character, including non-ASCII, as itself.
+- Any other syntax makes the rules unfollowable rather than matching differently from sops:
+  - `( ) | [ ] { } + ?`;
+  - `\` before any other letter or digit (`\b`, `\A`, `\pL`, `\1`, `\t`) or before a non-ASCII character, or a trailing `\`;
+  - a `^` anywhere but first or a `$` anywhere but last (`a$b`, `^^x`, `x$$`): Go reads it as an anchor, never as a literal;
+  - a `*` with nothing to repeat: first, right after the leading `^` (`^*x`), or right after another `*` (`a**`).
 - `sopsy check` examines the glob matches plus every `*.encrypted` path git lists, covered or not. Its coverage and metadata invariants then fail an uncovered or plaintext one. It skips the link rules and does not require ciphertext, because it reports files that lack it.

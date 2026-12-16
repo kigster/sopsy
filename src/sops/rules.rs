@@ -66,9 +66,10 @@ impl CreationRules {
     }
 
     /// Why sopsy cannot follow these rules, or `None` when it can: there are
-    /// none, or a `path_regex` uses syntax beyond `^ $ . *`, the classes
-    /// `\d \w \s \D \W \S` and escaped punctuation, which [`Self::covers`]
-    /// would read as literals and so match nothing.
+    /// none, or a `path_regex` uses syntax beyond a leading `^`, a trailing
+    /// `$`, `.`, `*` after something to repeat, the classes
+    /// `\d \w \s \D \W \S` and escaped ASCII punctuation, which
+    /// [`Self::covers`] would read differently from sops.
     pub(crate) fn unfollowable(&self) -> Option<String> {
         if self.rules.is_empty() {
             return Some(format!("{SOPS_CONFIG_FILE} has no creation rule"));
@@ -80,7 +81,8 @@ impl CreationRules {
             .map(|regex| {
                 format!(
                     "creation rule `{regex}` uses regex syntax sopsy cannot follow \
-                     (only `^ $ . *`, `\\d \\w \\s \\D \\W \\S` and `\\` before punctuation)"
+                     (only a leading `^`, a trailing `$`, `. *`, `\\d \\w \\s \\D \\W \\S` \
+                     and `\\` before ASCII punctuation)"
                 )
             })
     }
@@ -107,26 +109,53 @@ impl CreationRules {
     }
 }
 
-/// Whether `pattern` uses a metacharacter [`regex_is_match`] does not support:
-/// grouping, alternation, sets, counted or `+`/`?` repetition, or an escaped
-/// letter or digit other than a supported class (`\b`, `\A`, `\pL`, `\1`,
-/// `\t`, …), which the matcher would read as a literal.
+/// Whether `pattern` uses syntax [`regex_is_match`] would read differently
+/// from Go's `regexp`, which sops compiles rules with
+/// (<https://pkg.go.dev/regexp/syntax>):
+///
+/// - grouping, alternation, sets, counted or `+`/`?` repetition;
+/// - an escaped letter or digit other than a supported class (`\b`, `\A`,
+///   `\pL`, `\1`, `\t`, …), which the matcher would read as a literal;
+/// - a `^` anywhere but first or a `$` anywhere but last, which Go reads as
+///   an anchor that cannot match mid-path;
+/// - a `*` with nothing to repeat (first, after the leading `^`, or after
+///   another `*`), a trailing `\`, or a `\` before a non-ASCII character,
+///   which Go rejects or reads as a repeated anchor.
 fn uses_unsupported_syntax(pattern: &str) -> bool {
-    let mut chars = pattern.chars();
-    while let Some(c) = chars.next() {
+    let chars: Vec<char> = pattern.chars().collect();
+    let last = chars.len().saturating_sub(1);
+    // Whether the element before the current one can take a `*`.
+    let mut repeatable = false;
+    let mut index = 0;
+    while let Some(&c) = chars.get(index) {
         match c {
+            '\\' if escape_is_unsupported(chars.get(index + 1).copied()) => return true,
             '\\' => {
-                if chars.next().is_some_and(|escaped| {
-                    escaped.is_ascii_alphanumeric() && Class::of(escaped).is_none()
-                }) {
-                    return true;
-                }
+                index += 2;
+                repeatable = true;
+                continue;
             }
+            '^' if index != 0 => return true,
+            '$' if index != last => return true,
+            '*' if !repeatable => return true,
             '(' | ')' | '|' | '[' | ']' | '{' | '}' | '+' | '?' => return true,
             _ => {}
         }
+        repeatable = !matches!(c, '^' | '*');
+        index += 1;
     }
     false
+}
+
+/// Whether the character after a `\` makes an escape the matcher cannot
+/// read as Go does: none (a trailing `\`), a non-ASCII character, or a
+/// letter or digit that names no supported class.
+fn escape_is_unsupported(escaped: Option<char>) -> bool {
+    match escaped {
+        None => true,
+        Some(c) if !c.is_ascii() => true,
+        Some(c) => c.is_ascii_alphanumeric() && Class::of(c).is_none(),
+    }
 }
 
 /// A character class written as a `\` escape, with Go RE2's ASCII meaning
@@ -166,7 +195,7 @@ impl Class {
 /// One single-character element of a pattern.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Atom {
-    /// `.`: any character.
+    /// `.`: any character but a newline, as in Go without the `s` flag.
     Any,
     /// A plain or `\`-escaped character, matched as itself.
     Literal(char),
@@ -191,7 +220,7 @@ impl Atom {
 
     fn matches(self, c: char) -> bool {
         match self {
-            Self::Any => true,
+            Self::Any => c != '\n',
             Self::Literal(literal) => c == literal,
             Self::Class(class, negated) => class.contains(c) != negated,
         }
@@ -204,7 +233,9 @@ impl Atom {
 /// algorithm extended with `\` escapes) supporting `^`, `$`, `.`, `*`, the
 /// classes `\d \w \s \D \W \S`, and escaped literals (e.g. `\.`). This
 /// covers the path regexes sops creation rules use in practice (`.*`,
-/// `\.encrypted$`, `^env\d/`) without a regex dependency.
+/// `\.encrypted$`, `^env\d/`) without a regex dependency. It reads a pattern
+/// as Go does only when [`uses_unsupported_syntax`] passes it; re-key
+/// discovery checks that first through [`CreationRules::unfollowable`].
 fn regex_is_match(pattern: &str, text: &str) -> bool {
     let pat: Vec<char> = pattern.chars().collect();
     let txt: Vec<char> = text.chars().collect();
