@@ -241,19 +241,6 @@ fn maybe_setup_break_glass(ui: &Ui, root: &Path, args: &InitArgs) -> Result<bool
     Ok(true)
 }
 
-/// Determine the age recipient for this repository.
-///
-/// Resolution order: an explicit `--public-key`, then `--no-generate`
-/// (which errors, since no key is available), otherwise a generated Secure
-/// Enclave identity. In interactive mode the user may opt to paste a key
-/// instead of generating one.
-/// Refuse to silently adopt an *ancestor* git repository as the secrets repo.
-///
-/// If you run `sopsy init` in a directory you forgot to `git init`, git walks
-/// upward and finds the nearest enclosing repo — which can be your entire `$HOME`.
-/// sopsy would then write `.sops.yaml`/`.sopsy.yml` there and try to scan it.
-/// When the resolved root is not the current directory, warn (loudly if it is
-/// `$HOME`) and require confirmation (or `--allow-ancestor-repo`).
 /// Refuse an existing `.sops.yaml` that lists anything but age public keys:
 /// `sops` would reject it only after a key had been generated for it.
 fn check_existing_sops_yaml(path: &Path) -> Result<()> {
@@ -274,6 +261,13 @@ fn check_existing_sops_yaml(path: &Path) -> Result<()> {
     )))
 }
 
+/// Refuse to silently adopt an *ancestor* git repository as the secrets repo.
+///
+/// If you run `sopsy init` in a directory you forgot to `git init`, git walks
+/// upward and finds the nearest enclosing repo — which can be your entire `$HOME`.
+/// sopsy would then write `.sops.yaml`/`.sopsy.yml` there and try to scan it.
+/// When the resolved root is not the current directory, warn (loudly if it is
+/// `$HOME`) and require confirmation (or `--allow-ancestor-repo`).
 fn guard_repo_root(ui: &Ui, cwd: &Path, root: &Path, args: &InitArgs) -> Result<()> {
     let same = std::fs::canonicalize(cwd).ok() == std::fs::canonicalize(root).ok();
     if same {
@@ -305,8 +299,10 @@ fn guard_repo_root(ui: &Ui, cwd: &Path, root: &Path, args: &InitArgs) -> Result<
     };
     if !proceed {
         return Err(Error::Validation(format!(
-            "aborted: {} is not a git repository — run `git init` here first",
-            cwd.display()
+            "aborted: {} is not a git repository; run `git init` here first, or pass \
+             --allow-ancestor-repo to use the repository at {}",
+            cwd.display(),
+            root.display()
         )));
     }
     Ok(())
@@ -446,6 +442,12 @@ fn prompt_allow_stores(ui: &Ui) -> Result<Vec<String>> {
     })
 }
 
+/// Determine the age recipient for this repository.
+///
+/// Resolution order: an explicit `--public-key`, then `--no-generate`
+/// (which errors, since no key is available), otherwise a generated Secure
+/// Enclave identity. In interactive mode the user may opt to paste a key
+/// instead of generating one.
 fn acquire_recipient(ui: &Ui, args: &InitArgs, allowed: Option<&[Store]>) -> Result<Recipient> {
     let name = args
         .recipient_name
