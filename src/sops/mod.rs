@@ -48,25 +48,23 @@ fn sops_bin() -> OsString {
     std::env::var_os(SOPS_BIN_ENV).unwrap_or_else(|| OsString::from(SOPS_BIN))
 }
 
-/// Refuse to run sops on `file` when the `.sops.yaml` it would read is a
-/// symlink in a repository. sops reads that file on every run, decrypting
-/// included (its `stores:` settings), looking in the working directory and
-/// then each one above it; sopsy checks that same file (#95). A link at or
-/// below the git root of `file` or of the working directory is refused; one
-/// above them, or outside any repository, is the user's own (#99). `file` is
-/// the file sops will work on, or a directory in the repository being worked
-/// on. Commands call this before they prompt for a key or write anything,
-/// and [`command`] calls it again before every sops run that reads the
-/// config.
-pub(crate) fn refuse_linked_config(file: &Path) -> Result<()> {
-    linked_config::refuse_linked_config(&std::env::current_dir()?, file)
+/// Refuse to run sops when the `.sops.yaml` it would read is a symlink in a
+/// repository. sops reads that file on every run, decrypting included (its
+/// `stores:` settings), looking in the working directory and then each one
+/// above it; sopsy checks that same file (#95). A link outside any
+/// repository, such as a dotfile manager's `~/.sops.yaml`, is the user's own
+/// and allowed (#99). Commands call this before they prompt for a key or
+/// write anything, and [`command`] calls it again before every sops run that
+/// reads the config.
+pub(crate) fn refuse_linked_config() -> Result<()> {
+    linked_config::refuse_linked_config(&std::env::current_dir()?)
 }
 
-/// A `sops` command for `file` (honoring [`SOPS_BIN_ENV`]) pointed at the
-/// sopsy key file, after [`refuse_linked_config`] passed. Every sops run that
-/// reads `.sops.yaml` is built here.
-pub(crate) fn command(file: &Path) -> Result<Command> {
-    refuse_linked_config(file)?;
+/// A `sops` command (honoring [`SOPS_BIN_ENV`]) pointed at the sopsy key
+/// file, after [`refuse_linked_config`] passed. Every sops run that reads
+/// `.sops.yaml` is built here.
+pub(crate) fn command() -> Result<Command> {
+    refuse_linked_config()?;
     let mut command = Command::new(sops_bin());
     crate::keystore::configure_sops_env(&mut command);
     Ok(command)
@@ -203,7 +201,7 @@ pub fn ensure_available() -> Result<()> {
 /// stdio is inherited so the editor takes over the terminal. When `editor` is
 /// `Some`, the `EDITOR` environment variable is set for the child process.
 pub fn edit(file: &Path, editor: Option<&str>, sops_args: &[String]) -> Result<()> {
-    let mut command = command(file)?;
+    let mut command = command()?;
     if let Some(editor) = editor {
         command.env("EDITOR", editor);
     }
@@ -230,7 +228,7 @@ pub fn edit(file: &Path, editor: Option<&str>, sops_args: &[String]) -> Result<(
 /// relying on `.sops.yaml` creation rules to supply the recipients.
 pub fn encrypt_in_place(file: &Path, file_type: FileType) -> Result<()> {
     let ty = file_type.as_sops_type();
-    let mut command = command(file)?;
+    let mut command = command()?;
     let output = command
         .args(["--encrypt", "--input-type", ty, "--output-type", ty])
         .arg("--in-place")
@@ -252,7 +250,7 @@ pub fn encrypt_to_bytes(
     filename_override: &Path,
 ) -> Result<Vec<u8>> {
     let ty = file_type.as_sops_type();
-    let mut command = command(file)?;
+    let mut command = command()?;
     let output = command
         .args(["--encrypt", "--input-type", ty, "--output-type", ty])
         .arg("--filename-override")
@@ -277,7 +275,7 @@ pub fn decrypt_bytes(file: &Path, file_type: FileType) -> Result<Vec<u8>> {
 /// itself (before a prompt, say), so `sops filestatus` runs only once.
 pub(crate) fn decrypt_checked_bytes(file: &Path, file_type: FileType) -> Result<Vec<u8>> {
     let ty = file_type.as_sops_type();
-    let mut command = command(file)?;
+    let mut command = command()?;
     let output = command
         .args(["--decrypt", "--input-type", ty, "--output-type", ty])
         .arg(file)
@@ -373,7 +371,7 @@ pub fn decrypt_as_json(file: &Path, file_type: FileType) -> Result<String> {
 /// [`decrypt_as_json`] for a caller that has already run [`ensure_encrypted`]
 /// itself (before a prompt, say), so `sops filestatus` runs only once.
 pub(crate) fn decrypt_checked_as_json(file: &Path, file_type: FileType) -> Result<String> {
-    let mut command = command(file)?;
+    let mut command = command()?;
     let output = command
         .args(["--decrypt", "--input-type", file_type.as_sops_type()])
         .args(["--output-type", "json"])
@@ -396,7 +394,7 @@ pub fn set_value(file: &Path, file_type: FileType, path: &str, json_value: &str)
         "`sopsy set` (it passes the value on stdin)",
     )?;
     let ty = file_type.as_sops_type();
-    let mut command = command(file)?;
+    let mut command = command()?;
     let mut child = command
         .args([
             "set",
@@ -426,7 +424,7 @@ pub fn set_value(file: &Path, file_type: FileType, path: &str, json_value: &str)
 /// Remove `path` from `file`, in place.
 pub fn unset_value(file: &Path, file_type: FileType, path: &str) -> Result<()> {
     let ty = file_type.as_sops_type();
-    let mut command = command(file)?;
+    let mut command = command()?;
     let output = command
         .args(["unset", "--input-type", ty, "--output-type", ty])
         .arg(file)
@@ -439,7 +437,7 @@ pub fn unset_value(file: &Path, file_type: FileType, path: &str) -> Result<()> {
 /// recipients (`sops rotate -i`).
 pub fn rotate_in_place(file: &Path, file_type: FileType) -> Result<()> {
     let ty = file_type.as_sops_type();
-    let mut command = command(file)?;
+    let mut command = command()?;
     let output = command
         .args([
             "rotate",

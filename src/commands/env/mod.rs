@@ -27,7 +27,7 @@ pub use values::{set, unset};
 /// read, is refused before any key prompt: sopsy works on real files only.
 fn encrypted_file_type(file: &Path, explicit: Option<FileType>) -> Result<FileType> {
     crate::fs_guard::require_real_file(file)?;
-    crate::sops::refuse_linked_config(file)?;
+    crate::sops::refuse_linked_config()?;
     if !file.exists() {
         return Err(Error::FileNotFound(file.to_path_buf()));
     }

@@ -612,7 +612,7 @@ pub(crate) fn run_updatekeys(ui: &Ui, repo: &Path, skip: bool, fallback: Fallbac
     let globs = configured_globs(repo)?;
     let files = discover_and_warn(ui, repo, &globs, fallback)?;
     if !files.is_empty() {
-        sops::refuse_linked_config(repo)?;
+        sops::refuse_linked_config()?;
         crate::commands::keys::prompt_for_yubikey_if_needed(ui)?;
     }
     if files.is_empty() {
@@ -634,7 +634,7 @@ pub(crate) fn run_updatekeys(ui: &Ui, repo: &Path, skip: bool, fallback: Fallbac
 /// Run `sops updatekeys -y --input-type T <file>` for a single file.
 fn updatekeys_file(file: &Path) -> Result<()> {
     let ty = sops::FileType::from_path(file).as_sops_type();
-    let output = sops::command(file)?
+    let output = sops::command()?
         .arg("updatekeys")
         .arg("-y")
         .args(["--input-type", ty])

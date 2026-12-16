@@ -22,17 +22,16 @@ use crate::ui::Ui;
 pub fn rotate_data_key(ui: &Ui, args: &RotateDataKeyArgs) -> Result<()> {
     ui.header("sopsy rotate-data-key");
     sops::ensure_available()?;
+    sops::refuse_linked_config()?;
     // Discovered files (globs and creation rules) are re-checked before each rewrite;
     // files named on the command line are the operator's explicit choice.
     let (files, repo) = if args.files.is_empty() {
-        sops::refuse_linked_config(Path::new("."))?;
         let repo = current_repo_root()?;
         (repository_files(ui, &repo)?, Some(repo))
     } else {
         // Every named file is vetted before any is rotated.
         for file in &args.files {
             crate::fs_guard::require_real_file(file)?;
-            sops::refuse_linked_config(file)?;
         }
         (args.files.clone(), None)
     };

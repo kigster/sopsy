@@ -3,18 +3,12 @@
 //!
 //! sops looks for `.sops.yaml` in its working directory and then each one
 //! above it, and reads the first it finds, on every run. sopsy finds that same
-//! file. When it is a symlink, sopsy refuses it if it lies at or below the git
-//! root of either:
-//!
-//! - the file being worked on, so a path argument into a repository is
-//!   checked against that repository;
-//! - the working directory, since that is where sops finds the config, so a
-//!   link in the repository you stand in is refused even when the file you
-//!   name lives elsewhere.
-//!
-//! A `.sops.yaml` above both roots, or anywhere when neither is in a
-//! repository, is the user's own file (a dotfile manager's `~/.sops.yaml`,
-//! say) and may be a symlink, like the per-user keys file.
+//! file. When it is a symlink, sopsy asks git about the directory holding it:
+//! inside any repository (the one you work in, an outer one you stand below
+//! in a nested clone or a submodule, or one git cannot read) the link is
+//! refused. Outside every repository it is the user's own file (a dotfile
+//! manager's `~/.sops.yaml`, say) and may be a symlink, like the per-user
+//! keys file.
 
 use std::path::{Path, PathBuf};
 
@@ -22,21 +16,16 @@ use super::SOPS_CONFIG_FILE;
 use crate::error::{Error, Result};
 
 /// Refuse the `.sops.yaml` sops will find from `start`, its working
-/// directory, when it is a symlink inside the repository of `file` or of
-/// `start`. `file` is the file sops will work on, or a directory in the
-/// repository being worked on.
-pub(crate) fn refuse_linked_config(start: &Path, file: &Path) -> Result<()> {
+/// directory, when it is a symlink inside a repository.
+pub(crate) fn refuse_linked_config(start: &Path) -> Result<()> {
     let Some(config) = config_sops_reads(start) else {
         return Ok(());
     };
     if crate::fs_guard::symlink_target(&config).is_none() {
         return Ok(());
     }
-    let anchors = [existing_directory_of(file), start.to_path_buf()];
-    if anchors
-        .iter()
-        .any(|anchor| lies_in_repository(&config, anchor))
-    {
+    let directory = config.parent().unwrap_or(Path::new("."));
+    if lies_in_repository(directory) {
         return crate::fs_guard::require_real_repo_file(&config);
     }
     Ok(())
@@ -51,49 +40,27 @@ fn config_sops_reads(start: &Path) -> Option<PathBuf> {
         .find(|path| path.symlink_metadata().is_ok())
 }
 
-/// Whether `config` lies at or below the git root of the repository holding
-/// `anchor`. Outside any repository it does not. When git cannot tell (a
-/// broken repository, git missing), it does: a link is refused rather than
-/// followed on a guess.
-fn lies_in_repository(config: &Path, anchor: &Path) -> bool {
-    match crate::git::repo_root(anchor) {
-        Ok(root) => {
-            let config_dir = config.parent().unwrap_or(Path::new("."));
-            real_path(config_dir).starts_with(real_path(&root))
-        }
-        Err(Error::NotAGitRepo) => false,
+/// Whether `directory` lies in a repository. It does when git finds one, and
+/// when git cannot tell: it fails for another reason than "not a git
+/// repository" (git missing, an unsafe repository), or says so while a
+/// `.git` file or directory sits at or above `directory` (a gitfile pointing
+/// nowhere, a broken `.git`). A link is refused rather than followed on a
+/// guess.
+fn lies_in_repository(directory: &Path) -> bool {
+    match crate::git::repo_root(directory) {
+        Ok(_) => true,
+        Err(Error::NotAGitRepo) => has_git_entry_above(directory),
         Err(_) => true,
     }
 }
 
-/// `path` with every link in it resolved, so the git root and the config's
-/// directory compare alike (macOS `/var` is `/private/var`); `path` itself
-/// when it cannot be resolved.
-fn real_path(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
-/// The directory git should look from for `path`: `path` itself when it is a
-/// directory, else its parent, walked up to the nearest directory that
-/// exists, so a path still to be created is placed in its repository.
-fn existing_directory_of(path: &Path) -> PathBuf {
-    let start = if path.is_dir() {
-        path
-    } else {
-        path.parent().unwrap_or(Path::new(""))
-    };
-    start
+/// Whether a `.git` file or directory, link or not, exists in `directory` or
+/// one above it.
+fn has_git_entry_above(directory: &Path) -> bool {
+    let absolute = std::fs::canonicalize(directory).unwrap_or_else(|_| directory.to_path_buf());
+    absolute
         .ancestors()
-        .map(|dir| {
-            if dir.as_os_str().is_empty() {
-                Path::new(".")
-            } else {
-                dir
-            }
-        })
-        .find(|dir| dir.is_dir())
-        .unwrap_or(Path::new("."))
-        .to_path_buf()
+        .any(|dir| dir.join(".git").symlink_metadata().is_ok())
 }
 
 #[cfg(all(test, unix))]
@@ -123,6 +90,14 @@ mod tests {
         (dir, nested)
     }
 
+    fn refused(start: &Path) -> bool {
+        match refuse_linked_config(start) {
+            Ok(()) => false,
+            Err(Error::Symlink(_)) => true,
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+
     #[test]
     fn sops_reads_the_first_config_above_its_directory() {
         let (dir, nested) = linked_tree();
@@ -137,33 +112,35 @@ mod tests {
         );
     }
 
-    /// Issue #99: outside any repository a linked config is the user's own.
+    /// Issue #99: a linked config above every repository is the user's own,
+    /// even from inside a repository below it.
     #[test]
-    fn a_linked_config_outside_any_repository_passes() {
+    fn a_linked_config_outside_every_repository_passes() {
         let (_dir, nested) = linked_tree();
-        assert!(refuse_linked_config(&nested, &nested.join("x.encrypted")).is_ok());
+        assert!(!refused(&nested));
+        git_init(&nested);
+        assert!(!refused(&nested));
     }
 
-    /// Issue #99: a linked config above the repository's root passes; at its
-    /// root it is refused, whether the repository is the file's or the
-    /// working directory's.
+    /// Review of #101: a linked config inside a repository is refused, also
+    /// from a repository nested below it.
     #[test]
-    fn a_linked_config_is_refused_only_inside_a_repository() {
+    fn a_linked_config_inside_a_repository_is_refused() {
         let (dir, nested) = linked_tree();
-        git_init(&nested);
-        let file = nested.join(".env.encrypted");
-        assert!(refuse_linked_config(&nested, &file).is_ok());
-
         git_init(dir.path());
-        let outside = assert_fs::TempDir::new().unwrap();
-        let elsewhere = outside.path().join(".env.encrypted");
-        let err = refuse_linked_config(dir.path(), &elsewhere).unwrap_err();
-        assert!(matches!(err, Error::Symlink(_)), "{err:?}");
-        // From the nested repository the config is above its root, but the
-        // file named lives in the outer one, at whose root the link sits.
-        assert!(refuse_linked_config(&nested, &file).is_ok());
-        let err = refuse_linked_config(&nested, &dir.path().join("x")).unwrap_err();
-        assert!(matches!(err, Error::Symlink(_)), "{err:?}");
+        assert!(refused(dir.path()));
+        assert!(refused(&nested));
+        git_init(&nested);
+        assert!(refused(&nested));
+    }
+
+    /// Review of #101: a `.git` git cannot follow still marks a repository.
+    #[test]
+    fn a_linked_config_beside_a_broken_git_entry_is_refused() {
+        let (dir, nested) = linked_tree();
+        std::fs::write(dir.path().join(".git"), "gitdir: /nonexistent\n").unwrap();
+        assert!(refused(&nested));
+        assert!(has_git_entry_above(&nested));
     }
 
     /// A real config, or none, always passes.
@@ -171,19 +148,8 @@ mod tests {
     fn a_real_config_or_none_passes() {
         let dir = assert_fs::TempDir::new().unwrap();
         git_init(dir.path());
-        assert!(refuse_linked_config(dir.path(), dir.path()).is_ok());
+        assert!(!refused(dir.path()));
         std::fs::write(dir.path().join(SOPS_CONFIG_FILE), "").unwrap();
-        assert!(refuse_linked_config(dir.path(), dir.path()).is_ok());
-    }
-
-    #[test]
-    fn a_missing_file_is_placed_in_the_nearest_existing_directory() {
-        let dir = assert_fs::TempDir::new().unwrap();
-        assert_eq!(
-            existing_directory_of(&dir.path().join("gone/deeper/x")),
-            dir.path()
-        );
-        assert_eq!(existing_directory_of(dir.path()), dir.path());
-        assert_eq!(existing_directory_of(Path::new("x")), Path::new("."));
+        assert!(!refused(dir.path()));
     }
 }
