@@ -327,9 +327,11 @@ fn quote(subject: &str) -> String {
 
 /// Ensure `pattern` is present in the repository's `.gitignore`, appending it if
 /// missing. Returns `true` if the file was modified, `false` if `pattern` was
-/// already present. Idempotent.
+/// already present. Idempotent. A symlinked `.gitignore` is refused, not
+/// followed.
 pub fn ensure_gitignored(repo: &Path, pattern: &str) -> Result<bool> {
     let gitignore = repo.join(".gitignore");
+    crate::fs_guard::require_real_file(&gitignore)?;
     let existing = match std::fs::read_to_string(&gitignore) {
         Ok(contents) => contents,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),

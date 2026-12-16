@@ -51,9 +51,12 @@ impl CreationRules {
         })
     }
 
-    /// Read `<repo>/.sops.yaml`; `Ok(None)` when there is none.
+    /// Read `<repo>/.sops.yaml`; `Ok(None)` when there is none, and
+    /// [`Error::Symlink`] when it is a symlink.
     pub(crate) fn load(repo: &Path) -> Result<Option<Self>> {
-        match std::fs::read_to_string(repo.join(SOPS_CONFIG_FILE)) {
+        let path = repo.join(SOPS_CONFIG_FILE);
+        crate::fs_guard::require_real_file(&path)?;
+        match std::fs::read_to_string(path) {
             Ok(raw) => Self::parse(&raw).map(Some),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err.into()),

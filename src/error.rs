@@ -63,6 +63,21 @@ pub enum Error {
     #[error("validation failed: {0}")]
     Validation(String),
 
+    /// sopsy works on real files only: `link` is a symbolic link, which sopsy
+    /// refuses rather than follows (issue #95).
+    #[error(
+        "`{}` is a symlink to `{}`; sopsy works on real files only, so use `{}` itself",
+        link.display(),
+        target.display(),
+        target.display()
+    )]
+    Symlink {
+        /// The path as sopsy was given it.
+        link: PathBuf,
+        /// The real file at the end of the link.
+        target: PathBuf,
+    },
+
     /// The current directory is not inside a git repository.
     #[error("not inside a git repository")]
     NotAGitRepo,

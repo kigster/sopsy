@@ -279,7 +279,9 @@ fn repo_checks(ui: &Ui) {
 
     // `.sops.yaml` — consumed by sops itself; we only verify it parses as YAML.
     let sops_yaml = root.join(".sops.yaml");
-    if sops_yaml.exists() {
+    if let Err(err) = crate::fs_guard::require_real_file(&sops_yaml) {
+        ui.failure(err.to_string());
+    } else if sops_yaml.exists() {
         match parse_yaml(&sops_yaml) {
             Ok(()) => ui.success(".sops.yaml present and parses"),
             Err(err) => ui.failure(format!(".sops.yaml present but failed to parse: {err}")),
@@ -292,7 +294,9 @@ fn repo_checks(ui: &Ui) {
     // Loaded *unverified*: the doctor is the one place allowed to read a file
     // whose checksum is stale, because its job is to repair the checksum.
     let sopsy_yml = root.join(CONFIG_FILE_NAME);
-    if sopsy_yml.exists() {
+    if let Err(err) = crate::fs_guard::require_real_file(&sopsy_yml) {
+        ui.failure(err.to_string());
+    } else if sopsy_yml.exists() {
         match Config::load_unverified(&sopsy_yml) {
             Ok((config, raw)) => {
                 ui.success(format!("{CONFIG_FILE_NAME} present and parses"));
@@ -319,6 +323,10 @@ fn repo_checks(ui: &Ui) {
 fn checksum_check(ui: &Ui, config_path: &Path, config: &Config, raw: &str) {
     let expected = config.compute_checksum(raw);
     let sha_path = Config::checksum_path(config_path);
+    if let Err(err) = crate::fs_guard::require_real_file(&sha_path) {
+        ui.failure(err.to_string());
+        return;
+    }
     let stored = std::fs::read_to_string(&sha_path).ok();
     if stored.as_deref().map(str::trim) == Some(expected.as_str()) {
         ui.success(format!("{CHECKSUM_FILE_NAME} integrity checksum verified"));

@@ -331,13 +331,16 @@ impl Config {
     /// Returns [`Error::FileNotFound`] if the file does not exist,
     /// [`Error::Parse`] if it cannot be deserialized, and [`Error::Validation`]
     /// if the sidecar checksum does not match (tamper evidence) or an
-    /// `encrypted_globs` entry reaches outside the repository. A missing
+    /// `encrypted_globs` entry reaches outside the repository, and
+    /// [`Error::Symlink`] when either file is a symlink. A missing
     /// sidecar is accepted — repos initialised by older sopsy versions have
     /// none; `sopsy doctor` writes it.
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let (config, raw) = Self::load_unverified(path)?;
-        if let Ok(stored) = std::fs::read_to_string(Self::checksum_path(path))
+        let checksum_path = Self::checksum_path(path);
+        crate::fs_guard::require_real_file(&checksum_path)?;
+        if let Ok(stored) = std::fs::read_to_string(checksum_path)
             && stored.trim() != config.compute_checksum(&raw)
         {
             return Err(Error::Validation(format!(
@@ -360,6 +363,7 @@ impl Config {
     /// through [`Config::load`].
     pub fn load_unverified(path: impl AsRef<Path>) -> Result<(Self, String)> {
         let path = path.as_ref();
+        crate::fs_guard::require_real_file(path)?;
         if !path.exists() {
             return Err(Error::FileNotFound(path.to_path_buf()));
         }
@@ -378,15 +382,16 @@ impl Config {
 
     /// Serialize and write the configuration to `path`, then recompute and
     /// write the `.sopsy.sha` sidecar from the exact bytes written — every
-    /// save refreshes both files together.
+    /// save refreshes both files together. Refuses, writing nothing, when
+    /// either is a symlink.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
+        let checksum_path = Self::checksum_path(path);
+        crate::fs_guard::require_real_file(path)?;
+        crate::fs_guard::require_real_file(&checksum_path)?;
         let yaml = serde_yaml_ng::to_string(self)?;
         std::fs::write(path, &yaml)?;
-        std::fs::write(
-            Self::checksum_path(path),
-            format!("{}\n", self.compute_checksum(&yaml)),
-        )?;
+        std::fs::write(checksum_path, format!("{}\n", self.compute_checksum(&yaml)))?;
         Ok(())
     }
 
