@@ -1061,6 +1061,68 @@ mod tests {
         );
     }
 
+    /// Review of #40: a tracked, rule-covered file missing from the working
+    /// tree (sparse checkout, or deleted) cannot be re-keyed; discovery warns,
+    /// which `RequireYes` turns into a refusal.
+    #[test]
+    fn a_tracked_file_missing_from_the_tree_draws_a_warning() {
+        let dir = TempDir::new().unwrap();
+        let repo = dir.path();
+        git(repo, &["init", "-q"]);
+        std::fs::write(
+            repo.join(".sops.yaml"),
+            "creation_rules:\n  - path_regex: '\\.encrypted$'\n    age: age1test\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(repo.join("a")).unwrap();
+        std::fs::write(repo.join("a/gone.env.encrypted"), "X=ENC[v]\n").unwrap();
+        git(repo, &["add", "a/gone.env.encrypted"]);
+        std::fs::remove_file(repo.join("a/gone.env.encrypted")).unwrap();
+        let discovery = discover_encrypted_files(repo, &[], LinkPolicy::RepoOnly);
+        assert!(
+            discovery
+                .warnings
+                .iter()
+                .any(|w| w.contains("a/gone.env.encrypted")),
+            "{:?}",
+            discovery.warnings
+        );
+    }
+
+    /// Review of #40: a selected file sopsy cannot read is not silently
+    /// dropped; discovery warns, which `RequireYes` turns into a refusal.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_candidate_draws_a_warning() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let repo = dir.path();
+        git(repo, &["init", "-q"]);
+        std::fs::write(
+            repo.join(".sops.yaml"),
+            "creation_rules:\n  - path_regex: '\\.encrypted$'\n    age: age1test\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(repo.join("a")).unwrap();
+        let locked = repo.join("a/locked.env.encrypted");
+        std::fs::write(&locked, "X=ENC[v]\n").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::read(&locked).is_ok(); // root reads anyway
+        let discovery = discover_encrypted_files(repo, &[], LinkPolicy::RepoOnly);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
+        if readable {
+            return;
+        }
+        assert!(
+            discovery
+                .warnings
+                .iter()
+                .any(|w| w.contains("a/locked.env.encrypted")),
+            "{:?}",
+            discovery.warnings
+        );
+    }
+
     /// Review of #40: a rule without a `path_regex` covers every file, as in
     /// sops, so discovery follows it to nested files.
     #[test]

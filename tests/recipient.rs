@@ -2067,6 +2067,10 @@ fn remove_refuses_a_glob_only_rekey_without_yes_but_add_and_approve_proceed() {
     added.expect("recipient add warns and proceeds");
     let err = removed.expect_err("recipient remove must refuse a glob-only re-key");
     assert!(err.to_string().contains("--yes"), "{err}");
+    assert!(
+        !err.to_string().contains("--no-updatekeys"),
+        "a refusal before any change needs no rollback advice: {err}"
+    );
     assert!(still_there, "a refused remove must roll back");
     removed_with_yes.expect("recipient remove --yes proceeds with the globs");
     assert!(gone, "remove --yes removes the recipient");
@@ -3071,6 +3075,36 @@ fn rotate_swaps_the_key_and_rekeys_the_secrets() {
     assert!(with_new.unwrap().contains("FOO=bar"));
     assert!(with_old.is_err(), "the old key must no longer decrypt");
     assert_eq!(before, after, "without --new-data-key the data key is kept");
+}
+
+/// Review of #40: a refused glob-only rotation is refused before a new key is
+/// generated, so no unused identity is stored.
+#[test]
+#[serial]
+fn rotate_refuses_a_glob_only_rekey_before_generating_a_key() {
+    let original = std::env::current_dir().unwrap();
+    let dir = TempDir::new().unwrap();
+    let (repo, key_a, _key_b) = setup_repo(dir.path());
+    write_unfollowable_sops_yaml(&repo, &key_a.public);
+    let keys = repo.join("member-keys.txt");
+    std::fs::copy(&key_a.file, &keys).unwrap();
+    let keys_before = std::fs::read(&keys).unwrap();
+    set_age_key_file(None);
+    set_env("SOPSY_KEYS_FILE", Some(&keys));
+    set_env("SOPSY_ASSUME_YES", None);
+
+    let result = recipient::run(&test_ui(), &rotate_command("original"));
+    let keys_after = std::fs::read(&keys).unwrap();
+    set_env("SOPSY_KEYS_FILE", None);
+    restore_cwd(&original);
+
+    let err = result.expect_err("rotate must refuse a glob-only re-key");
+    assert!(err.to_string().contains("--yes"), "{err}");
+    // Compare without printing: the file holds private keys.
+    assert!(
+        keys_before == keys_after,
+        "no key may be generated or stored"
+    );
 }
 
 #[test]
