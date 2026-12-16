@@ -254,7 +254,8 @@ mod tests {
                     key: Default::default(),
                     no_break_glass: true,
                     skip_deps: true,
-                    force: false,
+                    overwrite: false,
+                    allow_ancestor_repo: false,
                 })
             )
             .is_err()

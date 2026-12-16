@@ -55,7 +55,10 @@ mod tests {
         all_commands(&Cli::command(), "sopsy".to_string(), &mut commands);
         let flatteners: Vec<_> = commands
             .iter()
-            .filter(|(_, cmd)| cmd.get_arguments().any(|a| a.get_id() == "overwrite"))
+            .filter(|(_, cmd)| {
+                cmd.get_arguments().any(|a| a.get_id() == "write")
+                    && cmd.get_arguments().any(|a| a.get_id() == "overwrite")
+            })
             .collect();
         assert_eq!(
             flatteners.len(),

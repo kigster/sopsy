@@ -49,7 +49,7 @@ pub(super) fn break_glass(ui: &Ui, args: &RecipientBreakGlassArgs) -> Result<()>
         PortableKeyKind::BreakGlass,
         &args.output,
         args.name.as_deref(),
-        args.force,
+        args.overwrite,
         args.no_updatekeys,
     )
 }
@@ -67,7 +67,7 @@ pub(super) fn ci(ui: &Ui, args: &RecipientCiArgs) -> Result<()> {
         PortableKeyKind::Ci,
         &args.output,
         args.name.as_deref(),
-        args.force,
+        args.overwrite,
         args.no_updatekeys,
     )
 }
@@ -144,7 +144,7 @@ fn portable_key_ceremony(
     kind: PortableKeyKind,
     output: &Path,
     name: Option<&str>,
-    force: bool,
+    overwrite: bool,
     no_updatekeys: bool,
 ) -> Result<()> {
     let label = kind.label();
@@ -187,9 +187,9 @@ fn portable_key_ceremony(
     let public_path = with_suffix(output, "public");
     crate::fs_guard::require_real_file(&public_path)?;
     for path in [&private_path, &public_path] {
-        if path.exists() && !force {
+        if path.exists() && !overwrite {
             return Err(Error::Validation(format!(
-                "{} already exists (pass --force to overwrite)",
+                "{} already exists (pass --overwrite to replace them)",
                 path.display()
             )));
         }
@@ -329,7 +329,7 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 /// The mode is part of the `open` call, so the key is never on disk with the
 /// permissions a permissive umask would give it, not even for the moment
 /// between a write and a later `chmod`. A path that already exists (reachable
-/// only with `--force`) is removed first and created fresh: a planted symlink is
+/// only with `--overwrite`) is removed first and created fresh: a planted symlink is
 /// replaced, never followed, and an old file's looser mode is not inherited.
 fn write_private_key(path: &Path, identity: &str) -> std::io::Result<()> {
     use std::io::Write;

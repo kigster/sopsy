@@ -187,7 +187,7 @@ pub struct Config {
 
     /// How long a pending join request stays valid, as a human duration string
     /// (e.g. `"72h"`, `"3d"`). `sopsy approve` refuses older requests unless
-    /// `--force` is given; it doubles as a plain-text "approve me promptly"
+    /// `--allow-expired` is given; it doubles as a plain-text "approve me promptly"
     /// reminder. Falls back to 72h when unset or unparseable.
     #[serde(
         default = "default_request_ttl",
