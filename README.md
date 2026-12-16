@@ -6,7 +6,7 @@
 >
 > **Breaking changes in version 2.2.0**:
 >
-> - **sopsy works on real files only.** A symlink is refused with an error that names the link and its target. This covers a file you pass to a command, an `-o`/`-w` destination, the repository's `.sopsy.yml`, `.sopsy.sha`, `.sops.yaml` and `.gitignore`, and every encrypted file that membership changes or `rotate-data-key` would re-key. Replace each link with the real file. See [Why sopsy works on real files only](#why-sopsy-works-on-real-files-only).
+> - **sopsy works on real files only.** A symlink is refused with an error that names the link and its target. This covers a file you pass to a command, an `-o`/`-w` destination, the repository's `.sopsy.yml`, `.sopsy.sha`, `.sops.yaml` and `.gitignore`, and every encrypted file that membership changes or `rotate-data-key` would re-key. Replace each link with the real file. A `.sops.yaml` outside every repository, such as `~/.sops.yaml`, may be a symlink. See [Why sopsy works on real files only](#why-sopsy-works-on-real-files-only).
 > - **`--[no-]external-symlinks` is removed.** Scripts that pass it now fail with an unknown-flag error. Hard-linked files found while re-keying are always skipped, with a note.
 > - **`sopsy check` has a ninth invariant:** a symlinked encrypted file, or a symlinked directory a glob reaches one through, fails it, so CI that passed on 2.1 can now fail.
 >
@@ -843,10 +843,11 @@ None of this needs a clever attacker. A well-meaning shortcut, such as linking a
 
 So sopsy does the simple, predictable thing: **it works on real files only.** When it meets a symlink, it stops and says exactly which link points where, so the fix is obvious and nothing is read, written or shared first.
 
-Two things are allowed:
+Three things are allowed:
 
 - **Hard links** work when you name the file directly. Git cannot store them, so a pull request cannot plant one. They also cannot point at folders or across drives.
 - **Your personal keys file** (outside the project) may be a symlink. Dotfile managers often link it, it lives only on your machine, and teammates cannot change it.
+- **A `.sops.yaml` outside every repository**, such as the `~/.sops.yaml` a dotfile manager links, may be a symlink for the same reason; one inside any repository, yours or one around it, may not.
 
 ______________________________________________________________________
 
@@ -875,7 +876,7 @@ These apply to **every** subcommand (they are global and may appear before or af
 
 > [!IMPORTANT]
 >
-> **sopsy works on real files only.** It never follows a symlink: it refuses one, naming the link and the real file at its end (`` `alias.env.encrypted` is a symlink to `.env.encrypted`; sopsy works on real files only, so use `.env.encrypted` itself ``). That holds for a file you pass to `encrypt`, `decrypt`, `edit`, `set`, `unset`, `run` or `rotate-data-key`, an `-o`/`-w` destination, the repository's `.sopsy.yml`, `.sopsy.sha`, `.sops.yaml` and `.gitignore`, and every encrypted file a glob or creation rule reaches. Every command that runs `sops`, `decrypt` included, refuses a symlinked `.sops.yaml` that sops would read (in the working directory or one above it) before it prompts for a key or writes anything. A file sopsy finds by name (a config file, or an encrypted file a glob or rule reaches) is refused with "replace the link with the file it points at", a link to nothing with "remove the link", and several links are listed one per line. A symlinked encrypted file, a symlinked directory a glob names, or a symlinked `.sops.yaml` makes membership changes and `rotate-data-key` refuse before they change anything, even with `-y`, and fails `sopsy check`. A wildcard directory segment (`*/app.encrypted`) ignores a symlinked directory such as `node_modules` unless the rest of the glob selects something through it. Destinations are opened without following a link, so one swapped in mid-command is refused too. Hard links are real files. The one exception is your per-user age keys file outside the repository, which may be a symlink: dotfile managers link it, and it holds only non-secret hardware handles. Why: [Why sopsy works on real files only](#why-sopsy-works-on-real-files-only).
+> **sopsy works on real files only.** It never follows a symlink: it refuses one, naming the link and the real file at its end (`` `alias.env.encrypted` is a symlink to `.env.encrypted`; sopsy works on real files only, so use `.env.encrypted` itself ``). That holds for a file you pass to `encrypt`, `decrypt`, `edit`, `set`, `unset`, `run` or `rotate-data-key`, an `-o`/`-w` destination, the repository's `.sopsy.yml`, `.sopsy.sha`, `.sops.yaml` and `.gitignore`, and every encrypted file a glob or creation rule reaches. Every command that runs `sops`, `decrypt` included, refuses a symlinked `.sops.yaml` that sops would read (in the working directory or one above it) and that lies in any repository before it prompts for a key or writes anything. A file sopsy finds by name (a config file, or an encrypted file a glob or rule reaches) is refused with "replace the link with the file it points at", a link to nothing with "remove the link", and several links are listed one per line. A symlinked encrypted file, a symlinked directory a glob names, or a symlinked `.sops.yaml` makes membership changes and `rotate-data-key` refuse before they change anything, even with `-y`, and fails `sopsy check`. A wildcard directory segment (`*/app.encrypted`) ignores a symlinked directory such as `node_modules` unless the rest of the glob selects something through it. Destinations are opened without following a link, so one swapped in mid-command is refused too. Hard links are real files. Files outside the repository that only you control may be symlinks: your per-user age keys file, which dotfile managers link and which holds only non-secret hardware handles, and a `.sops.yaml` outside every repository. Why: [Why sopsy works on real files only](#why-sopsy-works-on-real-files-only).
 
 > [!TIP]
 >

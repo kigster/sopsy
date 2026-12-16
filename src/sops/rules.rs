@@ -63,21 +63,6 @@ impl CreationRules {
         }
     }
 
-    /// Refuse the `.sops.yaml` sops will read when it is a symlink. sops looks
-    /// in `start` and then each directory above it, and reads the first one
-    /// it finds; sopsy checks that same file, so sops never reads through a
-    /// link.
-    pub(crate) fn refuse_linked_config_above(start: &Path) -> Result<()> {
-        let found = start
-            .ancestors()
-            .map(|dir| dir.join(SOPS_CONFIG_FILE))
-            .find(|path| path.symlink_metadata().is_ok());
-        match found {
-            Some(path) => crate::fs_guard::require_real_repo_file(&path),
-            None => Ok(()),
-        }
-    }
-
     /// Whether there are no rules at all.
     pub(crate) fn is_empty(&self) -> bool {
         self.rules.is_empty()
@@ -535,22 +520,5 @@ mod tests {
         std::os::unix::fs::symlink("shared.yaml", dir.path().join(SOPS_CONFIG_FILE)).unwrap();
         let err = CreationRules::load(dir.path()).unwrap_err();
         assert!(err.to_string().contains("is a symlink to"), "{err}");
-    }
-
-    /// Review of #98: the `.sops.yaml` sops would find above a directory is
-    /// refused when it is a symlink; a real one, or none, passes.
-    #[cfg(unix)]
-    #[test]
-    fn the_sops_yaml_above_a_directory_must_be_real() {
-        let dir = assert_fs::TempDir::new().unwrap();
-        let nested = dir.path().join("a/b");
-        std::fs::create_dir_all(&nested).unwrap();
-        assert!(CreationRules::refuse_linked_config_above(&nested).is_ok());
-        std::fs::write(dir.path().join("shared.yaml"), "").unwrap();
-        std::os::unix::fs::symlink("shared.yaml", dir.path().join(SOPS_CONFIG_FILE)).unwrap();
-        let err = CreationRules::refuse_linked_config_above(&nested).unwrap_err();
-        assert!(matches!(err, Error::Symlink(_)), "{err:?}");
-        std::fs::write(dir.path().join("a").join(SOPS_CONFIG_FILE), "").unwrap();
-        assert!(CreationRules::refuse_linked_config_above(&nested).is_ok());
     }
 }

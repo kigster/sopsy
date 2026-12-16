@@ -27,6 +27,7 @@ use std::process::Command;
 
 use crate::error::{Error, Result};
 
+mod linked_config;
 mod probe;
 mod rules;
 mod status;
@@ -47,14 +48,16 @@ fn sops_bin() -> OsString {
     std::env::var_os(SOPS_BIN_ENV).unwrap_or_else(|| OsString::from(SOPS_BIN))
 }
 
-/// Refuse to run sops when the `.sops.yaml` it would read is a symlink. sops
-/// reads that file on every run, decrypting included (its `stores:`
-/// settings), looking in the working directory and then each one above it;
-/// sopsy checks that same file (#95). Commands call this before they prompt
-/// for a key or write anything, and [`command`] calls it again before every
-/// sops run that reads the config.
+/// Refuse to run sops when the `.sops.yaml` it would read is a symlink in a
+/// repository. sops reads that file on every run, decrypting included (its
+/// `stores:` settings), looking in the working directory and then each one
+/// above it; sopsy checks that same file (#95). A link outside any
+/// repository, such as a dotfile manager's `~/.sops.yaml`, is the user's own
+/// and allowed (#99). Commands call this before they prompt for a key or
+/// write anything, and [`command`] calls it again before every sops run that
+/// reads the config.
 pub(crate) fn refuse_linked_config() -> Result<()> {
-    CreationRules::refuse_linked_config_above(&std::env::current_dir()?)
+    linked_config::refuse_linked_config(&std::env::current_dir()?)
 }
 
 /// A `sops` command (honoring [`SOPS_BIN_ENV`]) pointed at the sopsy key

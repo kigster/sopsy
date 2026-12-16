@@ -8,8 +8,10 @@
 //!
 //! Only the last component of a path is checked: a path that reaches a real
 //! file through a linked directory (macOS `/var`, a linked home) is the real
-//! file. Hard links are real files. The per-user age keys file outside the
-//! repository is the one exception and never comes here (see `keystore`).
+//! file. Hard links are real files. Files outside the repository that only
+//! the user controls may be symlinks: the per-user age keys file never comes
+//! here (see `keystore`), and a `.sops.yaml` outside every repository is let
+//! through by `sops::refuse_linked_config` (#99).
 
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};
