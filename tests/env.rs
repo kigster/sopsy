@@ -154,6 +154,19 @@ fn run_never_starts_a_program_from_the_current_directory() {
     assert!(!dir.path().join("ran").exists(), "the planted program ran");
 }
 
+/// `export NAME=value` is ordinary dotenv: the variable is `NAME`, as when a
+/// shell sources the file, never `export NAME`.
+#[test]
+fn run_strips_the_export_prefix_from_dotenv_names() {
+    let dir = fixture_with("export TOKEN=s3cr3t\nFOO=bar\n");
+    assert_eq!(run_echo(dir.path(), "$TOKEN|$FOO"), "s3cr3t|bar");
+    sopsy(dir.path())
+        .args(["run", "--", "/usr/bin/env"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("export TOKEN").not());
+}
+
 #[test]
 fn set_and_unset_change_one_value() {
     let dir = fixture();
