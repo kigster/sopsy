@@ -388,3 +388,171 @@ fn discovery_refuses_an_untracked_symlink_a_glob_selects() {
     );
     assert_eq!(read(outside.path().join("victim.encrypted")), b"K=ENC[x]\n");
 }
+
+/// Review of #98: `encrypt` reads `.sops.yaml` to pick the recipients, so a
+/// symlinked one is refused before anything is written, to stdout or a file.
+#[test]
+fn encrypt_refuses_a_symlinked_sops_yaml() {
+    let dir = fixture();
+    std::fs::rename(
+        dir.path().join(".sops.yaml"),
+        dir.path().join("shared.sops.yaml"),
+    )
+    .unwrap();
+    symlink("shared.sops.yaml", dir.path().join(".sops.yaml")).unwrap();
+    refuses(
+        dir.path(),
+        &["encrypt", ".env", "-o", "new.encrypted"],
+        ".sops.yaml",
+        "shared.sops.yaml",
+    );
+    assert!(!dir.path().join("new.encrypted").exists());
+    refuses(
+        dir.path(),
+        &["encrypt", ".env"],
+        ".sops.yaml",
+        "shared.sops.yaml",
+    );
+}
+
+/// Review of #98: `decrypt` over an existing file makes a plaintext backup and
+/// may add a rule to `.gitignore`, so a symlinked `.gitignore` is refused
+/// before the backup or the write.
+#[test]
+fn decrypt_over_a_file_refuses_a_symlinked_gitignore() {
+    let dir = fixture();
+    std::fs::rename(
+        dir.path().join(".gitignore"),
+        dir.path().join("shared.gitignore"),
+    )
+    .unwrap();
+    symlink("shared.gitignore", dir.path().join(".gitignore")).unwrap();
+    let ignore_before = read(dir.path().join("shared.gitignore"));
+    std::fs::write(dir.path().join(".env"), "LOCAL=1\n").unwrap();
+    refuses(
+        dir.path(),
+        &["decrypt", ".env.encrypted", "-w", "--overwrite"],
+        ".gitignore",
+        "shared.gitignore",
+    );
+    assert_eq!(read(dir.path().join(".env")), b"LOCAL=1\n");
+    assert_eq!(read(dir.path().join("shared.gitignore")), ignore_before);
+    let backups: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".bak"))
+        .collect();
+    assert!(backups.is_empty(), "a backup was written: {backups:?}");
+}
+
+/// Review of #98: `rotate-data-key` follows the creation rules, so a
+/// symlinked `.sops.yaml` is refused, even under `--non-interactive` (`-y`),
+/// which accepts a discovery warning.
+#[test]
+fn rotate_data_key_refuses_a_symlinked_sops_yaml() {
+    let dir = fixture();
+    std::fs::rename(
+        dir.path().join(".sops.yaml"),
+        dir.path().join("shared.sops.yaml"),
+    )
+    .unwrap();
+    symlink("shared.sops.yaml", dir.path().join(".sops.yaml")).unwrap();
+    let before = read(dir.path().join(".env.encrypted"));
+    refuses(
+        dir.path(),
+        &["rotate-data-key"],
+        ".sops.yaml",
+        "shared.sops.yaml",
+    );
+    assert_eq!(read(dir.path().join(".env.encrypted")), before);
+}
+
+/// Review of #98: `check` fails what re-keying refuses, so a symlinked
+/// directory a glob names fails it too.
+#[test]
+fn check_fails_a_symlinked_directory_a_glob_names() {
+    let dir = fixture();
+    std::fs::write(
+        dir.path().join(".sopsy.yml"),
+        std::fs::read_to_string(dir.path().join(".sopsy.yml"))
+            .unwrap()
+            .replace(
+                "  - \".env.encrypted\"\n",
+                "  - \".env.encrypted\"\n  - \"config/*.encrypted\"\n",
+            ),
+    )
+    .unwrap();
+    std::fs::create_dir(dir.path().join("shared")).unwrap();
+    std::fs::copy(
+        dir.path().join(".env.encrypted"),
+        dir.path().join("shared/app.env.encrypted"),
+    )
+    .unwrap();
+    symlink("shared", dir.path().join("config")).unwrap();
+    refuses(dir.path(), &["check"], "config", "shared");
+    refuses(dir.path(), &["rotate-data-key"], "config", "shared");
+}
+
+/// Review of #98: a wildcard directory segment ignores an unrelated
+/// symlinked directory that holds nothing the glob selects.
+#[test]
+fn a_wildcard_ignores_an_unrelated_symlinked_directory() {
+    let dir = fixture();
+    std::fs::write(
+        dir.path().join(".sopsy.yml"),
+        std::fs::read_to_string(dir.path().join(".sopsy.yml"))
+            .unwrap()
+            .replace(
+                "  - \".env.encrypted\"\n",
+                "  - \".env.encrypted\"\n  - \"*/app.encrypted\"\n",
+            ),
+    )
+    .unwrap();
+    let vendor = TempDir::new().unwrap();
+    std::fs::write(vendor.path().join("index.js"), "x\n").unwrap();
+    symlink(vendor.path(), dir.path().join("node_modules")).unwrap();
+    let out = sopsy(dir.path())
+        .args(["rotate-data-key"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Review of #98: a dangling link names its missing target without telling
+/// the user to use it.
+#[test]
+fn a_dangling_link_is_not_offered_as_the_file_to_use() {
+    let dir = fixture();
+    symlink("nowhere.encrypted", dir.path().join("gone.encrypted")).unwrap();
+    let text = fails(dir.path(), &["decrypt", "gone.encrypted"]);
+    assert!(
+        text.contains("`gone.encrypted` is a symlink to `nowhere.encrypted`, which does not exist"),
+        "{text}"
+    );
+    assert!(!text.contains("itself"), "{text}");
+}
+
+/// Review of #98: inside the repository the fix is to replace the link, and
+/// several links read one per line, never as a generic validation failure.
+#[test]
+fn repository_links_are_listed_one_per_line() {
+    let dir = fixture();
+    symlink(".env.encrypted", dir.path().join("one.encrypted")).unwrap();
+    symlink(".env.encrypted", dir.path().join("two.encrypted")).unwrap();
+    let text = fails(dir.path(), &["rotate-data-key"]);
+    for link in ["one.encrypted", "two.encrypted"] {
+        assert!(
+            text.lines()
+                .any(|line| line.contains(&refusal(link, ".env.encrypted"))
+                    && line.contains("replace the link")),
+            "{text}"
+        );
+    }
+    assert!(!text.contains("validation failed"), "{text}");
+    let check = fails(dir.path(), &["check"]);
+    assert!(check.contains("replace the link"), "{check}");
+}

@@ -59,3 +59,30 @@ impl Sink {
         Ok(())
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// Review of #98: ciphertext is never written through a link swapped in
+    /// after the destination was vetted.
+    #[test]
+    fn encrypt_output_never_follows_a_link_swapped_in_late() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "KEEP\n").unwrap();
+        let link = dir.path().join("out.encrypted");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+        let sink = Sink {
+            direction: Direction::Encrypt,
+            write: WriteArgs {
+                write: false,
+                overwrite: true,
+            },
+            label: "ciphertext",
+        };
+        let ui = Ui::new(false, false, false);
+        assert!(sink.deliver(&ui, Some(&link), b"CIPHER\n").is_err());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP\n");
+    }
+}

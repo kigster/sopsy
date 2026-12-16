@@ -99,4 +99,19 @@ mod tests {
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
         assert!(!dir.path().join("elsewhere").exists());
     }
+
+    /// Review of #98: a link swapped in after the destination was vetted is
+    /// not followed, and the file it points at keeps its contents and mode.
+    #[test]
+    fn write_never_follows_a_link_swapped_in_late() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "KEEP\n").unwrap();
+        std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let link = dir.path().join(".env");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+        assert!(write(&link, b"A=1\n").is_err());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP\n");
+        assert_eq!(mode(&victim), 0o644);
+    }
 }
