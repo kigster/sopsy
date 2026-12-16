@@ -2,7 +2,7 @@
 name = "sopsy"
 version = "2.2.0"
 edition = "2024"
-description = "Keep team secrets in Git, encrypted with SOPS and age. Private keys live in the Secure Enclave or on a YubiKey, and teammates are approved before they can decrypt. A newcomer runs `sopsy join <name>`, any active member approves them with `sopsy approve`, and removing someone is one command. Secrets never sit decrypted on disk: sopsy decrypts them on the fly into your shell or straight into a command's environment with `sopsy run`, and `sopsy check` fails CI when plaintext slips into a commit. The macOS Keychain and portable break-glass and CI keys are supported too. Works for API keys, license serials and any other sensitive file your team shares."
+description = "Keep team secrets in Git, encrypted with SOPS and age. Private keys live in the Secure Enclave (Apple Silicon) or on a YubiKey (macOS and Linux), and teammates are approved before they can decrypt. A newcomer runs sopsy join, any active member approves them with sopsy approve, and removing someone re-keys every secret in one command; sopsy rotate-data-key then keeps them out of future versions. sopsy can keep secrets off disk: it decrypts them on the fly into your shell, or straight into one command's environment with sopsy run. sopsy check fails CI when a plaintext secret file is committed. The OS keychain (macOS Keychain or Linux Secret Service) and portable break-glass and CI keys are supported too. Works for API keys, license serials and any other sensitive file your team shares."
 license = "MIT"
 repository = "https://github.com/kigster/sopsy.git"
 homepage = "https://sopsy-cli.dev"
