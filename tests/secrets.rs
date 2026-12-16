@@ -288,12 +288,24 @@ fn encrypt_warns_by_what_the_repository_rekeys() {
         .success()
         .stdout(predicate::str::contains("⚠").not());
 
-    // Conventional but nested: the globs miss it, so say so.
+    // Conventional and nested: the creation rule covers it, so membership
+    // changes re-key it (#40). No warning.
     sopsy(dir.path())
         .args(["encrypt", "app.yaml", "-o", "config/app.yaml.encrypted"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("will not re-key"));
+        .stdout(predicate::str::contains("⚠").not());
+
+    // Covered by the rule, but gitignored: git does not list it, so neither
+    // discovery nor `check` sees it.
+    std::fs::write(dir.path().join(".gitignore"), "local/\n").unwrap();
+    std::fs::create_dir(dir.path().join("local")).unwrap();
+    sopsy(dir.path())
+        .args(["encrypt", "app.yaml", "-o", "local/app.yaml.encrypted"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("will not re-key"))
+        .stdout(predicate::str::contains("git ignores"));
 }
 
 #[test]

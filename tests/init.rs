@@ -782,7 +782,6 @@ fn init_writes_only_globs_the_generated_rules_cover() {
 /// #35: a nested secret in the suffix form encrypts, and `check` examines it.
 #[test]
 #[serial]
-#[ignore = "#40: check does not look below the repository root yet"]
 fn a_nested_secret_encrypts_and_check_examines_it() {
     let dir = TempDir::new().unwrap();
     init_checkable_repo(dir.path());
