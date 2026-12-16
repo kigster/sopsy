@@ -2,6 +2,26 @@
 
 [![crates](https://img.shields.io/crates/v/sopsy?logo=rust&style=flat-square&color=E05D44)](https://crates.io/crates/sopsy) [![CI](https://github.com/kigster/sopsy/actions/workflows/ci.yml/badge.svg)](https://github.com/kigster/sopsy/actions/workflows/ci.yml) [![codecov](https://codecov.io/gh/kigster/sopsy/graph/badge.svg)](https://codecov.io/gh/kigster/sopsy) [![repository](https://img.shields.io/badge/repo-kigster/sopsy-1370D3?style=flat-square&logo=github)](https://github.com/kigster/sopsy) ![License](https://img.shields.io/crates/l/sopsy?style=flat-square&color=1370D3) [![docs](https://img.shields.io/badge/docs-sopsy-1370D3?style=flat-square&logo=rust)](https://docs.rs/crate/sopsy/latest)
 
+> [!WARNING]
+>
+> **Breaking changes in version 2.2.0**:
+>
+> - **sopsy works on real files only.** A symlink is refused with an error that names the link and its target. This covers a file you pass to a command, an `-o`/`-w` destination, the repository's `.sopsy.yml`, `.sopsy.sha`, `.sops.yaml` and `.gitignore`, and every encrypted file that membership changes or `rotate-data-key` would re-key. Replace each link with the real file. See [Why sopsy works on real files only](#why-sopsy-works-on-real-files-only).
+> - **`--[no-]external-symlinks` is removed.** Scripts that pass it now fail with an unknown-flag error. Hard-linked files found while re-keying are always skipped, with a note.
+> - **`sopsy check` has a ninth invariant:** a symlinked encrypted file, or a symlinked directory a glob reaches one through, fails it, so CI that passed on 2.1 can now fail.
+>
+> **Breaking changes in version 2.1.1**:
+>
+> - **`sopsy check` has an eighth invariant:** a tracked plaintext backup (`FILE.YYYY-MM-DD.HHMMSS.bak`) fails it.
+> - **Creation-rule regexes match what sops does.** A `path_regex` that Go reads differently (a `^` or `$` in the middle, a leading `*`, `a**`, a trailing `\`) now makes the rules unfollowable. `recipient remove`, `recipient rotate` and `rotate-data-key` then refuse without `-y`.
+>
+> **Breaking changes in version 2.1.0**:
+>
+> - **`decrypt` and `run` refuse a file that is not SOPS-encrypted** (plaintext, or a raw age file).
+> - **Re-keying follows `.sops.yaml`.** When its rules cannot be followed, `recipient remove`, `recipient rotate` and `rotate-data-key` refuse without `-y`.
+> - **`sopsy check` judges every tracked `*.encrypted` file.** One that no creation rule covers fails `unmatched-rule`.
+> - **`set` refuses an empty value on piped stdin.** `set -y` with no value fails at once instead of waiting for input. `sopsy set KEY ""` still stores an empty value.
+
 > The missing developer experience for [SOPS](https://github.com/getsops/sops).
 
 `sopsy` is a small, fast, colorful Rust CLI that makes it delightful to keep encrypted secrets in Git. It bootstraps a repository in minutes, generates hardware-backed identities in the macOS **Secure Enclave** or on a **YubiKey** (macOS and Linux), manages the team's recipients, and ships a CI gate that fails the build the moment a plaintext secret sneaks in.
@@ -38,6 +58,7 @@ ______________________________________________________________________
 - [Plaintext key file](#plaintext-key-file)
 - [Break-glass keys](#break-glass-keys)
 - [Files sopsy manages](#files-sopsy-manages)
+- [Why sopsy works on real files only](#why-sopsy-works-on-real-files-only)
 - [Command Reference](#command-reference)
   - [Global flags](#global-flags)
   - [`sopsy init`](#sopsy-init)
@@ -807,6 +828,28 @@ creation_rules:
 
 ______________________________________________________________________
 
+## Why sopsy works on real files only
+
+sopsy guards a team's secrets: passwords, API keys, the `.env` file nobody should ever paste into Slack. Every safety promise it makes depends on one assumption: **the file it is looking at is the file it is working on.** A symlink breaks that assumption quietly. The name sits in the repository, but the contents live somewhere else, and nothing on screen shows the difference.
+
+That matters because a repository is shared ground. Git saves symlinks like any other file, so anyone who can get a pull request merged can add one, and it lands on every teammate's laptop at their next `git pull`. Following such a link would let sopsy be tricked into four things:
+
+- **Writing your secrets somewhere unexpected.** You run `sopsy decrypt -w` to produce your local `.env`. If `.env` were secretly a link to, say, your shell's startup file or a shared folder, sopsy would write your plaintext secrets *there*, overwriting that file or leaving the secrets where other people can read them.
+- **Reading a file from outside the project and publishing it.** If `config/app.yaml` were a link to your personal cloud credentials, `sopsy encrypt` would encrypt *your* credentials and the result would get committed. Everyone on the team can decrypt it, so a one-line link turns into a leak.
+- **Handing out access to the wrong secrets.** When a new teammate is approved, sopsy re-keys every encrypted file so they can read it. A link pointing into *another* project would silently give that person the other project's secrets too.
+- **Hiding the rules that decide who can read what.** `.sops.yaml` and `.sopsy.yml` list who may decrypt. If either were a link, a reviewer would see only "link changed" in the pull request, while the real rules lived in a file nobody reviewed.
+
+None of this needs a clever attacker. A well-meaning shortcut, such as linking a config file to a copy in another project, causes the same damage by accident.
+
+So sopsy does the simple, predictable thing: **it works on real files only.** When it meets a symlink, it stops and says exactly which link points where, so the fix is obvious and nothing is read, written or shared first.
+
+Two things are allowed:
+
+- **Hard links** work when you name the file directly. Git cannot store them, so a pull request cannot plant one. They also cannot point at folders or across drives.
+- **Your personal keys file** (outside the project) may be a symlink. Dotfile managers often link it, it lives only on your machine, and teammates cannot change it.
+
+______________________________________________________________________
+
 ## Command Reference
 
 The CLI is `clap`-based, so `sopsy --help` and `sopsy <command> --help` are always authoritative. Every interactive prompt has an equivalent flag.
@@ -832,7 +875,7 @@ These apply to **every** subcommand (they are global and may appear before or af
 
 > [!IMPORTANT]
 >
-> **sopsy works on real files only.** It never follows a symlink: it refuses one, naming the link and the real file to use instead (`` `alias.env.encrypted` is a symlink to `.env.encrypted`; sopsy works on real files only, so use `.env.encrypted` itself ``). That holds for a file you pass to `encrypt`, `decrypt`, `edit`, `set`, `unset`, `run` or `rotate-data-key`, an `-o`/`-w` destination, the repository's `.sopsy.yml`, `.sopsy.sha`, `.sops.yaml` and `.gitignore`, and every encrypted file a glob or creation rule reaches. A symlinked encrypted file makes membership changes and `rotate-data-key` refuse before they change anything, and fails `sopsy check`. Replace the link with the file. Hard links are real files. The one exception is your per-user age keys file outside the repository, which may be a symlink: dotfile managers link it, and it holds only non-secret hardware handles.
+> **sopsy works on real files only.** It never follows a symlink: it refuses one, naming the link and the real file at its end (`` `alias.env.encrypted` is a symlink to `.env.encrypted`; sopsy works on real files only, so use `.env.encrypted` itself ``). That holds for a file you pass to `encrypt`, `decrypt`, `edit`, `set`, `unset`, `run` or `rotate-data-key`, an `-o`/`-w` destination, the repository's `.sopsy.yml`, `.sopsy.sha`, `.sops.yaml` and `.gitignore`, and every encrypted file a glob or creation rule reaches. A file sopsy finds by name (a config file, or an encrypted file a glob or rule reaches) is refused with "replace the link with the file it points at", a link to nothing with "remove the link", and several links are listed one per line. A symlinked encrypted file, a symlinked directory a glob names, or a symlinked `.sops.yaml` makes membership changes and `rotate-data-key` refuse before they change anything, even with `-y`, and fails `sopsy check`. A wildcard directory segment (`*/app.encrypted`) ignores a symlinked directory such as `node_modules` unless the rest of the glob selects something through it. Destinations are opened without following a link, so one swapped in mid-command is refused too. Hard links are real files. The one exception is your per-user age keys file outside the repository, which may be a symlink: dotfile managers link it, and it holds only non-secret hardware handles. Why: [Why sopsy works on real files only](#why-sopsy-works-on-real-files-only).
 
 > [!TIP]
 >
@@ -1227,7 +1270,7 @@ The nine invariants:
 1. Every encrypted file carries sops metadata (`sops` section + `ENC[`).
 1. A break-glass recipient exists in `.sopsy.yml`.
 1. No plaintext backup that `encrypt`/`decrypt` made (`FILE.YYYY-MM-DD.HHMMSS.bak`, or `-N.bak` for a same-second collision) is tracked; untrack one with `git rm --cached -- FILE`.
-1. No encrypted file is a symlink: sopsy works on real files only. A symlinked `.sopsy.yml` or `.sops.yaml` fails the check outright.
+1. No encrypted file is a symlink, and nothing re-keying would refuse is: a symlinked directory a glob reaches files through fails too, worded exactly as `rotate-data-key` refuses it. sopsy works on real files only. A symlinked `.sopsy.yml` or `.sops.yaml` fails the check outright.
 
 ```bash
 sopsy check && echo "secrets hygiene: OK"
