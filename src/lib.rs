@@ -27,6 +27,8 @@ pub mod keystore;
 pub mod sops;
 pub mod ui;
 
+use std::io::IsTerminal;
+
 use clap::Parser;
 
 use crate::cli::{Cli, Command, SecretsCommand};
@@ -64,13 +66,16 @@ fn handle_parse_error(err: clap::Error) -> Result<()> {
     match err.kind() {
         // `--help` / `help <cmd>`: colorized help on stdout, exit 0.
         ErrorKind::DisplayHelp => {
-            print!("{}", help::render(&err.to_string(), help::color_wanted()));
+            let color = help::color_wanted(std::io::stdout().is_terminal());
+            print!("{}", help::render(&err.to_string(), color));
             Ok(())
         }
         // Bare `sopsy` (or a bare subcommand group): clap prints help to
-        // stderr and exits 2 — keep that contract, but colorized.
+        // stderr and exits 2 — keep that contract, but colorized when stderr
+        // is a terminal.
         ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
-            eprint!("{}", help::render(&err.to_string(), help::color_wanted()));
+            let color = help::color_wanted(std::io::stderr().is_terminal());
+            eprint!("{}", help::render(&err.to_string(), color));
             std::process::exit(2);
         }
         // Version requests and genuine usage errors keep clap's rendering,

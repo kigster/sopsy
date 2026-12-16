@@ -51,8 +51,14 @@ macro_rules! out {
 }
 
 /// Whether the `NO_COLOR` convention asks for plain output.
-fn no_color_env() -> bool {
+pub(crate) fn no_color_env() -> bool {
     std::env::var_os("NO_COLOR").is_some()
+}
+
+/// [`Ui::new`]'s color rule for output written to any stream: `wanted` (no
+/// `--no-color`), the stream is a terminal, and `NO_COLOR` is unset.
+pub(crate) fn color_for_stream(wanted: bool, stream_is_terminal: bool, no_color_env: bool) -> bool {
+    Ui::resolve(wanted, false, false, stream_is_terminal, no_color_env).color
 }
 
 /// When set, every confirmation sopsy would ask is taken as granted, as if
