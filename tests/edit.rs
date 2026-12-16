@@ -11,6 +11,8 @@
 //! discovers `.sops.yaml` by walking up from the current working directory.
 //! Because both are process-wide, env-mutating tests are `#[serial]`.
 
+mod support;
+
 use std::path::Path;
 use std::process::Command as StdCommand;
 
@@ -52,14 +54,7 @@ fn write_sops_config(dir: &Path, public_key: &str) {
 /// passed as its first argument (mimicking an interactive editor save).
 fn write_appender_editor(path: &Path, line: &str) {
     let script = format!("#!/bin/sh\nprintf '%s\\n' '{line}' >> \"$1\"\n");
-    std::fs::write(path, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(path).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(path, perms).unwrap();
-    }
+    support::write_executable(path, script);
 }
 
 /// Turn `dir` into a real git repository with a stable identity and a `main`
@@ -89,17 +84,6 @@ fn sopsy() -> AssertCommand {
     cmd
 }
 
-/// Mark `path` executable (no-op on non-unix).
-fn make_executable(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(path).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(path, perms).unwrap();
-    }
-}
-
 /// Write a fake `sops` that records the `EDITOR` it received plus its argv to
 /// `log`, then exits successfully.
 fn write_recording_sops(path: &Path, log: &Path) {
@@ -107,16 +91,14 @@ fn write_recording_sops(path: &Path, log: &Path) {
         "#!/bin/sh\n{{ echo \"EDITOR=$EDITOR\"; echo \"ARGS=$*\"; }} > '{}'\n",
         log.display()
     );
-    std::fs::write(path, script).unwrap();
-    make_executable(path);
+    support::write_executable(path, script);
 }
 
 /// Write a fake `sops` that prints to stderr and exits non-zero, simulating a
 /// failed edit (e.g. handed a file that isn't sops-encrypted).
 fn write_failing_sops(path: &Path) {
     let script = "#!/bin/sh\necho 'boom: not a sops file' >&2\nexit 7\n";
-    std::fs::write(path, script).unwrap();
-    make_executable(path);
+    support::write_executable(path, script);
 }
 
 #[test]
@@ -292,14 +274,7 @@ fn edit_forwards_editor_and_sops_args_to_fake_sops() {
         "#!/bin/sh\n{{ echo \"EDITOR=$EDITOR\"; echo \"ARGS=$*\"; }} > '{}'\n",
         log.display()
     );
-    std::fs::write(&fake_sops, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&fake_sops).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&fake_sops, perms).unwrap();
-    }
+    support::write_executable(&fake_sops, script);
 
     // The target must exist (sopsy checks existence before invoking sops).
     let target = dir.path().join("secrets.env");

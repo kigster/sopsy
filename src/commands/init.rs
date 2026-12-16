@@ -644,16 +644,7 @@ mod tests {
 
     /// Write an executable fake `sops` script and return its path.
     fn write_fake_sops(dir: &Path, body: &str) -> std::path::PathBuf {
-        let script = dir.join("fake-sops");
-        std::fs::write(&script, format!("#!/bin/sh\n{body}")).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::metadata(&script).unwrap().permissions();
-            perms.set_mode(0o755);
-            std::fs::set_permissions(&script, perms).unwrap();
-        }
-        script
+        crate::test_support::write_sh_script(dir, "fake-sops", body)
     }
 
     #[test]

@@ -9,6 +9,8 @@
 //! environment variable. Because that is process-wide, the round-trip test is
 //! marked `#[serial]`.
 
+mod support;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -148,14 +150,7 @@ fn roundtrips_all_file_types() {
 /// Write an executable fake `sops` script to `dir` and return its path.
 fn write_fake_sops(dir: &Path, body: &str) -> std::path::PathBuf {
     let script = dir.join("fake-sops");
-    std::fs::write(&script, format!("#!/bin/sh\n{body}")).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&script).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script, perms).unwrap();
-    }
+    support::write_executable(&script, format!("#!/bin/sh\n{body}"));
     script
 }
 

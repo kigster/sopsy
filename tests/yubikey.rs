@@ -6,6 +6,8 @@
 //! arguments and locale it was called with so the tests can assert on them.
 //! That env var is process-wide, so the tests are `#[serial]`.
 
+mod support;
+
 use std::path::{Path, PathBuf};
 
 use assert_fs::TempDir;
@@ -42,21 +44,13 @@ age1tag1qtagform
 fn write_fake_plugin(dir: &Path, body: &str) -> PathBuf {
     let script = dir.join("age-plugin-yubikey");
     let log = dir.join("calls.log");
-    std::fs::write(
+    support::write_executable(
         &script,
         format!(
             "#!/bin/sh\necho \"LC_ALL=$LC_ALL $*\" >> '{}'\n{body}",
             log.display()
         ),
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&script).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script, perms).unwrap();
-    }
+    );
     script
 }
 

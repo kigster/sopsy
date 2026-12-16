@@ -5,6 +5,8 @@
 //! started with, so each test sees exactly what sopsy handed the child. The
 //! test process's own environment is never mutated.
 
+mod support;
+
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
@@ -15,19 +17,13 @@ use assert_fs::TempDir;
 /// literal key it was given, one per line.
 fn fake_sops(dir: &Path) -> PathBuf {
     let fake = dir.join("fake-sops");
-    std::fs::write(
+    support::write_executable(
         &fake,
         "#!/bin/sh\n\
          if [ \"$1\" = filestatus ]; then echo '{\"encrypted\":true}'; exit 0; fi\n\
          printf 'KEYFILE=%s\\n' \"${SOPS_AGE_KEY_FILE-<unset>}\"\n\
          printf 'AGEKEY=%s\\n' \"${SOPS_AGE_KEY-<unset>}\"\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     fake
 }
 
@@ -139,7 +135,6 @@ fn a_user_sops_age_key_leaves_the_inherited_key_file_alone() {
 #[cfg(unix)]
 #[test]
 fn a_keyring_only_setup_drops_the_inherited_key_file() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = TempDir::new().unwrap();
     let inherited = key_file(dir.path(), "b.txt");
     std::fs::write(
@@ -148,12 +143,10 @@ fn a_keyring_only_setup_drops_the_inherited_key_file() {
     )
     .unwrap();
     let keyring = dir.path().join("fake-keyring");
-    std::fs::write(
+    support::write_executable(
         &keyring,
         "#!/bin/sh\ncase \"$1\" in find-generic-password|lookup) echo dummy;; esac\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&keyring, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
 
     let mut cmd = decrypt(dir.path());
     cmd.env("SOPSY_KEYS_FILE", dir.path().join("missing.txt"))

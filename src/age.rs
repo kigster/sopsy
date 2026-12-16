@@ -153,13 +153,7 @@ mod tests {
     /// # Safety
     /// Callers must be serialized (`#[serial]`) — the env var is process-wide.
     fn install_fake_keygen(dir: &std::path::Path, body: &str) {
-        let script = dir.join("fake-age-keygen");
-        std::fs::write(&script, format!("#!/bin/sh\n{body}")).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        let script = crate::test_support::write_sh_script(dir, "fake-age-keygen", body);
         // SAFETY: serialized via `#[serial]`.
         unsafe {
             std::env::set_var(KEYGEN_BIN_ENV, &script);

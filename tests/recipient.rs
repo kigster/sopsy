@@ -11,6 +11,8 @@
 //! directory and reads age secret keys from `SOPS_AGE_KEY_FILE`; both are
 //! process-global, so every test is `#[serial]`.
 
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -170,12 +172,7 @@ fn remove_command(name: &str, no_updatekeys: bool) -> RecipientCommand {
 
 /// Write an executable shell script to `path` with the given body.
 fn write_script(path: &Path, body: &str) {
-    std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    support::write_executable(path, format!("#!/bin/sh\n{body}"));
 }
 
 /// Set or clear an arbitrary environment variable (callers must be `#[serial]`).
@@ -2440,16 +2437,10 @@ fn no_updatekeys_skips_reencryption() {
     // Fake `sops` that records each invocation by appending to a marker file.
     let marker = dir.path().join("sops-invoked.log");
     let fake = dir.path().join("fake-sops.sh");
-    std::fs::write(
+    support::write_executable(
         &fake,
         format!("#!/bin/sh\necho \"$@\" >> {:?}\n", marker.to_string_lossy()),
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     unsafe {
         std::env::set_var("SOPSY_SOPS_BIN", &fake);
     }
@@ -2515,12 +2506,7 @@ fn add_rolls_back_when_reencryption_fails() {
     // Fake `sops` that fails every invocation, simulating an operator who cannot
     // decrypt the existing secrets (no usable age key for `updatekeys`).
     let fake = dir.path().join("fake-sops.sh");
-    std::fs::write(&fake, "#!/bin/sh\necho 'cannot get data key' >&2\nexit 1\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    support::write_executable(&fake, "#!/bin/sh\necho 'cannot get data key' >&2\nexit 1\n");
     unsafe {
         std::env::set_var("SOPSY_SOPS_BIN", &fake);
     }
@@ -3037,12 +3023,7 @@ fn updatekeys_failure_surfaces_process_error() {
 
     // Fake `sops` that always fails.
     let fake = dir.path().join("fake-sops.sh");
-    std::fs::write(&fake, "#!/bin/sh\necho 'boom' >&2\nexit 1\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    support::write_executable(&fake, "#!/bin/sh\necho 'boom' >&2\nexit 1\n");
     unsafe {
         std::env::set_var("SOPSY_SOPS_BIN", &fake);
     }
