@@ -1942,6 +1942,77 @@ fn add_does_not_rekey_through_a_symlink_to_ciphertext_outside_the_repo() {
     );
 }
 
+/// Issue #40: membership changes and data-key rotation reach a nested file the
+/// `.sops.yaml` creation rule covers, though no default glob does. A
+/// gitignored nested file is left alone. Runs real `sops`.
+#[test]
+#[serial]
+fn membership_and_rotation_reach_a_nested_file_the_creation_rule_covers() {
+    let original = std::env::current_dir().unwrap();
+    let dir = TempDir::new().unwrap();
+    let (repo, key_a, key_b) = setup_repo(dir.path());
+    set_age_key_file(Some(&key_a.file));
+
+    let encrypt_at = |rel: &str| {
+        let path = repo.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "NESTED=1\n").unwrap();
+        sops::encrypt_in_place(&path, FileType::Dotenv).unwrap();
+        path
+    };
+    let nested = encrypt_at("secrets/prod.env.encrypted");
+    let ignored = encrypt_at("ignored/local.env.encrypted");
+    std::fs::write(repo.join(".gitignore"), "ignored/\n").unwrap();
+    let ignored_before = std::fs::read(&ignored).unwrap();
+
+    let added = recipient::run(
+        &test_ui(),
+        &add_command("extra", &key_b.public, false, false),
+    );
+    let after_add = std::fs::read_to_string(&nested).unwrap();
+
+    let rotated = assert_cmd::Command::cargo_bin("sopsy")
+        .unwrap()
+        .current_dir(&repo)
+        .env("SOPS_AGE_KEY_FILE", &key_a.file)
+        .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
+        .arg("rotate-data-key")
+        .output()
+        .unwrap();
+    let after_rotate = std::fs::read_to_string(&nested).unwrap();
+
+    let removed = recipient::run(&test_ui(), &remove_command("extra", false));
+    let after_remove = std::fs::read_to_string(&nested).unwrap();
+
+    set_age_key_file(None);
+    restore_cwd(&original);
+
+    added.expect("adding a recipient should succeed");
+    assert!(
+        after_add.contains(&key_b.public),
+        "recipient add did not re-key the nested file:\n{after_add}"
+    );
+    assert!(
+        rotated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rotated.stderr)
+    );
+    assert_ne!(
+        after_add, after_rotate,
+        "rotate-data-key did not re-encrypt the nested file"
+    );
+    removed.expect("removing a recipient should succeed");
+    assert!(
+        !after_remove.contains(&key_b.public),
+        "recipient remove left the removed key's stanza in the nested file"
+    );
+    assert_eq!(
+        std::fs::read(&ignored).unwrap(),
+        ignored_before,
+        "a gitignored nested file must not be rewritten"
+    );
+}
+
 /// A symlink to a git-tracked file inside the repository is followed: the
 /// file it points at is re-keyed for the new recipient. Runs real `sops`.
 #[cfg(unix)]

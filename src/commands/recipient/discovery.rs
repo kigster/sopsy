@@ -812,6 +812,74 @@ mod tests {
         assert_eq!(LinkPolicy::from_ui(&ui), LinkPolicy::AllowExternal);
     }
 
+    /// Write `.sops.yaml` with one creation rule per `path_regex`.
+    fn write_rules(repo: &Path, regexes: &[&str]) {
+        let mut yaml = String::from("creation_rules:\n");
+        for regex in regexes {
+            yaml.push_str(&format!("  - path_regex: '{regex}'\n    age: age1test\n"));
+        }
+        std::fs::write(repo.join(".sops.yaml"), yaml).unwrap();
+    }
+
+    /// Write sops-looking ciphertext to `repo/rel`, creating its directory.
+    fn write_ciphertext(repo: &Path, rel: &str) {
+        let path = repo.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "K=ENC[x]\n").unwrap();
+    }
+
+    /// Issue #40: discovery follows the `.sops.yaml` creation rules, so a
+    /// nested file the rule covers is selected even though no single-level
+    /// glob reaches it. A gitignored one is not.
+    #[test]
+    fn a_nested_file_a_creation_rule_covers_is_selected() {
+        let dir = TempDir::new().unwrap();
+        let repo = dir.path();
+        git(repo, &["init", "-q"]);
+        write_rules(repo, &[r"\.encrypted$"]);
+        write_ciphertext(repo, ".env.encrypted");
+        write_ciphertext(repo, "secrets/prod.env.encrypted");
+        write_ciphertext(repo, "deep/er/still.yaml.encrypted");
+        write_ciphertext(repo, "ignored/skip.env.encrypted");
+        write_ciphertext(repo, "secrets/uncovered.txt");
+        std::fs::write(repo.join(".gitignore"), "ignored/\n").unwrap();
+        track(repo, &["secrets/prod.env.encrypted"]);
+
+        assert_eq!(
+            found(
+                repo,
+                &["*.encrypted", ".env.encrypted"],
+                LinkPolicy::RepoOnly
+            ),
+            vec![
+                repo.join(".env.encrypted"),
+                repo.join("deep/er/still.yaml.encrypted"),
+                repo.join("secrets/prod.env.encrypted"),
+            ]
+        );
+    }
+
+    /// Issue #40: a nested symlink reached through the creation rules obeys
+    /// the same link rules as one reached through a glob.
+    #[cfg(unix)]
+    #[test]
+    fn a_nested_symlink_reached_through_the_rules_is_skipped() {
+        let (_dir, repo, outside) = repo_and_outside();
+        git(&repo, &["init", "-q"]);
+        write_rules(&repo, &[r"\.encrypted$"]);
+        write_ciphertext(&outside, "victim.env.encrypted");
+        std::fs::create_dir(repo.join("secrets")).unwrap();
+        let link = repo.join("secrets/planted.env.encrypted");
+        std::os::unix::fs::symlink(outside.join("victim.env.encrypted"), &link).unwrap();
+
+        let patterns = ["*.encrypted"];
+        assert!(found(&repo, &patterns, LinkPolicy::RepoOnly).is_empty());
+        assert_eq!(
+            skips(&repo, &patterns, LinkPolicy::RepoOnly),
+            vec![(link, SkipReason::ExternalSymlink)]
+        );
+    }
+
     #[test]
     fn collect_encrypted_files_finds_artifacts_regardless_of_git_status() {
         let dir = TempDir::new().unwrap();
