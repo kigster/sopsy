@@ -172,16 +172,39 @@ pub(crate) fn discover_and_warn(
         ui.warn(warning);
     }
     if !warnings.is_empty() && fallback == Fallback::RequireYes && !ui.accepts_fallback() {
-        return Err(Error::Validation(format!(
-            "{}; nested secrets could keep the old keys. Fix .sops.yaml or git, or pass \
-             -y/--yes to re-key only the files `encrypted_globs` select",
-            warnings.join("; ")
-        )));
+        return Err(fallback_refused(&warnings));
     }
     for skip in &skipped {
         ui.warn(skip.describe(repo));
     }
     Ok(files)
+}
+
+/// Refuse, before a revoking or rotating command changes anything, when its
+/// re-key would miss files and `-y/--yes` has not accepted that. Checking up
+/// front means a refusal needs no rollback and generates no key. Without a
+/// refusal it prints nothing: the re-key itself reports what it skips.
+pub(crate) fn refuse_incomplete_rekey(ui: &Ui, repo: &Path, globs: &[String]) -> Result<()> {
+    if ui.accepts_fallback() {
+        return Ok(());
+    }
+    let warnings = discover_encrypted_files(repo, globs, LinkPolicy::from_ui(ui)).warnings;
+    if warnings.is_empty() {
+        return Ok(());
+    }
+    for warning in &warnings {
+        ui.warn(warning);
+    }
+    Err(fallback_refused(&warnings))
+}
+
+/// The refusal [`Fallback::RequireYes`] raises for discovery `warnings`.
+fn fallback_refused(warnings: &[String]) -> Error {
+    Error::Validation(format!(
+        "{}; secrets sopsy cannot reach would keep the old keys. Fix that, or pass \
+         -y/--yes to re-key only the files it can reach",
+        warnings.join("; ")
+    ))
 }
 
 /// What [`discover_encrypted_files`] found under a repository.
@@ -236,11 +259,29 @@ pub(crate) fn discover_encrypted_files(
     }
     let mut warnings = Vec::new();
     match rule_covered_paths(repo) {
-        Ok(paths) => candidates.extend(
-            paths
-                .iter()
-                .filter_map(|rel| walk_literal(repo, &canonical_repo, rel, policy, &mut skipped)),
-        ),
+        Ok(paths) => {
+            for rel in &paths {
+                // git lists a tracked file a sparse checkout or a deletion took
+                // off disk; its committed ciphertext would keep the old keys.
+                if std::fs::symlink_metadata(repo.join(rel))
+                    .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+                {
+                    warnings.push(format!(
+                        "`{}` is tracked but missing from the working tree (a sparse \
+                         checkout, or deleted); restore it so it is re-keyed",
+                        rel.display()
+                    ));
+                    continue;
+                }
+                candidates.extend(walk_literal(
+                    repo,
+                    &canonical_repo,
+                    rel,
+                    policy,
+                    &mut skipped,
+                ));
+            }
+        }
         Err(reason) => warnings.push(format!(
             "{reason}; re-keying only the files `encrypted_globs` select, \
              so nested files may be missed"
@@ -252,6 +293,18 @@ pub(crate) fn discover_encrypted_files(
             files.insert(file);
         }
     }
+    // A selected file sopsy cannot read would keep the old keys: that is
+    // incomplete discovery, not a skip to mention in passing.
+    skipped.retain(|skip| {
+        if skip.reason != SkipReason::Unreadable {
+            return true;
+        }
+        warnings.push(format!(
+            "`{}` cannot be read, so it would keep the old keys",
+            relative(repo, &skip.path)
+        ));
+        false
+    });
     // A link to a file that was also selected under its own name costs nothing:
     // that file is re-keyed either way, so there is nothing to warn about.
     skipped.retain(|skip| match &skip.reason {
@@ -379,8 +432,13 @@ fn admit(
             None
         };
     };
-    if !meta.is_file() || !is_encrypted_file(&path) {
+    if !meta.is_file() {
         return None;
+    }
+    match holds_ciphertext(&path) {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(_) => return skip(SkipReason::Unreadable),
     }
     let Ok(canonical) = std::fs::canonicalize(&path) else {
         return skip(SkipReason::BrokenSymlink);
@@ -595,15 +653,15 @@ fn glob_match(pattern: &str, text: &str) -> bool {
     pi == p.len()
 }
 
-/// Whether `path` looks like a sops-encrypted file (ignores `.sops.yaml`).
-fn is_encrypted_file(path: &Path) -> bool {
+/// Whether `path` holds sops ciphertext (an `ENC[` marker); `.sops.yaml`
+/// itself never counts. A read error is kept for the caller.
+fn holds_ciphertext(path: &Path) -> std::io::Result<bool> {
     if path.file_name().is_some_and(|n| n == ".sops.yaml") {
-        return false;
+        return Ok(false);
     }
-    match std::fs::read_to_string(path) {
-        Ok(contents) => contents.contains("ENC["),
-        Err(_) => false,
-    }
+    // Bytes, not a string: a non-UTF-8 file is not an error, just not ciphertext.
+    let contents = std::fs::read(path)?;
+    Ok(contents.windows(4).any(|window| window == b"ENC["))
 }
 
 #[cfg(test)]
@@ -616,19 +674,19 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let enc = dir.path().join("secret.encrypted");
         std::fs::write(&enc, "FOO=ENC[data]\n").unwrap();
-        assert!(is_encrypted_file(&enc));
+        assert!(holds_ciphertext(&enc).unwrap());
 
         let plain = dir.path().join("plain.txt");
         std::fs::write(&plain, "FOO=bar\n").unwrap();
-        assert!(!is_encrypted_file(&plain));
+        assert!(!holds_ciphertext(&plain).unwrap());
 
         // `.sops.yaml` is never treated as an artifact, even with an ENC marker.
         let sops = dir.path().join(".sops.yaml");
         std::fs::write(&sops, "ENC[x]\n").unwrap();
-        assert!(!is_encrypted_file(&sops));
+        assert!(!holds_ciphertext(&sops).unwrap());
 
         // An unreadable path yields `false` rather than erroring.
-        assert!(!is_encrypted_file(&dir.path().join("does-not-exist")));
+        assert!(holds_ciphertext(&dir.path().join("does-not-exist")).is_err());
     }
 
     #[test]

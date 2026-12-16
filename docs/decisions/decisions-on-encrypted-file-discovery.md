@@ -32,8 +32,8 @@ flowchart LR
 
 - Both sources go through the same link rules: no symlink out of the repository, no untracked symlink target, no hard links, canonical path inside the repository, and the re-check right before each rewrite.
 - No `.sops.yaml`: globs only, silently.
-- Unreadable `.sops.yaml`, no creation rule, a `path_regex` with syntax the matcher cannot read, or a git failure: the rules cannot be followed.
-  - `recipient add`, `approve`, break-glass and CI ceremonies: warn, re-key the glob matches, succeed.
-  - `recipient remove`, `recipient rotate` (and `--new-data-key`), `rotate-data-key`: fail with an error, unless `-y/--yes` (or `SOPSY_ASSUME_YES`) accepts a glob-only re-key. A missed file there keeps a revoked key silently.
+- Discovery is incomplete when the rules cannot be followed (unreadable `.sops.yaml`, no creation rule, a `path_regex` with syntax the matcher cannot read, a git failure), when a listed file is missing from the working tree (sparse checkout, unstaged deletion), or when a selected file cannot be read.
+  - `recipient add`, `approve`, break-glass and CI ceremonies: warn, re-key what was found, succeed.
+  - `recipient remove`, `recipient rotate` (and `--new-data-key`), `rotate-data-key`: fail with an error, unless `-y/--yes` (or `SOPSY_ASSUME_YES`) accepts it. A missed file there keeps a revoked key silently. `remove` and `rotate` check before changing anything, so a refusal needs no rollback and `rotate` generates no key.
 - Regex matching is sopsy's small matcher (`^ $ . * \`), shared with `sopsy check` in `src/sops/rules.rs`. Unsupported syntax (`( ) | [ ] { } + ?`) makes the rules unfollowable rather than matching literally.
 - `sopsy check` examines the glob matches plus every `*.encrypted` path git lists, covered or not. Its coverage and metadata invariants then fail an uncovered or plaintext one. It skips the link rules and does not require ciphertext, because it reports files that lack it.

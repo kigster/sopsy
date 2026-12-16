@@ -36,6 +36,8 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
         )));
     }
     check_owner(&old, user.as_deref(), args.skip_owner_check)?;
+    // Refuse a re-key that would miss files before a new key is generated.
+    refuse_incomplete_rekey(ui, &repo, &config.encrypted_globs)?;
 
     let allowed = config.allowed_stores()?;
     let identity = keys::generate(

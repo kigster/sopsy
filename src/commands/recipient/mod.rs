@@ -34,7 +34,7 @@ mod rotate;
 
 pub(crate) use discovery::{
     Fallback, LinkPolicy, collect_encrypted_files, discover_and_warn, globs_select, link_problem,
-    verify_before_rewrite,
+    refuse_incomplete_rekey, verify_before_rewrite,
 };
 
 pub(crate) use crate::sops::SOPS_CONFIG_FILE as SOPS_CONFIG_FILE_NAME;
@@ -274,6 +274,11 @@ fn remove(ui: &Ui, args: &RecipientRemoveArgs) -> Result<()> {
         return Err(Error::Validation(
             "cannot remove the only break-glass recipient".into(),
         ));
+    }
+
+    // Refuse a re-key that would miss files before changing anything.
+    if !args.no_updatekeys {
+        refuse_incomplete_rekey(ui, &repo, &config.encrypted_globs)?;
     }
 
     // Snapshot for rollback if re-encryption fails (see `add`).
