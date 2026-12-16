@@ -171,8 +171,9 @@ pub struct Config {
     pub recipients: Vec<Recipient>,
 
     /// Globs identifying files that sopsy treats as encrypted artifacts
-    /// (e.g. `*.encrypted`, `.env.encrypted`, `config/*.yaml.encrypted`).
-    /// Every encrypted artifact ends in `.encrypted`.
+    /// (defaults `*.encrypted` and `.env.encrypted`; a nested layout adds one
+    /// such as `config/*.encrypted`). Encrypted artifacts should end in
+    /// `.encrypted`, the suffix the generated creation rule covers.
     #[serde(default = "default_encrypted_globs")]
     pub encrypted_globs: Vec<String>,
 
@@ -397,8 +398,8 @@ mod tests {
     }
 
     /// #35: `sopsy init` writes creation rules that cover names ending in
-    /// `.encrypted`, and `sopsy encrypt -o` only writes such names. A default
-    /// glob for any other suffix selects files sopsy cannot produce or check.
+    /// `.encrypted`. A default glob for any other suffix selects files that no
+    /// generated rule covers, which re-keying and `check` then fail on.
     #[test]
     fn default_globs_all_end_in_the_encrypted_suffix() {
         for glob in Config::default().encrypted_globs {

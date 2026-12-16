@@ -585,8 +585,9 @@ pub struct SecretsEncryptArgs {
     pub file: PathBuf,
 
     /// Write the ciphertext to this file instead of stdout. Name it
-    /// `<name>.<ext>.encrypted` (e.g. `-o .env.encrypted`) so membership
-    /// changes re-key it; any other name works but draws a warning.
+    /// `<name>.<ext>.encrypted` (e.g. `-o .env.encrypted`) so it matches the
+    /// `.sops.yaml` rule. Any name works; sopsy warns when membership changes
+    /// will not re-key the file (only `encrypted_globs` matches are re-keyed).
     #[arg(short = 'o', long = "output")]
     pub output: Option<PathBuf>,
 
