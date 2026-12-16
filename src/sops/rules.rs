@@ -274,6 +274,56 @@ mod tests {
         assert!(empty.unfollowable().is_some());
     }
 
+    /// Issue #77: `\d`, `\w` and `\s` are the classes they name (Go RE2's
+    /// ASCII definitions), not the letters d, w and s.
+    #[test]
+    fn escape_classes_match_what_they_name() {
+        assert!(regex_is_match(r"^env\d/", "env1/app.env.encrypted"));
+        assert!(!regex_is_match(r"^env\d/", "envd/app.env.encrypted"));
+        assert!(regex_is_match(r"^\w\w*\.encrypted$", "app_2.encrypted"));
+        assert!(!regex_is_match(r"^\w\w*\.encrypted$", "a-b.encrypted"));
+        assert!(regex_is_match(r"a\sb", "a b"));
+        assert!(regex_is_match(r"a\sb", "a\tb"));
+        assert!(!regex_is_match(r"a\sb", "asb"));
+        assert!(regex_is_match(r"^\D\W\S$", "x-y"));
+        assert!(!regex_is_match(r"^\D$", "7"));
+        assert!(!regex_is_match(r"^\W$", "_"));
+        assert!(!regex_is_match(r"^\S$", " "));
+        // A class repeats under `*` like any other atom.
+        assert!(regex_is_match(r"^v\d*\.encrypted$", "v2026.encrypted"));
+        assert!(!regex_is_match(r"^v\d*\.encrypted$", "vX.encrypted"));
+    }
+
+    /// Issue #77: a rule with `\d` selects the files sops would re-key.
+    #[test]
+    fn a_digit_class_rule_selects_its_files() {
+        let rules =
+            CreationRules::parse("creation_rules:\n  - path_regex: '^env\\d/.*\\.encrypted$'\n")
+                .unwrap();
+        assert_eq!(rules.unfollowable(), None);
+        let paths = ["env1/app.env.encrypted", "envd/app.env.encrypted"]
+            .map(PathBuf::from)
+            .to_vec();
+        assert_eq!(
+            rules.covered_artifacts(paths),
+            vec![PathBuf::from("env1/app.env.encrypted")]
+        );
+    }
+
+    /// Issue #77: any other escaped letter or digit (`\b`, `\A`, `\pL`,
+    /// `\1`) is syntax the matcher would read as a literal, so it makes the
+    /// rules unfollowable.
+    #[test]
+    fn other_letter_escapes_make_the_rules_unfollowable() {
+        for unsupported in [r"\bprod\.encrypted$", r"\Asecrets/", r"\pL", r"a\1"] {
+            let rules = CreationRules::parse(&format!(
+                "creation_rules:\n  - path_regex: '{unsupported}'\n"
+            ))
+            .unwrap();
+            assert!(rules.unfollowable().is_some(), "{unsupported}");
+        }
+    }
+
     #[test]
     fn load_reports_a_missing_and_an_invalid_file() {
         let dir = assert_fs::TempDir::new().unwrap();
