@@ -556,3 +556,24 @@ fn repository_links_are_listed_one_per_line() {
     let check = fails(dir.path(), &["check"]);
     assert!(check.contains("replace the link"), "{check}");
 }
+
+/// Review of #98: `encrypt -o` reads `.sopsy.yml` to tell whether re-keying
+/// will reach the destination, so a symlinked one is refused before the
+/// write, never downgraded to a warning.
+#[test]
+fn encrypt_into_a_repository_with_a_symlinked_sopsy_yml_is_refused() {
+    let dir = fixture();
+    std::fs::rename(
+        dir.path().join(".sopsy.yml"),
+        dir.path().join("shared.sopsy.yml"),
+    )
+    .unwrap();
+    symlink("shared.sopsy.yml", dir.path().join(".sopsy.yml")).unwrap();
+    refuses(
+        dir.path(),
+        &["encrypt", ".env", "-o", "new.encrypted"],
+        ".sopsy.yml",
+        "shared.sopsy.yml",
+    );
+    assert!(!dir.path().join("new.encrypted").exists());
+}

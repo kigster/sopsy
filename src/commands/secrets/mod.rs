@@ -73,7 +73,7 @@ fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
     // Warn before writing, so a declined overwrite is not followed by advice
     // about a file sopsy never wrote.
     if let Some(path) = &destination {
-        managed::warn_if_unmanaged(ui, path, file_type, &override_name);
+        managed::warn_if_unmanaged(ui, path, file_type, &override_name)?;
     }
     let sink = Sink {
         direction: Direction::Encrypt,

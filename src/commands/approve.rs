@@ -99,7 +99,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
     }
 
     // Snapshot once, mark every approved member active, add their keys, re-key once.
-    let snapshot = ConfigSnapshot::capture(&repo, &sops_config);
+    let snapshot = ConfigSnapshot::capture(&repo, &sops_config)?;
     let approved_names: Vec<String> = approved.iter().map(|m| m.name.clone()).collect();
 
     // Provenance: who granted access and when. `requested_at` is deliberately
@@ -149,7 +149,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
     let staged = ui.stage_requested();
     if staged {
         let subject = format!("Approve sopsy access for {}", approved_names.join(", "));
-        let paths = membership_paths(&repo);
+        let paths = membership_paths(&repo)?;
         crate::git::stage_and_advise(ui, &repo, &paths, &subject)?;
     }
     print_next_steps(ui, &approved_names, staged);

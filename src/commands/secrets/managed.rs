@@ -69,12 +69,14 @@ pub(super) fn recipient_name(destination: &Path) -> Result<PathBuf> {
 
 /// Warn about `destination` when sopsy will not, or cannot, re-key it, and
 /// say which name picked the recipients when it is not the destination's.
+/// A symlinked `.sopsy.yml`, `.sopsy.sha` or `.sops.yaml` in its repository
+/// is an error, not a warning: sopsy works on real files only.
 pub(super) fn warn_if_unmanaged(
     ui: &Ui,
     destination: &Path,
     file_type: FileType,
     recipient_name: &Path,
-) {
+) -> Result<()> {
     let conventional = named_encrypted(destination);
     let shown = destination.display();
     if recipient_name != destination {
@@ -84,7 +86,7 @@ pub(super) fn warn_if_unmanaged(
             recipient_name.display()
         ));
     }
-    let standing = standing(destination, conventional);
+    let standing = standing(destination, conventional)?;
     match &standing {
         Standing::Managed => {}
         Standing::SelectedButMisnamed => ui.warn(format!(
@@ -134,31 +136,49 @@ pub(super) fn warn_if_unmanaged(
             file_type.as_sops_type(),
         ));
     }
+    Ok(())
 }
 
-/// Classify `destination` against the repository it lands in.
-fn standing(destination: &Path, conventional: bool) -> Standing {
+/// Classify `destination` against the repository it lands in. A symlinked
+/// config file is an error; any other failure is [`Standing::Unknown`].
+fn standing(destination: &Path, conventional: bool) -> Result<Standing> {
     let Place { repo, rel, real } = match locate(destination) {
         Ok(Some(place)) => place,
-        Ok(None) => return Standing::NoRepository,
-        Err(err) => return Standing::Unknown(format!("git cannot read the repository ({err})")),
+        Ok(None) => return Ok(Standing::NoRepository),
+        Err(err) => {
+            return Ok(Standing::Unknown(format!(
+                "git cannot read the repository ({err})"
+            )));
+        }
     };
-    if !repo.join(CONFIG_FILE_NAME).exists() {
-        return Standing::NoRepository;
+    if std::fs::symlink_metadata(repo.join(CONFIG_FILE_NAME)).is_err() {
+        return Ok(Standing::NoRepository);
     }
     let config = match Config::load_from_dir(&repo) {
         Ok(config) => config,
-        Err(err) => return Standing::Unknown(format!("cannot load {CONFIG_FILE_NAME} ({err})")),
+        Err(err @ (Error::Symlink(_) | Error::Symlinks(_))) => return Err(err),
+        Err(err) => {
+            return Ok(Standing::Unknown(format!(
+                "cannot load {CONFIG_FILE_NAME} ({err})"
+            )));
+        }
     };
     // git refuses a path beyond a symlink, so ask about the real one.
     let ignored = match git::is_ignored(&repo, &real) {
         Ok(ignored) => ignored,
-        Err(err) => return Standing::Unknown(format!("git cannot check `.gitignore` ({err})")),
+        Err(err) => {
+            return Ok(Standing::Unknown(format!(
+                "git cannot check `.gitignore` ({err})"
+            )));
+        }
     };
     let rel_text = rel.to_string_lossy();
     let rule_covers = match CreationRules::load(&repo) {
         Ok(rules) => rules.is_some_and(|rules| rules.covers(&rel_text)),
-        Err(err) => return Standing::Unknown(format!("cannot read .sops.yaml ({err})")),
+        Err(err @ (Error::Symlink(_) | Error::Symlinks(_))) => return Err(err),
+        Err(err) => {
+            return Ok(Standing::Unknown(format!("cannot read .sops.yaml ({err})")));
+        }
     };
     // Discovery follows the rules only for `*.encrypted` names git lists.
     let discovered = rule_covers && conventional && !ignored;
@@ -172,11 +192,11 @@ fn standing(destination: &Path, conventional: bool) -> Standing {
         (false, _) if discovered => Standing::Managed,
         (false, _) => Standing::Unmanaged { ignored },
     };
-    match standing {
+    Ok(match standing {
         Standing::Managed if rel != real => Standing::ThroughLink(real),
         Standing::Managed if is_hard_linked(destination) => Standing::HardLinked,
         other => other,
-    }
+    })
 }
 
 /// Whether the file name ends in a lowercase `.encrypted`, the suffix the
@@ -284,7 +304,7 @@ mod tests {
     fn outside_a_repository_nothing_is_managed() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
-            standing(&dir.path().join("x.encrypted"), true),
+            standing(&dir.path().join("x.encrypted"), true).unwrap(),
             Standing::NoRepository
         );
     }

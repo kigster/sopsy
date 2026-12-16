@@ -65,7 +65,7 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
         )));
     }
 
-    let snapshot = ConfigSnapshot::capture(&repo, &sops_config);
+    let snapshot = ConfigSnapshot::capture(&repo, &sops_config)?;
     if let Some(member) = config.recipients.iter_mut().find(|r| r.name == name) {
         member.public_key = identity.public_key.clone();
         member.store = Some(identity.store);
