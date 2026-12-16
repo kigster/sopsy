@@ -43,11 +43,7 @@ pub fn ensure_encrypted(file: &Path, file_type: FileType) -> Result<()> {
     if !filestatus_supported() {
         return Ok(());
     }
-    let ty = file_type.as_sops_type();
-    let output = Command::new(sops_bin())
-        .args(["filestatus", "--input-type", ty])
-        .arg(file)
-        .output()?;
+    let output = filestatus(file, file_type)?;
     if !output.status.success() {
         return Err(filestatus_error(
             file,
@@ -68,6 +64,26 @@ pub fn ensure_encrypted(file: &Path, file_type: FileType) -> Result<()> {
             sops_message(&output.stderr)
         ))),
     }
+}
+
+/// Whether `sops filestatus` confirms `file` is SOPS ciphertext of
+/// `file_type`. Anything it cannot confirm (not a regular file, a missing or
+/// old sops, a file sops cannot parse) counts as no, so a caller deciding
+/// whether to keep a backup errs toward keeping one.
+pub fn is_known_ciphertext(file: &Path, file_type: FileType) -> bool {
+    std::fs::metadata(file).is_ok_and(|m| m.is_file())
+        && super::ensure_available().is_ok()
+        && filestatus_supported()
+        && filestatus(file, file_type)
+            .is_ok_and(|o| o.status.success() && parse_status(&o.stdout) == Some(true))
+}
+
+/// Run `sops filestatus --input-type T <file>`; it needs no key.
+fn filestatus(file: &Path, file_type: FileType) -> std::io::Result<std::process::Output> {
+    Command::new(sops_bin())
+        .args(["filestatus", "--input-type", file_type.as_sops_type()])
+        .arg(file)
+        .output()
 }
 
 /// Whether the installed sops has `filestatus --input-type`; asked once per

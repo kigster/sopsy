@@ -30,7 +30,7 @@ use crate::error::{Error, Result};
 mod status;
 pub(crate) mod suffix;
 
-pub use status::ensure_encrypted;
+pub use status::{ensure_encrypted, is_known_ciphertext};
 
 /// The default name of the external binary this module drives.
 pub const SOPS_BIN: &str = "sops";

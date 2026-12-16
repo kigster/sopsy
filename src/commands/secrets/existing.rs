@@ -3,12 +3,15 @@
 //! | Situation | Encrypt | Decrypt |
 //! | --- | --- | --- |
 //! | target absent | write | write |
-//! | `--overwrite` or `--yes` / `SOPSY_ASSUME_YES` | replace | back up, replace |
+//! | `--overwrite` or `--yes` / `SOPSY_ASSUME_YES` | back up unless ciphertext, replace | back up, replace |
 //! | interactive, answered Yes | replace | replace |
 //! | interactive, answered No | leave it, write nothing | back up, replace |
 //! | not interactive, no flag | error | error |
 //!
 //! Only plaintext is backed up: a ciphertext backup is clutter (decision D2).
+//! An `encrypt` target counts as ciphertext only when `sops filestatus` says
+//! so ([`sops::is_known_ciphertext`]); anything else may be someone's only
+//! plaintext copy, so it is backed up before an unprompted replace.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -17,6 +20,7 @@ use super::plaintext;
 use super::target::Direction;
 use crate::error::{Error, Result};
 use crate::git;
+use crate::sops::{self, FileType};
 use crate::ui::Ui;
 
 /// The suffix every plaintext backup ends in.
@@ -47,9 +51,8 @@ pub(super) fn decide(
     if !target.exists() {
         return Ok(Disposition::Write);
     }
-    let backs_up = direction == Direction::Decrypt;
     if overwrite || ui.consents_to_overwrite() {
-        return Ok(if backs_up {
+        return Ok(if may_hold_plaintext(direction, target) {
             Disposition::BackupThenWrite
         } else {
             Disposition::Write
@@ -57,6 +60,7 @@ pub(super) fn decide(
     }
     refuse_without_consent(ui, target, overwrite)?;
     let prompt = format!("{} exists. Overwrite?", target.display());
+    let backs_up = direction == Direction::Decrypt;
     Ok(
         match (ui.confirm(&prompt, "--overwrite", false)?, backs_up) {
             (true, _) => Disposition::Write,
@@ -64,6 +68,16 @@ pub(super) fn decide(
             (false, false) => Disposition::Skip,
         },
     )
+}
+
+/// Whether replacing `target` without being asked could lose plaintext: always
+/// for `decrypt`, and for `encrypt` unless `sops filestatus` confirms the
+/// target is already ciphertext.
+fn may_hold_plaintext(direction: Direction, target: &Path) -> bool {
+    match direction {
+        Direction::Decrypt => true,
+        Direction::Encrypt => !sops::is_known_ciphertext(target, FileType::from_path(target)),
+    }
 }
 
 /// Fail when `target` exists and nothing can consent to replacing it: no
@@ -276,17 +290,16 @@ mod tests {
     }
 
     #[test]
-    fn overwrite_backs_up_plaintext_only() {
+    fn overwrite_backs_up_a_target_that_is_not_ciphertext() {
         let dir = tempfile::tempdir().unwrap();
         let target = existing(&dir);
-        assert_eq!(
-            decide(&plain_ui(), Direction::Decrypt, &target, true).unwrap(),
-            Disposition::BackupThenWrite
-        );
-        assert_eq!(
-            decide(&plain_ui(), Direction::Encrypt, &target, true).unwrap(),
-            Disposition::Write
-        );
+        for direction in [Direction::Decrypt, Direction::Encrypt] {
+            assert_eq!(
+                decide(&plain_ui(), direction, &target, true).unwrap(),
+                Disposition::BackupThenWrite,
+                "{direction:?}"
+            );
+        }
     }
 
     #[test]
@@ -294,14 +307,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = existing(&dir);
         let ui = plain_ui().with_yes_flag(true);
-        assert_eq!(
-            decide(&ui, Direction::Decrypt, &target, false).unwrap(),
-            Disposition::BackupThenWrite
-        );
-        assert_eq!(
-            decide(&ui, Direction::Encrypt, &target, false).unwrap(),
-            Disposition::Write
-        );
+        for direction in [Direction::Decrypt, Direction::Encrypt] {
+            assert_eq!(
+                decide(&ui, direction, &target, false).unwrap(),
+                Disposition::BackupThenWrite,
+                "{direction:?}"
+            );
+        }
     }
 
     #[test]
