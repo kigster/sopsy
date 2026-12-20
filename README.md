@@ -545,6 +545,8 @@ sopsy recipient rotate -s yubikey -c cached -b never   # Alan: PIN once per sess
 
 If you keep Touch ID, decrypt once per worktree instead of once per shell. This script creates the worktree and gives it a plaintext `.env` (gitignored, mode 0600): copied from the main checkout when that copy is current, so there is no prompt at all, or decrypted once otherwise.
 
+"Current" is decided by content, not timestamps: next to each `.env` sits `.env.source`, the `git hash-object` of the `.env.encrypted` it was decrypted from (`.env.*` is gitignored, so it never gets committed). Timestamps can't be trusted: editing `.env` after a `git pull` makes it newer than the pulled `.env.encrypted`, and a teammate's new keys would be silently ignored.
+
 ```bash
 #!/usr/bin/env bash
 # bin/worktree-create <branch> [path]: a new worktree with its secrets, at most one decryption.
@@ -554,23 +556,34 @@ main="$(git rev-parse --show-toplevel)"
 path="${2:-$main/../$(basename "$main")-${branch//\//-}}"
 
 git worktree add -b "$branch" "$path"
-if [[ -f "$main/.env" && ! "$main/.env.encrypted" -nt "$main/.env" ]]; then
+current="$(git -C "$path" hash-object .env.encrypted)"
+if [[ -f "$main/.env" && "$(cat "$main/.env.source" 2>/dev/null)" == "$current" ]]; then
   install -m 600 "$main/.env" "$path/.env"        # current copy: no prompt
 else
   (cd "$path" && umask 077 && sopsy decrypt .env.encrypted -o .env)   # one Touch ID / PIN
 fi
+echo "$current" > "$path/.env.source"
 direnv allow "$path" 2>/dev/null || true
 ```
 
-Pair it with an `.envrc` that uses the local `.env` while it is current, and decrypts only when `.env.encrypted` is newer:
+Seed the main checkout the same way, once and after each pull that changes `.env.encrypted`:
 
 ```bash
-if [[ -f .env && ! .env.encrypted -nt .env ]]; then
+sopsy decrypt -w -O .env.encrypted && git hash-object .env.encrypted > .env.source
+```
+
+Pair it with an `.envrc` that uses the local `.env` while it is current, and otherwise decrypts into memory:
+
+```bash
+watch_file .env.encrypted   # reload after a pull changes it
+if [[ -f .env && "$(cat .env.source 2>/dev/null)" == "$(git hash-object .env.encrypted)" ]]; then
   dotenv .env
 elif [[ -f .env.encrypted ]]; then
-  eval "$(sopsy decrypt .env.encrypted | sed '/^#.*/d; /^$/d; s/^/export /g')"
+  eval "$(sopsy decrypt .env.encrypted | direnv dotenv bash /dev/stdin)"
 fi
 ```
+
+Both load through direnv's own dotenv parser, which handles quotes, comments and blank lines. Don't hand-roll it with `sed 's/^/export /'`: a whitespace-only line or an indented comment becomes a bare `export`, which prints every exported variable, secrets included.
 
 The trade-off: each worktree holds a plaintext `.env` until it is removed. That is the price of keeping Touch ID; without the plaintext copies, use a key without a presence gate, as above.
 
@@ -1191,11 +1204,11 @@ gh secret set SOPS_AGE_KEY < ci.private             # (the ceremony prints this 
 A workflow can then decrypt with nothing but `sops` installed - no `age`, no `age-plugin-se`, and it works on Linux runners:
 
 ```yaml
-- name: Decrypt secrets
+- name: Test with secrets
   env:
     SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
   run: |
-    eval "$(sopsy decrypt .env.encrypted | sed 's/^/export /')"
+    sopsy run -- bin/test   # secrets only in this command's environment, never in the log
 ```
 
 > [!CAUTION]
@@ -1255,10 +1268,10 @@ When the output file already exists, a terminal asks first; a script fails unles
 > **Load secrets into your shell with `direnv`** - drop this in `.envrc` so the decrypted values live only in memory, only inside the project directory:
 >
 > ```bash
-> eval "$(sopsy decrypt .env.encrypted | sed -E '/^#/d; /^$/d; s/^([A-Z])/export \1/g')"
+> eval "$(sopsy decrypt .env.encrypted | direnv dotenv bash /dev/stdin)"
 > ```
 >
-> The same idea works in a wrapper that `exec`s your app (Rails, etc.) with the secrets in its environment - nothing is ever written to disk in plaintext.
+> direnv's own dotenv parser handles quotes, comments and blank lines. To start your app (Rails, etc.) with the secrets in its environment, use `sopsy run -- bin/rails server` - nothing is ever written to disk in plaintext.
 
 > [!NOTE]
 >
@@ -1490,12 +1503,12 @@ jobs:
             "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.linux.amd64"
           chmod +x /usr/local/bin/sops
           cargo install sopsy
-      - name: Decrypt secrets
+      - name: Deploy with secrets
         env:
           SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
         run: |
-          # Export into the job environment…
-          eval "$(sopsy decrypt .env.encrypted | sed 's/^/export /')"
+          # Pass the secrets to one command's environment, never to the log…
+          sopsy run -- bin/deploy
           # …or materialize a plaintext file for tooling that wants one:
           sopsy decrypt .env.encrypted -o .env
 ```
