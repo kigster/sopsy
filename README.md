@@ -292,7 +292,9 @@ Every command that generates a `keychain`, `file`, break-glass or CI key takes `
 
 **Existing repositories keep working.** Classic and post-quantum recipients mix freely in one `.sops.yaml`: sops wraps the data key for each, so a classic key still decrypts after a post-quantum member is approved. Nothing is migrated; rotate a key to post-quantum with `sopsy recipient rotate` when you choose to.
 
-`sopsy doctor` reports whether your sops reads post-quantum keys, and `sopsy deps` offers to upgrade it. `sopsy deps --check` fails on an old sops only in a repository whose `.sops.yaml` already lists a post-quantum recipient; elsewhere it warns, because an old sops still reads classic keys. Hardware keys (`enclave`, `yubikey`) are unaffected: their plugins make their own key types. `--pq` together with `--store enclave` or `--store yubikey` is refused; when sopsy picks a hardware store itself, `--pq` only applies to the portable keys (`init`'s break-glass key).
+`sopsy doctor` reports whether your sops reads post-quantum keys, and `sopsy deps` offers to upgrade it. `sopsy deps --check` fails on an old sops only in a repository whose `.sops.yaml` already lists a post-quantum recipient; elsewhere it warns, because an old sops still reads classic keys. A YubiKey makes P-256 keys only: `--pq` together with `--store yubikey` is refused, and when sopsy picks a YubiKey itself, `--pq` only applies to the portable keys (`init`'s break-glass key).
+
+**Secure Enclave keys** can be post-quantum too, with age-plugin-se 0.3.0 or newer (`age-plugin-se keygen --pq`): an `age1tagpq1…` recipient. sops reads those "tag" recipients only from the release that ships [getsops/sops#2266](https://github.com/getsops/sops/pull/2266), and no release has it yet. Until one does, Secure Enclave keys stay classic (`age1se1…`) by default, and `--pq` with the `enclave` store fails, naming the missing sops support. Once that sops is out, the default becomes post-quantum when both your sops and your age-plugin-se allow it, and `--no-pq` keeps an `age1se1…` key. Arguments forwarded to the plugin after `--` (`--pq`, `--recipient-type`) always win.
 
 ## Install
 
@@ -955,7 +957,7 @@ Before anything else, `init` installs missing supporting tools (the `sopsy deps`
 | `-u`, `--username <NAME>` | Username of who generated the key, recorded in `.sopsy.yml`. When generating interactively, this is the default offered at the prompt (falls back to `$USER`). |
 | `-p`, `--age-public-key <age1...>` | Use an existing `age` public key instead of generating a new identity. |
 | `--no-generate` | Skip identity generation. Requires `--age-public-key`, else init errors. |
-| `--pq` / `--no-pq` | A post-quantum key (the default) or a classic X25519 one, for the `keychain` and `file` stores and the break-glass key `init` offers. `--pq` fails when sops or age is too old instead of falling back. See [Post-quantum keys need sops 3.12.0](#post-quantum-keys-need-sops-3120). |
+| `--pq` / `--no-pq` | A post-quantum key (the default) or a classic X25519 one, for the `keychain`, `file` and `enclave` stores and the break-glass key `init` offers. `--pq` fails when sops or age is too old instead of falling back. See [Post-quantum keys need sops 3.12.0](#post-quantum-keys-need-sops-3120). |
 
 **YubiKey options** (also on `join` and `recipient keygen`):
 
@@ -1049,7 +1051,7 @@ Request membership in a repo someone else bootstrapped. Generates your identity 
 | `-s`, `--store <STORE>`            | Where to generate your key: `auto` (default), `enclave`, `yubikey`, `keychain`, `file`. |
 | `-p`, `--age-public-key <age1...>` | Use an existing public key instead of generating a new identity.                      |
 | `-t`, `--without-touch-id`         | No presence gate: an Enclave key without Touch ID, a YubiKey key without touch (PIN kept). |
-| `--pq` / `--no-pq`                 | A post-quantum key (the default) or a classic X25519 one, for the `keychain` and `file` stores. |
+| `--pq` / `--no-pq`                 | A post-quantum key (the default) or a classic X25519 one, for the `keychain`, `file` and `enclave` stores. |
 | `--sopsy-file <FILE>`              | Path to the `.sopsy.yml` to update (defaults to the one in the repo root).            |
 | `-- <age flags>`                   | Everything after `--` is forwarded to the store's plugin (`age-plugin-se` or `age-plugin-yubikey`). |
 

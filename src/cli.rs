@@ -502,8 +502,9 @@ pub struct PostQuantumArgs {
     /// Generate a post-quantum hybrid key (ML-KEM-768 + X25519), the default.
     /// Every member then needs sops 3.12.0 or newer. The flag insists: it
     /// fails when this machine's sops or age is too old, where the default
-    /// falls back to a classic key. Refused with `--store enclave|yubikey`,
-    /// whose hardware makes its own key type.
+    /// falls back to a classic key. Refused with `--store yubikey`, whose
+    /// PIV keys are P-256 only. A Secure Enclave key is post-quantum only once
+    /// a sops release reads its `age1tagpq1…` recipient.
     #[arg(long = "pq", overrides_with = "no_pq", help_heading = KEY_HEADING, display_order = 1)]
     pub pq: bool,
 
