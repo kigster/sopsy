@@ -45,14 +45,7 @@ pub(crate) fn generate(
     persist: bool,
 ) -> Result<GeneratedIdentity> {
     let store = choose_store(ui, key, allowed)?;
-    if key.post_quantum.key_type() == age::KeyType::PostQuantum
-        && store.kind() == StoreKind::Hardware
-    {
-        return Err(Error::Validation(format!(
-            "--pq applies to the keychain and file stores, not `{store}`, which makes \
-             its own key type; pick one with --store, or drop --pq"
-        )));
-    }
+    check_post_quantum_store(ui, key, store)?;
     if without_touch && store.kind() != StoreKind::Hardware {
         return Err(Error::Validation(format!(
             "--without-touch-id applies to hardware stores only, not `{store}`"
@@ -434,6 +427,28 @@ fn join(serials: &[u32]) -> String {
 }
 
 /// Say so when the chosen store keeps the secret in software.
+/// `--pq` asks for a post-quantum age key, which only the keychain and file
+/// stores make. Naming a hardware store with `--store` as well is a
+/// contradiction and fails. A hardware store sopsy picked itself only gets a
+/// note: in `init`, `--pq` still governs the break-glass key.
+fn check_post_quantum_store(ui: &Ui, key: &StoreArgs, store: Store) -> Result<()> {
+    if key.post_quantum.key_type() != age::KeyType::PostQuantum
+        || store.kind() != StoreKind::Hardware
+    {
+        return Ok(());
+    }
+    if key.store.store().is_some() {
+        return Err(Error::Validation(format!(
+            "--pq applies to the keychain and file stores, not `{store}`, which makes \
+             its own key type; pick one with --store, or drop --pq"
+        )));
+    }
+    ui.info(format!(
+        "--pq applies to the keychain and file stores; `{store}` makes its own key type"
+    ));
+    Ok(())
+}
+
 fn warn_if_weak(ui: &Ui, store: Store) {
     match store.kind() {
         StoreKind::Hardware => {}
@@ -925,6 +940,27 @@ esac"
         let ui = Ui::scripted(vec![pick(1)]);
         let store = choose_store(&ui, &StoreArgs::default(), None).unwrap();
         assert_eq!(store, Store::File);
+    }
+
+    #[test]
+    fn pq_is_only_a_note_for_a_hardware_store_sopsy_picked() {
+        let pq = StoreArgs {
+            post_quantum: crate::cli::PostQuantumArgs {
+                pq: true,
+                no_pq: false,
+            },
+            ..StoreArgs::default()
+        };
+        let ui = Ui::new(false, false, false);
+        // No --store: `init --pq` on a Secure Enclave Mac keeps going, so the
+        // flag still reaches the break-glass key.
+        assert!(check_post_quantum_store(&ui, &pq, Store::Enclave).is_ok());
+        assert!(check_post_quantum_store(&ui, &pq, Store::Keychain).is_ok());
+        let named = StoreArgs {
+            store: crate::cli::StoreChoice::Enclave,
+            ..pq
+        };
+        assert!(check_post_quantum_store(&ui, &named, Store::Enclave).is_err());
     }
 
     #[test]
