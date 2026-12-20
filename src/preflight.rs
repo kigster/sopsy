@@ -18,7 +18,7 @@
 
 use crate::brew;
 use crate::cli::Command;
-use crate::commands::deps::outdated_sops_message;
+use crate::commands::deps::{confirm_sops_upgrade, outdated_sops_message};
 use crate::error::Result;
 use crate::sops;
 use crate::ui::{Ui, stderr};
@@ -48,7 +48,7 @@ fn checks_before(command: &Command) -> bool {
 fn ensure_post_quantum_sops(ui: &Ui, found: (u32, u32, u32)) -> Result<()> {
     let message = outdated_sops_message(found);
     let managed = sops::resolved_path().is_some_and(|path| brew::manages("sops", &path));
-    if managed && wants_upgrade(ui, &message)? {
+    if managed && confirm_sops_upgrade(ui, found)? {
         stderr::info(format!("{message}; running `brew upgrade sops`"));
         match brew::upgrade("sops").and_then(|()| sops::version()) {
             Ok(now) if sops::version_supports_post_quantum(now) => {
@@ -64,18 +64,6 @@ fn ensure_post_quantum_sops(ui: &Ui, found: (u32, u32, u32)) -> Result<()> {
     }
     warn_about_fallback(&message);
     Ok(())
-}
-
-/// Whether to upgrade: always in an unattended run, else the user's answer.
-fn wants_upgrade(ui: &Ui, message: &str) -> Result<bool> {
-    if !ui.is_interactive() {
-        return Ok(true);
-    }
-    ui.confirm(
-        &format!("{message}. Upgrade it now with `brew upgrade sops`?"),
-        "--non-interactive",
-        true,
-    )
 }
 
 /// Explain what an outdated sops means for this run.
@@ -112,20 +100,5 @@ mod tests {
         })));
         assert!(checks_before(&Command::Check));
         assert!(checks_before(&Command::ListSupportedTypes));
-    }
-
-    #[test]
-    fn an_unattended_run_upgrades_without_asking() {
-        let ui = Ui::new(false, false, false);
-        assert!(wants_upgrade(&ui, "sops 3.11.0 is older").unwrap());
-    }
-
-    #[test]
-    fn an_interactive_run_asks_first() {
-        use crate::ui::Answer;
-        let ui = Ui::scripted(vec![Answer::Yes(false)]);
-        assert!(!wants_upgrade(&ui, "sops 3.11.0 is older").unwrap());
-        let ui = Ui::scripted(vec![Answer::Yes(true)]);
-        assert!(wants_upgrade(&ui, "sops 3.11.0 is older").unwrap());
     }
 }

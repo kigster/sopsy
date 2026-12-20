@@ -50,7 +50,7 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 >
 > - **New software and portable keys are post-quantum by default.** With sops 3.12.0+ and age 1.3.0+, sopsy asks `age-keygen` for hybrid ML-KEM-768 + X25519 keys: an `age1pq1…` recipient of about 2,000 characters and an `AGE-SECRET-KEY-PQ-1…` secret. This covers the `keychain` and `file` stores and the break-glass and CI keys. Every member then needs sops 3.12.0 or newer to encrypt, edit or re-key. Pass `--no-pq` for a classic key. Existing classic keys and repositories keep working unchanged. See [Post-quantum keys need sops 3.12.0](#post-quantum-keys-need-sops-3120).
 > - **sopsy checks the sops version before every command, and may upgrade it.** When sops is older than 3.12.0 and Homebrew installed it, sopsy runs `brew upgrade sops` first: after asking at a terminal, without asking under `-y` or without a terminal (CI, or `sopsy decrypt` piped into another program). Homebrew's output goes to stderr. Otherwise sopsy warns on stderr and new keys fall back to classic X25519.
-> - **`sopsy deps --check` fails on a sops older than 3.12.0**, and `sopsy deps` upgrades it.
+> - **`sopsy deps --check` fails on a sops older than 3.12.0**, and `sopsy deps` offers to upgrade it (asking at a terminal, not under `--yes`).
 >
 > **Breaking changes between 2.1.1 → 2.2.0**
 >
@@ -1401,7 +1401,7 @@ sopsy enclave --help        # age-plugin-se's own help
 
 ### `sopsy deps`
 
-Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se` on Apple Silicon, `age-plugin-yubikey` and `ykman`) with [Homebrew](https://brew.sh). It probes for each tool first and only installs the ones that are missing, so it is safe to run repeatedly. A sops older than 3.12.0 counts as outdated and is upgraded with `brew upgrade sops` (see [Post-quantum keys need sops 3.12.0](#post-quantum-keys-need-sops-3120)); one Homebrew did not install is reported for you to upgrade. This is the *remedy* that pairs with `sopsy doctor`'s *diagnosis*.
+Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se` on Apple Silicon, `age-plugin-yubikey` and `ykman`) with [Homebrew](https://brew.sh). It probes for each tool first and only installs the ones that are missing, so it is safe to run repeatedly. A sops older than 3.12.0 counts as outdated: `deps` offers to upgrade it with `brew upgrade sops`, asking first at a terminal and not under `--yes` (see [Post-quantum keys need sops 3.12.0](#post-quantum-keys-need-sops-3120)); one Homebrew did not install is reported for you to upgrade. This is the *remedy* that pairs with `sopsy doctor`'s *diagnosis*.
 
 | Flag        | Effect                                                        |
 | ----------- | ------------------------------------------------------------- |
@@ -1409,7 +1409,8 @@ Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se` on Apple 
 | `--dry-run` | Print the `brew install …` / `brew upgrade sops` commands without running them.        |
 
 ```bash
-sopsy deps              # install whatever is missing
+sopsy deps              # install whatever is missing; asks before upgrading sops
+sopsy deps --yes        # the same, upgrading an outdated sops without asking
 sopsy deps --check      # CI / pre-flight: fail if a dependency is absent
 sopsy deps --dry-run    # preview the brew command without touching the system
 ```
