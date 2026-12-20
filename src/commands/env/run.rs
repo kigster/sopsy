@@ -5,7 +5,7 @@
 //! `.env.encrypted` file.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_yaml_ng::Value;
@@ -32,28 +32,8 @@ pub fn run(ui: &Ui, args: &RunArgs) -> Result<()> {
     let path = program::resolve(name, std::env::var_os("PATH").as_deref())
         .ok_or_else(|| Error::ToolNotFound(name.clone()))?;
 
-    sops::ensure_available()?;
-    // Refuse a file that is not SOPS-encrypted before anyone is asked to
-    // touch a YubiKey for it.
-    let mut inputs = Vec::with_capacity(args.files.len());
-    for file in &args.files {
-        let file_type = encrypted_file_type(file, args.file_type)?;
-        sops::ensure_encrypted(file, file_type)
-            .map_err(|e| with_type_hint(e, file, args.file_type, file_type))?;
-        inputs.push((file, file_type));
-    }
-    prompt_for_yubikey_if_needed(ui)?;
-
-    let mut vars: Vec<(String, String)> = Vec::new();
-    for (file, file_type) in inputs {
-        let json = sops::decrypt_checked_as_json(file, file_type)
-            .map_err(|e| with_type_hint(e, file, args.file_type, file_type))?;
-        for (key, value) in parse_variables(&json, &file.display().to_string())? {
-            vars.retain(|(k, _)| *k != key);
-            vars.push((key, value));
-        }
-    }
-    check_variables(&vars)?;
+    let files: Vec<&Path> = args.files.iter().map(PathBuf::as_path).collect();
+    let vars = decrypt_variables(ui, &files, args.file_type)?;
 
     if args.pristine {
         // stdout belongs to the command, so this goes to stderr. sopsy is
@@ -67,6 +47,43 @@ pub fn run(ui: &Ui, args: &RunArgs) -> Result<()> {
     let command = build_command(path, name, rest, args.pristine, vars);
     ui.flush();
     exec(command, name, args.pristine)
+}
+
+/// The decrypted, checked values of `files`, in order; a later file wins on a
+/// repeated name. Every file is confirmed SOPS-encrypted before anyone is
+/// asked to touch a YubiKey for it.
+pub(crate) fn decrypt_variables(
+    ui: &Ui,
+    files: &[&Path],
+    explicit: Option<sops::FileType>,
+) -> Result<Vec<(String, String)>> {
+    sops::ensure_available()?;
+    let mut inputs = Vec::with_capacity(files.len());
+    for file in files {
+        let file_type = encrypted_file_type(file, explicit)?;
+        sops::ensure_encrypted(file, file_type)
+            .map_err(|e| with_type_hint(e, file, explicit, file_type))?;
+        inputs.push((*file, file_type));
+    }
+    prompt_for_yubikey_if_needed(ui)?;
+
+    let mut vars: Vec<(String, String)> = Vec::new();
+    for (file, file_type) in inputs {
+        let json = sops::decrypt_checked_as_json(file, file_type)
+            .map_err(|e| with_type_hint(e, file, explicit, file_type))?;
+        for (key, value) in parse_variables(&json, &file.display().to_string())? {
+            vars.retain(|(k, _)| *k != key);
+            vars.push((key, value));
+        }
+    }
+    check_variables(&vars)?;
+    Ok(vars)
+}
+
+/// The `--pristine` notice for `name` and `count` decrypted values, naming
+/// the inherited variables the cleared environment drops.
+pub(crate) fn pristine_message(name: &str, count: usize) -> String {
+    pristine_notice(name, count, &dropped_basics())
 }
 
 /// A failed decrypt of a file read as binary only because its name says no
@@ -142,7 +159,7 @@ fn pristine_notice(name: &str, count: usize, dropped: &[String]) -> String {
 }
 
 #[cfg(unix)]
-fn exec(mut command: Command, name: &str, pristine: bool) -> Result<()> {
+pub(crate) fn exec(mut command: Command, name: &str, pristine: bool) -> Result<()> {
     use std::os::unix::process::CommandExt;
     // Only returns on failure to start the program.
     let err = command.exec();
@@ -150,7 +167,7 @@ fn exec(mut command: Command, name: &str, pristine: bool) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn exec(mut command: Command, name: &str, pristine: bool) -> Result<()> {
+pub(crate) fn exec(mut command: Command, name: &str, pristine: bool) -> Result<()> {
     let status = command
         .status()
         .map_err(|e| start_error(name, e, pristine))?;
