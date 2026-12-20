@@ -31,7 +31,7 @@ pub fn print_fatal(err: &dyn Display) {
 }
 
 /// The [`Ui`] color decision for stderr, from the recorded preference.
-fn stderr_ui(stderr_tty: bool, no_color_env: bool) -> Ui {
+pub(super) fn stderr_ui(stderr_tty: bool, no_color_env: bool) -> Ui {
     Ui::resolve(
         COLOR_FLAG.load(Ordering::Relaxed),
         false,

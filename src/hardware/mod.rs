@@ -43,7 +43,7 @@ pub enum Store {
     YubiKey,
     /// OS keyring: macOS Keychain or Linux Secret Service.
     Keychain,
-    /// Plaintext `AGE-SECRET-KEY-1…` in the local `keys.txt` (mode `0600`).
+    /// Plaintext `AGE-SECRET-KEY-…` in the local `keys.txt` (mode `0600`).
     File,
 }
 
@@ -377,7 +377,7 @@ pub struct GeneratedIdentity {
     /// The age recipient (public key) to commit, e.g. `age1se1…`.
     pub public_key: String,
     /// What `sops` reads locally: a plugin handle (`AGE-PLUGIN-SE-1…`) for
-    /// hardware stores, the `AGE-SECRET-KEY-1…` for `keychain` and `file`.
+    /// hardware stores, the `AGE-SECRET-KEY-…` for `keychain` and `file`.
     pub identity: String,
 }
 
@@ -406,6 +406,8 @@ pub struct KeyOptions {
     pub yubikey: yubikey::GenerateOptions,
     /// Always generate a new YubiKey key rather than reuse a matching one.
     pub new_slot: bool,
+    /// Post-quantum or classic, for the `keychain` and `file` stores.
+    pub key_type: age::KeyType,
 }
 
 /// Generate an identity in `store`. `extra_args` are forwarded to the
@@ -441,7 +443,10 @@ pub fn generate(
             Ok((yubikey::generate(&opts, extra_args)?, false))
         }
         Store::Keychain | Store::File => {
-            let pair = age::generate_keypair()?;
+            let pair = age::generate_keypair_for(
+                options.key_type,
+                crate::sops::installed_supports_post_quantum(),
+            )?;
             let secret = pair
                 .identity
                 .lines()

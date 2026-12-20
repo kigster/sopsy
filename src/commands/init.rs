@@ -236,6 +236,7 @@ fn maybe_setup_break_glass(ui: &Ui, root: &Path, args: &InitArgs) -> Result<bool
         name: None,
         overwrite: false,
         no_updatekeys: false,
+        post_quantum: args.key.post_quantum,
     };
     crate::commands::recipient::run(ui, &RecipientCommand::BreakGlass(break_glass_args))?;
     Ok(true)

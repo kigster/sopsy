@@ -2,6 +2,7 @@
 //! pick a store (`--store`, the member's priority, the repo's allowed set),
 //! generate the identity there, and persist it where `sops` will find it.
 
+use crate::age;
 use crate::cli::StoreArgs;
 use crate::error::{Error, Result};
 use crate::hardware::{
@@ -44,6 +45,14 @@ pub(crate) fn generate(
     persist: bool,
 ) -> Result<GeneratedIdentity> {
     let store = choose_store(ui, key, allowed)?;
+    if key.post_quantum.key_type() == age::KeyType::PostQuantum
+        && store.kind() == StoreKind::Hardware
+    {
+        return Err(Error::Validation(format!(
+            "--pq applies to the keychain and file stores, not `{store}`, which makes \
+             its own key type; pick one with --store, or drop --pq"
+        )));
+    }
     if without_touch && store.kind() != StoreKind::Hardware {
         return Err(Error::Validation(format!(
             "--without-touch-id applies to hardware stores only, not `{store}`"
@@ -81,6 +90,7 @@ pub(crate) fn generate(
         without_touch,
         yubikey: yubikey_opts,
         new_slot,
+        key_type: key.post_quantum.key_type(),
     };
 
     let (identity, reused) = match store {
@@ -855,6 +865,37 @@ esac"
         let ui = Ui::scripted(vec![pick(0), Answer::Yes(false)]);
         let err = generate_with(&ui, &yubikey_args()).unwrap_err();
         assert!(err.to_string().contains("install ykman"));
+    }
+
+    #[test]
+    #[serial]
+    fn pq_is_refused_for_a_hardware_store_and_no_pq_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = fake_yubikeys(dir.path(), 1, Some("19108090"), true, 0);
+        let pq = StoreArgs {
+            post_quantum: crate::cli::PostQuantumArgs {
+                pq: true,
+                no_pq: false,
+            },
+            ..yubikey_args()
+        };
+        let err = generate_with(&Ui::scripted(vec![]), &pq).unwrap_err();
+        assert!(
+            matches!(&err, Error::Validation(msg)
+                if msg.contains("--pq applies to the keychain and file stores, not `yubikey`")),
+            "{err}"
+        );
+
+        // `--no-pq` asks for what a YubiKey makes anyway, so it is accepted.
+        let no_pq = StoreArgs {
+            post_quantum: crate::cli::PostQuantumArgs {
+                pq: false,
+                no_pq: true,
+            },
+            yubikey_slot: Some(1),
+            ..yubikey_args()
+        };
+        assert!(generate_with(&Ui::scripted(vec![]), &no_pq).is_ok());
     }
 
     #[test]

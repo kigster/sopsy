@@ -269,6 +269,7 @@ fn break_glass_generates_registers_and_deletes_local_files() {
             name: None,
             overwrite: false,
             no_updatekeys: false,
+            post_quantum: Default::default(),
         }),
     )
     .expect("break-glass should succeed");
@@ -335,6 +336,7 @@ fn ci_ceremony_refuses_a_symlinked_public_half() {
             name: None,
             overwrite: true,
             no_updatekeys: false,
+            post_quantum: Default::default(),
         }),
     );
 
@@ -379,6 +381,7 @@ fn break_glass_leaves_no_private_key_when_the_public_half_cannot_be_written() {
             name: None,
             overwrite: true,
             no_updatekeys: false,
+            post_quantum: Default::default(),
         }),
     );
 
@@ -413,6 +416,7 @@ fn break_glass_non_interactive_without_optin_fails_before_writing() {
             name: None,
             overwrite: false,
             no_updatekeys: false,
+            post_quantum: Default::default(),
         }),
     )
     .expect_err("break-glass must refuse to run non-interactively");
@@ -447,6 +451,7 @@ fn existing_output_file_error_names_that_file_and_the_flag() {
             name: None,
             overwrite: false,
             no_updatekeys: false,
+            post_quantum: Default::default(),
         }),
     )
     .expect_err("an existing output file must be refused");
@@ -562,6 +567,7 @@ fn ci_ceremony_generates_registers_and_deletes_local_files() {
             name: None,
             overwrite: false,
             no_updatekeys: false,
+            post_quantum: Default::default(),
         }),
     )
     .expect("recipient ci should succeed");
@@ -619,6 +625,7 @@ fn ci_non_interactive_without_optin_fails_before_writing() {
             name: None,
             overwrite: false,
             no_updatekeys: false,
+            post_quantum: Default::default(),
         }),
     )
     .expect_err("recipient ci must refuse to run non-interactively");
