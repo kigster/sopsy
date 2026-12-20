@@ -462,24 +462,24 @@ fn join(serials: &[u32]) -> String {
         .join(", ")
 }
 
-/// `--pq` asks for a post-quantum age key, which only the keychain and file
-/// stores make. Naming a hardware store with `--store` as well is a
-/// contradiction and fails. A hardware store sopsy picked itself only gets a
-/// note: in `init`, `--pq` still governs the break-glass key.
+/// `--pq` asks for a post-quantum key, which the keychain, file and
+/// Secure Enclave stores make (the Enclave only once sops reads its tag
+/// recipients; see [`hardware::enclave_pq`]). A YubiKey (PIV, P-256) cannot.
+/// Naming `--store yubikey` with `--pq` is a contradiction and fails. A
+/// YubiKey sopsy picked itself only gets a note: in `init`, `--pq` still
+/// governs the break-glass key.
 fn check_post_quantum_store(ui: &Ui, key: &StoreArgs, store: Store) -> Result<()> {
-    if key.post_quantum.key_type() != age::KeyType::PostQuantum
-        || store.kind() != StoreKind::Hardware
-    {
+    if key.post_quantum.key_type() != age::KeyType::PostQuantum || store != Store::YubiKey {
         return Ok(());
     }
     if key.store.store().is_some() {
         return Err(Error::Validation(format!(
-            "--pq applies to the keychain and file stores, not `{store}`, which makes \
-             its own key type; pick one with --store, or drop --pq"
+            "--pq applies to the keychain, file and enclave stores, not `{store}`, whose \
+             PIV keys are P-256 only; pick another with --store, or drop --pq"
         )));
     }
     ui.info(format!(
-        "--pq applies to the keychain and file stores; `{store}` makes its own key type"
+        "--pq applies to the keychain, file and enclave stores; `{store}` makes P-256 keys"
     ));
     Ok(())
 }
@@ -525,7 +525,7 @@ pub(crate) fn check_allowed(
             }
             None => format!(
                 "a plain age1… key cannot come from the {declared} store; \
-                 hardware keys have their own prefix (age1se1…, age1yubikey1…)"
+                 hardware keys have their own prefix (age1se1…, age1tagpq1…, age1yubikey1…)"
             ),
         }));
     }
@@ -933,7 +933,7 @@ esac"
         let err = generate_with(&Ui::scripted(vec![]), &pq).unwrap_err();
         assert!(
             matches!(&err, Error::Validation(msg)
-                if msg.contains("--pq applies to the keychain and file stores, not `yubikey`")),
+                if msg.contains("--pq applies to the keychain, file and enclave stores, not `yubikey`")),
             "{err}"
         );
 
@@ -979,7 +979,7 @@ esac"
     }
 
     #[test]
-    fn pq_is_only_a_note_for_a_hardware_store_sopsy_picked() {
+    fn pq_is_refused_only_for_a_named_yubikey() {
         let pq = StoreArgs {
             post_quantum: crate::cli::PostQuantumArgs {
                 pq: true,
@@ -988,15 +988,23 @@ esac"
             ..StoreArgs::default()
         };
         let ui = Ui::new(false, false, false);
-        // No --store: `init --pq` on a Secure Enclave Mac keeps going, so the
-        // flag still reaches the break-glass key.
-        assert!(check_post_quantum_store(&ui, &pq, Store::Enclave).is_ok());
+        // No --store: `init --pq` with a YubiKey keeps going, so the flag
+        // still reaches the break-glass key.
+        assert!(check_post_quantum_store(&ui, &pq, Store::YubiKey).is_ok());
         assert!(check_post_quantum_store(&ui, &pq, Store::Keychain).is_ok());
-        let named = StoreArgs {
+        let enclave = StoreArgs {
             store: crate::cli::StoreChoice::Enclave,
             ..pq
         };
-        assert!(check_post_quantum_store(&ui, &named, Store::Enclave).is_err());
+        assert!(
+            check_post_quantum_store(&ui, &enclave, Store::Enclave).is_ok(),
+            "the Enclave makes post-quantum keys"
+        );
+        let yubikey = StoreArgs {
+            store: crate::cli::StoreChoice::Yubikey,
+            ..pq
+        };
+        assert!(check_post_quantum_store(&ui, &yubikey, Store::YubiKey).is_err());
     }
 
     #[test]

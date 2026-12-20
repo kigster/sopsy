@@ -19,6 +19,7 @@
 //! this machine can use. See `.plans/001-yubikey-support/plan.md`.
 
 pub mod enclave;
+pub mod enclave_pq;
 pub mod keychain;
 pub mod yubikey;
 
@@ -114,7 +115,11 @@ impl Store {
     /// Plain `age1…` keys (keychain, file, break-glass) cannot be told apart
     /// from their prefix, so they return `None`.
     pub fn from_recipient(public_key: &str) -> Option<Self> {
-        if public_key.starts_with(enclave::RECIPIENT_PREFIX) {
+        if public_key.starts_with(enclave::RECIPIENT_PREFIX)
+            || public_key.starts_with(enclave_pq::RECIPIENT_PREFIX)
+        {
+            // `age1tagpq1…` is a post-quantum tag recipient. Only the Secure
+            // Enclave plugin makes one; a YubiKey (PIV, P-256) cannot.
             Some(Store::Enclave)
         } else if yubikey::is_recipient(public_key) {
             Some(Store::YubiKey)
@@ -126,7 +131,8 @@ impl Store {
     /// Whether a key with this recipient can come from `declared`.
     ///
     /// The prefix is the only evidence a store claim can be checked against:
-    /// `age1se1…` is always the Secure Enclave and `age1yubikey1…` always a
+    /// `age1se1…` and `age1tagpq1…` are always the Secure Enclave and
+    /// `age1yubikey1…` always a
     /// YubiKey, while a plain `age1…` key is software and cannot be hardware.
     pub fn admits(public_key: &str, declared: Store) -> bool {
         match Store::from_recipient(public_key) {
@@ -406,7 +412,8 @@ pub struct KeyOptions {
     pub yubikey: yubikey::GenerateOptions,
     /// Always generate a new YubiKey key rather than reuse a matching one.
     pub new_slot: bool,
-    /// Post-quantum or classic, for the `keychain` and `file` stores.
+    /// Post-quantum or classic, for the `keychain`, `file` and `enclave`
+    /// stores (see [`enclave_pq`] for the Secure Enclave's own rules).
     pub key_type: age::KeyType,
 }
 
@@ -426,6 +433,15 @@ pub fn generate(
             let mut args = Vec::new();
             if options.without_touch {
                 args.push("--access-control=none".to_string());
+            }
+            if options.key_type != age::KeyType::Classic
+                && enclave_pq::wants_post_quantum(
+                    options.key_type,
+                    extra_args,
+                    enclave_pq::Support::installed(),
+                )?
+            {
+                args.push(enclave_pq::PLUGIN_FLAG.to_string());
             }
             args.extend(extra_args.iter().cloned());
             Ok((enclave::generate_identity_with_args(&args)?, false))
@@ -582,6 +598,11 @@ mod tests {
     #[test]
     fn infers_store_from_recipient_prefix() {
         assert_eq!(Store::from_recipient("age1se1qabc"), Some(Store::Enclave));
+        assert_eq!(
+            Store::from_recipient("age1tagpq1qabc"),
+            Some(Store::Enclave),
+            "a post-quantum tag recipient comes from the Secure Enclave"
+        );
         assert_eq!(
             Store::from_recipient("age1yubikey1qabc"),
             Some(Store::YubiKey)

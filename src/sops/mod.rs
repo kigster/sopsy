@@ -33,6 +33,7 @@ mod probe;
 mod rules;
 mod status;
 pub(crate) mod suffix;
+mod tag;
 pub mod upgrade;
 
 pub(crate) use self::rules::{CreationRules, SOPS_CONFIG_FILE};
@@ -43,6 +44,7 @@ pub use pq::{
 };
 pub use probe::{Ciphertext, probe_ciphertext};
 pub use status::ensure_encrypted;
+pub use tag::{TAG_RECIPIENTS_SINCE, installed_reads_tag_recipients, version_reads_tag_recipients};
 
 /// The default name of the external binary this module drives.
 pub const SOPS_BIN: &str = "sops";
