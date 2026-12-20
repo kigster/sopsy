@@ -19,7 +19,8 @@
 //!    from the OS keyring and passed via `SOPS_AGE_KEY`. A user-supplied
 //!    `SOPS_AGE_KEY` turns all of this off.
 //!
-//! Break-glass *portable* keys (`AGE-SECRET-KEY-1…`) are real secret material
+//! Break-glass *portable* keys (`AGE-SECRET-KEY-PQ-1…`, or `AGE-SECRET-KEY-1…`
+//! for a classic key) are real secret material
 //! and are deliberately **not** stored here — they live offline only.
 
 use std::path::{Path, PathBuf};

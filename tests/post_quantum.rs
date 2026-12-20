@@ -126,7 +126,15 @@ impl Sandbox {
         std::fs::read_to_string(self.file(name)).unwrap_or_default()
     }
 
+    /// sopsy with `--yes`, which consents to upgrading sops.
     fn sopsy(&self) -> Command {
+        let mut cmd = self.sopsy_without_yes();
+        cmd.arg("--non-interactive");
+        cmd
+    }
+
+    /// sopsy with no `--yes` and stdout captured, as in a pipe or direnv.
+    fn sopsy_without_yes(&self) -> Command {
         let mut cmd = Command::cargo_bin("sopsy").unwrap();
         cmd.current_dir(self.path())
             .env("SOPSY_BREW_BIN", self.file("brew"))
@@ -140,8 +148,27 @@ impl Sandbox {
             .env_remove("SOPSY_PRIVATE_KEY_STORE_PRIORITY")
             .env_remove("SOPS_AGE_KEY")
             .env_remove("SOPS_AGE_KEY_FILE")
-            .arg("--non-interactive");
+            .env_remove("SOPSY_ASSUME_YES");
         cmd
+    }
+
+    /// A `PATH` holding a fake of every tool `deps` installs except `absent`,
+    /// then only the system directories, so the host's tools do not count.
+    fn path_with_tools_except(&self, absent: &[&str]) -> String {
+        let bin = self.file("fake-bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for tool in [
+            "sops",
+            "age",
+            "age-plugin-se",
+            "age-plugin-yubikey",
+            "ykman",
+        ] {
+            if !absent.contains(&tool) {
+                support::write_executable(bin.join(tool), "#!/bin/sh\nexit 0\n");
+            }
+        }
+        format!("{}:/usr/bin:/bin", bin.display())
     }
 
     fn keygen_file_store(&self) -> assert_cmd::assert::Assert {
@@ -153,7 +180,7 @@ impl Sandbox {
 }
 
 #[test]
-fn an_unattended_run_upgrades_a_brew_sops_and_keeps_the_post_quantum_key() {
+fn yes_upgrades_a_brew_sops_and_keeps_the_post_quantum_key() {
     let sb = Sandbox::new("3.11.0", Brew::Manages { upgrade_exit: 0 });
     sb.keygen_file_store()
         .stderr(predicate::str::contains(
@@ -169,6 +196,52 @@ fn an_unattended_run_upgrades_a_brew_sops_and_keeps_the_post_quantum_key() {
             .contains("AGE-SECRET-KEY-PQ-1HYBRID")
     );
     assert_eq!(sb.read("keygen.log"), "args:-pq\n");
+}
+
+#[test]
+fn a_piped_run_without_yes_never_upgrades_sops() {
+    // `eval "$(sopsy decrypt …)"` in direnv, a git hook, `$(sopsy …)`.
+    let sb = Sandbox::new("3.11.0", Brew::Manages { upgrade_exit: 0 });
+    sb.sopsy_without_yes()
+        .arg("types")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("dotenv"))
+        .stderr(predicate::str::contains(
+            "new keys are classic X25519, not post-quantum",
+        ))
+        .stderr(predicate::str::contains("sopsy deps"));
+    assert!(
+        !sb.read("brew.log").contains("upgrade"),
+        "{}",
+        sb.read("brew.log")
+    );
+}
+
+#[test]
+fn an_unreadable_sops_version_warns_and_keeps_keys_classic() {
+    let sb = Sandbox::new("garbled", Brew::Manages { upgrade_exit: 0 });
+    sb.keygen_file_store()
+        .stderr(predicate::str::contains("could not read the sops version"));
+    assert!(!sb.read("brew.log").contains("upgrade"));
+    assert!(sb.read("age-keys.txt").contains("AGE-SECRET-KEY-1CLASSIC"));
+    assert_eq!(sb.read("keygen.log"), "args:-pq=false\n");
+}
+
+#[test]
+fn an_old_sops_with_a_classic_repository_does_not_warn_about_recipients() {
+    let sb = Sandbox::new("3.11.0", Brew::Missing);
+    std::fs::write(
+        sb.file(".sops.yaml"),
+        "creation_rules:\n  - path_regex: \\.encrypted$\n    age: age1qclassicqqqq\n",
+    )
+    .unwrap();
+    sb.sopsy()
+        .arg("types")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("new keys are classic X25519"))
+        .stderr(predicate::str::contains("lists post-quantum recipients").not());
 }
 
 #[test]
@@ -275,7 +348,7 @@ fn doctor_reports_an_old_sops_without_upgrading_it() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "✗ sops 3.11.0 is older than 3.12.0, which post-quantum age keys need: run `brew upgrade sops`",
+            "✗ sops 3.11.0 is older than 3.12.0, which post-quantum age keys need: run `sopsy deps`, or upgrade it",
         ))
         .stdout(predicate::str::contains(
             "✗ .sops.yaml lists post-quantum recipients, which this sops cannot read",
@@ -296,18 +369,53 @@ fn doctor_confirms_a_current_sops() {
 }
 
 #[test]
-fn deps_check_fails_on_an_old_sops_and_dry_run_shows_the_upgrade() {
+fn deps_check_only_warns_on_an_old_sops_in_a_classic_repository() {
     let sb = Sandbox::new("3.11.0", Brew::Manages { upgrade_exit: 0 });
     sb.sopsy()
+        .env("PATH", sb.path_with_tools_except(&[]))
         .args(["deps", "--check"])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("sops 3.11.0 is older than 3.12.0"));
+        .success()
+        .stdout(predicate::str::contains(
+            "⚠ sops 3.11.0 is older than 3.12.0",
+        ))
+        .stdout(predicate::str::contains("all dependencies are installed"));
     sb.sopsy()
         .args(["deps", "--dry-run"])
         .assert()
         .success()
         .stdout(predicate::str::contains("would run: brew upgrade sops"));
+    assert!(!sb.read("brew.log").contains("upgrade"));
+}
+
+#[test]
+fn deps_check_fails_on_an_old_sops_in_a_post_quantum_repository() {
+    let sb = Sandbox::new("3.11.0", Brew::Manages { upgrade_exit: 0 });
+    std::fs::write(
+        sb.file(".sops.yaml"),
+        "creation_rules:\n  - path_regex: \\.encrypted$\n    age: age1pq1hybridqqqq\n",
+    )
+    .unwrap();
+    sb.sopsy()
+        .env("PATH", sb.path_with_tools_except(&[]))
+        .args(["deps", "--check"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "sops 3.11.0 is older than 3.12.0, which post-quantum age keys need, \
+             and this repository's .sops.yaml lists one",
+        ));
+}
+
+#[test]
+fn deps_without_yes_or_a_terminal_leaves_an_old_sops_alone() {
+    let sb = Sandbox::new("3.11.0", Brew::Manages { upgrade_exit: 0 });
+    sb.sopsy_without_yes()
+        .env("PATH", sb.path_with_tools_except(&[]))
+        .arg("deps")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Skipped; run `sopsy deps --yes`"));
     assert!(!sb.read("brew.log").contains("upgrade"));
 }
 
@@ -323,16 +431,29 @@ fn deps_upgrades_an_old_sops() {
 }
 
 #[test]
-fn deps_refuses_to_upgrade_a_sops_homebrew_did_not_install() {
+fn deps_only_warns_about_a_sops_homebrew_did_not_install() {
     let sb = Sandbox::new("3.11.0", Brew::DoesNotManage);
     sb.sopsy()
+        .env("PATH", sb.path_with_tools_except(&[]))
         .arg("deps")
         .assert()
-        .failure()
-        .stderr(predicate::str::contains(
+        .success()
+        .stdout(predicate::str::contains(
             "Homebrew did not install the sops on PATH",
         ));
     assert!(!sb.read("brew.log").contains("upgrade"));
+}
+
+#[test]
+fn deps_without_homebrew_and_nothing_missing_still_succeeds() {
+    // As before 2.3.0: a distribution's older sops is not a failure.
+    let sb = Sandbox::new("3.11.0", Brew::Missing);
+    sb.sopsy()
+        .env("PATH", sb.path_with_tools_except(&[]))
+        .arg("deps")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("upgrade it yourself"));
 }
 
 #[test]
@@ -362,6 +483,7 @@ fn deps_fails_when_the_upgrade_leaves_sops_old() {
 fn deps_without_homebrew_names_brew_sh() {
     let sb = Sandbox::new("3.11.0", Brew::Missing);
     sb.sopsy()
+        .env("PATH", sb.path_with_tools_except(&["ykman"]))
         .arg("deps")
         .assert()
         .failure()
@@ -370,20 +492,9 @@ fn deps_without_homebrew_names_brew_sh() {
 
 #[test]
 fn deps_check_passes_with_a_current_sops_when_nothing_is_missing() {
-    // Every other tool is faked onto PATH, so only sops's version decides.
     let sb = Sandbox::new("3.13.3", Brew::Missing);
-    let bin = sb.file("fake-bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    for tool in [
-        "sops",
-        "age",
-        "age-plugin-se",
-        "age-plugin-yubikey",
-        "ykman",
-    ] {
-        support::write_executable(bin.join(tool), "#!/bin/sh\nexit 0\n");
-    }
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    // Every other tool is faked onto PATH, so only sops's version decides.
+    let path = sb.path_with_tools_except(&[]);
     sb.sopsy()
         .env("PATH", path)
         .args(["deps", "--check"])

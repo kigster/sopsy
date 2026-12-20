@@ -33,11 +33,13 @@ mod probe;
 mod rules;
 mod status;
 pub(crate) mod suffix;
+pub mod upgrade;
 
 pub(crate) use self::rules::{CreationRules, SOPS_CONFIG_FILE};
 pub use pq::{
-    POST_QUANTUM_SINCE, UPGRADE_HINT, display_version, installed_supports_post_quantum,
-    lists_post_quantum_recipient, outdated_for_post_quantum, version_supports_post_quantum,
+    POST_QUANTUM_SINCE, Support, UPGRADE_HINT, display_version, installed_supports_post_quantum,
+    lists_post_quantum_recipient, outdated_for_post_quantum, post_quantum_support,
+    version_supports_post_quantum,
 };
 pub use probe::{Ciphertext, probe_ciphertext};
 pub use status::ensure_encrypted;

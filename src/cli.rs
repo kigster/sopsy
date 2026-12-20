@@ -52,7 +52,8 @@ pub struct GlobalArgs {
     /// `encrypt`/`decrypt` replace an existing output file, and lets
     /// `recipient remove`/`rotate` and `rotate-data-key` re-key only the
     /// `encrypted_globs` matches when the `.sops.yaml` rules cannot be
-    /// followed. It never approves
+    /// followed, and upgrades a Homebrew sops too old for post-quantum keys
+    /// (`brew upgrade sops`) without asking. It never approves
     /// a key or confirms a portable key is stored; automation sets
     /// `SOPSY_ASSUME_YES=1` for those.
     #[arg(
@@ -501,7 +502,8 @@ pub struct PostQuantumArgs {
     /// Generate a post-quantum hybrid key (ML-KEM-768 + X25519), the default.
     /// Every member then needs sops 3.12.0 or newer. The flag insists: it
     /// fails when this machine's sops or age is too old, where the default
-    /// falls back to a classic key. Hardware stores make their own key types.
+    /// falls back to a classic key. Refused with `--store enclave|yubikey`,
+    /// whose hardware makes its own key type.
     #[arg(long = "pq", overrides_with = "no_pq", help_heading = KEY_HEADING, display_order = 1)]
     pub pq: bool,
 

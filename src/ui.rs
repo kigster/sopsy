@@ -186,6 +186,14 @@ impl Ui {
         self.yes_flag || self.assumes_yes()
     }
 
+    /// Whether the user consented in advance, with `-y/--yes` or
+    /// [`ASSUME_YES_ENV`], to sopsy upgrading an outdated tool it depends on
+    /// (`brew upgrade sops`). A missing terminal alone never counts: a piped
+    /// `sopsy decrypt` must not change the system.
+    pub fn consents_to_tool_upgrade(&self) -> bool {
+        self.yes_flag || self.assumes_yes()
+    }
+
     /// Whether the user accepted, with `-y/--yes` or [`ASSUME_YES_ENV`], that
     /// a revoking or rotating command re-keys only the `encrypted_globs`
     /// matches when the `.sops.yaml` creation rules cannot be followed.

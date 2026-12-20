@@ -216,8 +216,9 @@ fn sops_version_line(found: (u32, u32, u32)) -> std::result::Result<String, Stri
         ))
     } else {
         Err(format!(
-            "{}: run `brew upgrade sops` (or `sopsy deps`)",
-            crate::commands::deps::outdated_sops_message(found)
+            "{}: run `sopsy deps`, or upgrade it ({})",
+            crate::sops::upgrade::outdated_message(found),
+            crate::sops::UPGRADE_HINT
         ))
     }
 }
@@ -231,11 +232,11 @@ fn post_quantum_recipients_line(sops_reads_them: bool) -> std::result::Result<St
                 .to_string(),
         )
     } else {
-        Err(
+        Err(format!(
             ".sops.yaml lists post-quantum recipients, which this sops cannot read: \
-             encrypting, editing and re-keying fail until you run `brew upgrade sops`"
-                .to_string(),
-        )
+             encrypting, editing and re-keying fail until you upgrade it (`sopsy deps`, {})",
+            crate::sops::UPGRADE_HINT
+        ))
     }
 }
 
@@ -333,7 +334,7 @@ fn repo_checks(ui: &Ui) {
         match parse_yaml(&sops_yaml) {
             Ok(()) => {
                 ui.success(".sops.yaml present and parses");
-                if crate::sops::lists_post_quantum_recipient(&root) {
+                if matches!(crate::sops::lists_post_quantum_recipient(&root), Ok(true)) {
                     match post_quantum_recipients_line(
                         crate::sops::installed_supports_post_quantum(),
                     ) {
