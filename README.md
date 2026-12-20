@@ -35,7 +35,9 @@ OPENAI_API_KEY
 
 sopsy does not replace SOPS. It sits on top of SOPS and age and handles the team side: keys, onboarding, rotation and safety checks.
 
-![https://asciinema.org/a/IEWV1JX2Qh12mwbs](https://sopsy-cli.dev/sopsy-demo-enclave.gif)
+[Asciicinema Demo](https://asciinema.org/a/IEWV1JX2Qh12mwbs)
+
+![Inline Demo](docs/images/sopsy-demo-enclave.gif)
 
 These and more features are described and demonstrated at <https://sopsy-cli.dev>.
 
