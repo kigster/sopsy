@@ -131,11 +131,12 @@ pub fn generate_keypair_for(
 }
 
 /// A classic X25519 pair: `-pq=false`, or a plain run on an age older than
-/// 1.3.0, whose only key type is classic.
+/// 1.3.0, whose only key type is classic. Any other failure is returned.
 fn generate_classic() -> Result<AgeKeypair> {
     let pair = match run_keygen(&[CLASSIC_KEY_FLAG]) {
         Ok(pair) => pair,
-        Err(_) => generate_keypair()?,
+        Err(err) if rejects_flag(&err) => generate_keypair()?,
+        Err(err) => return Err(err),
     };
     if pair.is_post_quantum() {
         return Err(Error::Validation(format!(
@@ -148,17 +149,34 @@ fn generate_classic() -> Result<AgeKeypair> {
 }
 
 /// A post-quantum pair with `-pq`. An age older than 1.3.0 rejects the flag:
-/// then a `required` key is an error, and otherwise its classic pair is used.
+/// then a `required` key is an error, and otherwise its classic pair is used,
+/// with a warning. Any other failure is returned.
 fn generate_post_quantum(required: bool) -> Result<AgeKeypair> {
     match run_keygen(&[POST_QUANTUM_KEY_FLAG]) {
-        Ok(pair) if pair.is_post_quantum() => Ok(pair),
-        _ if required => Err(Error::Validation(
+        Ok(pair) if pair.is_post_quantum() => return Ok(pair),
+        Ok(_) => {}
+        Err(err) if rejects_flag(&err) => {}
+        Err(err) => return Err(err),
+    }
+    if required {
+        return Err(Error::Validation(
             "--pq needs age 1.3.0 or newer, which makes post-quantum keys; \
              upgrade it (`brew upgrade age`), or pass --no-pq for a classic key"
                 .into(),
-        )),
-        _ => generate_classic(),
+        ));
     }
+    crate::ui::stderr::warn(
+        "age-keygen is older than 1.3.0 and makes no post-quantum keys, so this key is \
+         classic X25519; `brew upgrade age` for post-quantum keys",
+    );
+    generate_classic()
+}
+
+/// Whether `age-keygen` failed because it does not know a flag: Go's flag
+/// parser exits 2 with `flag provided but not defined`.
+fn rejects_flag(err: &Error) -> bool {
+    matches!(err, Error::ProcessFailed { message, .. }
+        if message.contains("flag provided but not defined"))
 }
 
 /// Run `age-keygen` with `args` and parse the pair it prints.
@@ -316,6 +334,8 @@ mod tests {
         NoPqFlag,
         /// A broken age that answers `-pq=false` with a post-quantum pair.
         IgnoresClassicFlag,
+        /// An age that fails on every run, for a reason other than a flag.
+        Fails,
     }
 
     /// Install a fake `age-keygen` behaving like `age`, logging its
@@ -326,11 +346,13 @@ mod tests {
         const CLASSIC: &str =
             "echo '# public key: age1classicqqqq'; echo 'AGE-SECRET-KEY-1CLASSIC'; exit 0";
         const UNKNOWN: &str = "echo \"flag provided but not defined: $1\" >&2; exit 2";
+        const BOOM: &str = "echo 'boom: cannot read /dev/urandom' >&2; exit 1";
         let (pq, classic, none) = match age {
             FakeAge::PostQuantumDefault => (PQ, CLASSIC, PQ),
             FakeAge::ClassicDefault => (PQ, CLASSIC, CLASSIC),
             FakeAge::NoPqFlag => (UNKNOWN, UNKNOWN, CLASSIC),
             FakeAge::IgnoresClassicFlag => (PQ, PQ, PQ),
+            FakeAge::Fails => (BOOM, BOOM, BOOM),
         };
         install_fake_keygen(
             dir,
@@ -378,6 +400,21 @@ mod tests {
         let pair = result.as_ref().expect("a key pair");
         assert!(!pair.is_post_quantum(), "{pair:?}");
         assert!(pair.identity.contains("AGE-SECRET-KEY-1CLASSIC"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn a_failing_age_is_reported_not_downgraded() {
+        for key_type in [
+            KeyType::PreferPostQuantum,
+            KeyType::PostQuantum,
+            KeyType::Classic,
+        ] {
+            let (result, calls) = generate_with(FakeAge::Fails, key_type, true);
+            let err = result.unwrap_err();
+            assert!(err.to_string().contains("boom"), "{key_type:?}: {err}");
+            assert_eq!(calls.len(), 1, "no retry after a real failure: {calls:?}");
+        }
     }
 
     #[test]
