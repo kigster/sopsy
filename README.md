@@ -49,7 +49,7 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 > **Breaking changes between 2.2.0 → 2.3.0**
 >
 > - **New software and portable keys are post-quantum by default.** With sops 3.12.0+ and age 1.3.0+, sopsy asks `age-keygen` for hybrid ML-KEM-768 + X25519 keys: an `age1pq1…` recipient of about 2,000 characters and an `AGE-SECRET-KEY-PQ-1…` secret. This covers the `keychain` and `file` stores and the break-glass and CI keys. Every member then needs sops 3.12.0 or newer to encrypt, edit or re-key. Pass `--no-pq` for a classic key. Existing classic keys and repositories keep working unchanged. See [Post-quantum keys need sops 3.12.0](#post-quantum-keys-need-sops-3120).
-> - **sopsy checks the sops version before every command, and may upgrade it.** When sops is older than 3.12.0 and Homebrew installed it, sopsy offers `brew upgrade sops` first: it asks at a terminal, and upgrades without asking only under `-y`/`--yes`. A run with neither (CI without `-y`, `sopsy decrypt` piped into another program, direnv) never upgrades: it warns on stderr, and new keys fall back to classic X25519. Homebrew's output goes to stderr.
+> - **sopsy checks the sops version before every command, and may upgrade it.** When sops is older than 3.12.0 and Homebrew installed it, sopsy offers `brew upgrade sops` first: it asks at a terminal, and upgrades without asking only under `-y`/`--yes` (or `SOPSY_ASSUME_YES=1`). A run with neither (CI without `-y`, `sopsy decrypt` piped into another program, direnv) never upgrades: it warns on stderr, and new keys fall back to classic X25519. Homebrew's output goes to stderr.
 >
 > **Breaking changes between 2.1.1 → 2.2.0**
 >
@@ -279,7 +279,7 @@ Since age 1.4.0, `age-keygen` makes **post-quantum hybrid** keys (ML-KEM-768 + X
 
 sopsy checks the installed sops before every command except `doctor` and `deps`, which report it, and `completion` (one `sops --version`, about 10 ms, no network):
 
-- **Homebrew installed sops:** sopsy offers `brew upgrade sops`. It asks at a terminal, and upgrades without asking only under `-y`/`--yes`. Without a terminal and without `-y` (a pipe, direnv, a git hook) it never upgrades. Homebrew's output goes to stderr, so the output of `sopsy decrypt` stays clean for whatever reads it.
+- **Homebrew installed sops:** sopsy offers `brew upgrade sops`. It asks at a terminal, and upgrades without asking only under `-y`/`--yes` (or `SOPSY_ASSUME_YES=1`). Without a terminal and without `-y` (a pipe, direnv, a git hook) it never upgrades. Homebrew's output goes to stderr, so the output of `sopsy decrypt` stays clean for whatever reads it.
 - **sops came from elsewhere, you decline, or there is no terminal and no `-y`:** sopsy warns on stderr and carries on. New `keychain`, `file`, break-glass and CI keys are then **classic X25519** (`age-keygen -pq=false`), which every sops reads. If the repository's `.sops.yaml` already lists a post-quantum recipient, the warning says what will fail.
 
 Every command that generates a `keychain`, `file`, break-glass or CI key takes `--pq` / `--no-pq`:
@@ -912,7 +912,7 @@ These apply to **every** subcommand (they are global and may appear before or af
 
 | Flag                               | Description                                                                                                                                                                                            |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `-y`, `--yes`, `--non-interactive` | Never prompt: a question that needs an answer fails with a clear error instead. Auto-enabled when stdout is not a TTY. For `encrypt`/`decrypt` it also allows replacing an existing output file, and it lets sopsy upgrade a Homebrew sops older than 3.12.0 (`brew upgrade sops`) without asking. It never approves a key or confirms a portable key is stored; automation sets `SOPSY_ASSUME_YES=1` for those. |
+| `-y`, `--yes`, `--non-interactive` | Never prompt: a question that needs an answer fails with a clear error instead. Prompting is also off when stdout is not a TTY, but only the flag itself grants the consents below. For `encrypt`/`decrypt` it also allows replacing an existing output file. Passed explicitly (or with `SOPSY_ASSUME_YES=1`), it also lets sopsy upgrade a Homebrew sops older than 3.12.0 (`brew upgrade sops`) without asking; a piped run without it never upgrades. It never approves a key or confirms a portable key is stored; automation sets `SOPSY_ASSUME_YES=1` for those. |
 | `--no-color`                       | Disable colored output. Also honored via the `NO_COLOR` environment variable.                                                                                                                          |
 | `-v`, `--verbose`                  | Increase verbosity (show debug detail such as the resolved editor and file type).                                                                                                                      |
 | `--git`                            | After a command changes files, `git add` exactly those files and print ready-to-paste `git commit` / `git push` / `gh pr create` instructions. A no-op for commands that don't modify committed files. |
@@ -1558,7 +1558,7 @@ ______________________________________________________________________
 | `SOPSY_KEYCHAIN_BIN`               | Override the Keychain / Secret Service tool (`security` / `secret-tool`) used by the keychain store (for testing).                    |
 | `SOPSY_AGE_KEYGEN_BIN`             | Override the `age-keygen` binary path (used by break-glass; for testing).                                                             |
 | `SOPSY_BREW_BIN`                   | Override the `brew` binary that `sopsy deps`, `init` and the startup sops check run (for testing).                                    |
-| `SOPSY_ASSUME_YES`                 | Assume interactive confirmations (break-glass press-ENTER, `approve` vouch). For automation/CI only.                                  |
+| `SOPSY_ASSUME_YES`                 | Assume interactive confirmations (break-glass press-ENTER, `approve` vouch, upgrading an outdated Homebrew sops). For automation/CI only. |
 
 ______________________________________________________________________
 
