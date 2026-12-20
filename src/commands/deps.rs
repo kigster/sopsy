@@ -79,7 +79,9 @@ pub fn run(ui: &Ui, args: &DepsArgs) -> Result<()> {
     brew::ensure_available()?;
 
     // `deps` is an explicit install command, and `--dry-run` / `--check` already
-    // cover previewing, so we install directly rather than prompting again.
+    // cover previewing, so missing tools are installed without a prompt. An
+    // outdated sops is a change to a tool the user already has, so its
+    // upgrade asks first at a terminal (`--yes` skips the question).
     if !missing.is_empty() {
         ui.info(format!("running: {install_command}"));
         brew::install(&missing)?;
@@ -122,6 +124,10 @@ fn upgrade_sops(ui: &Ui, found: (u32, u32, u32), command: &str) -> Result<()> {
             outdated_sops_message(found)
         )));
     }
+    if !confirm_sops_upgrade(ui, found)? {
+        ui.warn("Skipped; run `sopsy deps` again, or `brew upgrade sops`, to upgrade it later.");
+        return Ok(());
+    }
     ui.info(format!("running: {command}"));
     brew::upgrade("sops")?;
     match sops::version() {
@@ -134,6 +140,23 @@ fn upgrade_sops(ui: &Ui, found: (u32, u32, u32), command: &str) -> Result<()> {
             outdated_sops_message(found)
         ))),
     }
+}
+
+/// Whether to upgrade sops `found` with Homebrew: the user's answer at a
+/// terminal (default yes), and yes in an unattended run (`-y`/`--yes`, or no
+/// terminal). Shared by `deps` and the startup check, so both ask alike.
+pub(crate) fn confirm_sops_upgrade(ui: &Ui, found: (u32, u32, u32)) -> Result<bool> {
+    if !ui.is_interactive() {
+        return Ok(true);
+    }
+    ui.confirm(
+        &format!(
+            "{}. Upgrade it now with `brew upgrade sops`?",
+            outdated_sops_message(found)
+        ),
+        "--yes",
+        true,
+    )
 }
 
 /// Print a ⚠ line when sops is too old for post-quantum keys, returning its
@@ -209,6 +232,67 @@ fn report_and_collect_missing(ui: &Ui) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::Answer;
+
+    #[test]
+    fn an_unattended_run_upgrades_sops_without_asking() {
+        let ui = Ui::new(false, false, false);
+        assert!(confirm_sops_upgrade(&ui, (3, 11, 0)).unwrap());
+    }
+
+    #[test]
+    fn an_interactive_run_asks_before_upgrading_sops() {
+        let ui = Ui::scripted(vec![Answer::Yes(false)]);
+        assert!(!confirm_sops_upgrade(&ui, (3, 11, 0)).unwrap());
+        let ui = Ui::scripted(vec![Answer::Yes(true)]);
+        assert!(confirm_sops_upgrade(&ui, (3, 11, 0)).unwrap());
+    }
+
+    /// `sopsy deps` at a terminal, declining the sops upgrade: brew never
+    /// upgrades, and the command still succeeds.
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial]
+    fn declining_the_sops_upgrade_leaves_sops_alone() {
+        use crate::test_support::write_sh_script;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("homebrew/bin")).unwrap();
+        let sops = write_sh_script(
+            &root.join("homebrew/bin"),
+            "sops",
+            "[ \"$1\" = --version ] && echo 'sops 3.11.0'\nexit 0\n",
+        );
+        let log = root.join("brew.log");
+        let brew = write_sh_script(
+            root,
+            "brew",
+            &format!(
+                "echo \"$*\" >> '{}'\ncase \"$1\" in\n--prefix) echo '{}';;\n\
+                 list) echo 'sops 3.11.0';;\nesac\nexit 0\n",
+                log.display(),
+                root.join("homebrew").display()
+            ),
+        );
+        // SAFETY: serialized via `#[serial]`.
+        unsafe {
+            std::env::set_var(sops::SOPS_BIN_ENV, &sops);
+            std::env::set_var(BREW_BIN_ENV, &brew);
+        }
+
+        // The upgrade asks first at a terminal, and the answer is no.
+        let ui = Ui::scripted(vec![Answer::Yes(false)]);
+        let result = upgrade_sops(&ui, (3, 11, 0), "brew upgrade sops");
+
+        // SAFETY: serialized via `#[serial]`.
+        unsafe {
+            std::env::remove_var(sops::SOPS_BIN_ENV);
+            std::env::remove_var(BREW_BIN_ENV);
+        }
+        result.unwrap();
+        let calls = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(!calls.contains("upgrade"), "{calls}");
+    }
 
     #[test]
     fn dependencies_per_platform() {

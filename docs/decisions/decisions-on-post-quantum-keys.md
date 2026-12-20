@@ -35,7 +35,7 @@ Decided 2026-12-20, for release 2.3.0.
 - Only when Homebrew installed the sops on `PATH`: `brew list --versions sops` succeeds **and** that binary lives under `brew --prefix`. Upgrading Homebrew's copy would not fix a sops installed another way.
 - At a terminal, sopsy asks first (default yes). Unattended (`-y`, or no terminal), it upgrades without asking, as `init` already installs missing tools.
 - Everything the check prints, Homebrew's output included, goes to stderr, so the stdout of `sopsy decrypt` stays clean.
-- `sopsy deps` upgrades an outdated sops too, and `deps --check` fails on one.
+- `sopsy deps` offers the same upgrade with the same question (`deps::confirm_sops_upgrade`, shared with the startup check): asked at a terminal, unasked under `--yes` or without one. Missing tools are still installed without a prompt; an upgrade changes a tool the user already has. `deps --check` fails on an outdated sops.
 
 ## Declining falls back to classic keys
 
