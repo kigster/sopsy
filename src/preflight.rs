@@ -55,7 +55,7 @@ fn checks_before(command: &Command) -> bool {
 /// Upgrade an outdated sops when Homebrew manages it and the user consents;
 /// otherwise explain what still works.
 fn ensure_post_quantum_sops(ui: &Ui, found: (u32, u32, u32)) -> Result<()> {
-    match upgrade::upgrade_outdated(ui, found)? {
+    match upgrade::upgrade_outdated(ui, found) {
         upgrade::Upgrade::Upgraded(now) => {
             stderr::success(format!("upgraded sops to {}", sops::display_version(now)));
             return Ok(());

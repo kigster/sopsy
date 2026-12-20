@@ -135,7 +135,7 @@ fn repository_lists_post_quantum() -> Result<bool> {
 /// Offer `brew upgrade sops` for an outdated sops. Declining, or a sops
 /// Homebrew did not install, only warns; a failed upgrade is an error.
 fn upgrade_sops(ui: &Ui, found: (u32, u32, u32)) -> Result<()> {
-    match upgrade::upgrade_outdated(ui, found)? {
+    match upgrade::upgrade_outdated(ui, found) {
         upgrade::Upgrade::Upgraded(now) => {
             ui.success(format!("upgraded sops to {}", sops::display_version(now)));
             Ok(())

@@ -62,32 +62,38 @@ pub fn confirm(ui: &Ui, found: (u32, u32, u32)) -> Result<bool> {
 }
 
 /// Upgrade sops `found` with Homebrew when Homebrew installed it and the user
-/// consents (see [`confirm`]). Notices go to stderr.
-pub fn upgrade_outdated(ui: &Ui, found: (u32, u32, u32)) -> Result<Upgrade> {
+/// consents (see [`confirm`]). Notices go to stderr. Every failure, the
+/// prompt's included, is an [`Upgrade::Failed`] outcome for the caller to
+/// report.
+pub fn upgrade_outdated(ui: &Ui, found: (u32, u32, u32)) -> Upgrade {
     let managed = match resolved_path() {
         Some(path) => brew::manages(SOPS_FORMULA, &path),
         None => Ok(false),
     };
     match managed {
         Ok(true) => {}
-        Ok(false) => return Ok(Upgrade::NotManaged),
-        Err(err) => return Ok(Upgrade::Failed(err)),
+        Ok(false) => return Upgrade::NotManaged,
+        Err(err) => return Upgrade::Failed(err),
     }
-    if !confirm(ui, found)? {
-        return Ok(Upgrade::Declined);
+    // A prompt that cannot be shown (no controlling terminal) is a failed
+    // upgrade, not a failed command: `sopsy decrypt` must still run.
+    match confirm(ui, found) {
+        Ok(true) => {}
+        Ok(false) => return Upgrade::Declined,
+        Err(err) => return Upgrade::Failed(err),
     }
     stderr::info(format!(
         "{}; running `{UPGRADE_COMMAND}`",
         outdated_message(found)
     ));
     if let Err(err) = brew::upgrade(SOPS_FORMULA) {
-        return Ok(Upgrade::Failed(err));
+        return Upgrade::Failed(err);
     }
-    Ok(match version() {
+    match version() {
         Ok(now) if version_supports_post_quantum(now) => Upgrade::Upgraded(now),
         Ok(now) => Upgrade::StillOutdated(now),
         Err(err) => Upgrade::Failed(Error::Validation(format!(
             "`{UPGRADE_COMMAND}` ran, but the sops version could not be read: {err}"
         ))),
-    })
+    }
 }
