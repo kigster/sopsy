@@ -163,6 +163,44 @@ pub struct KeyPolicy {
     pub allowed: Vec<String>,
 }
 
+/// How `sopsy dotenv` reads values, committed so the whole team agrees.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DotenvPolicy {
+    /// The environment variables a `${NAME}` in a value may read, when the
+    /// file itself does not define `NAME` earlier. Everything else in the
+    /// environment stays invisible, so a file author cannot copy a teammate's
+    /// own secrets (an `AWS_SECRET_ACCESS_KEY`, say) into a value.
+    #[serde(default = "default_dotenv_environment")]
+    pub environment: Vec<String>,
+}
+
+impl Default for DotenvPolicy {
+    fn default() -> Self {
+        Self {
+            environment: default_dotenv_environment(),
+        }
+    }
+}
+
+/// The variables `${NAME}` may read when `.sopsy.yml` says nothing: where you
+/// are and who you are, which programs commonly need and which hold no secret.
+pub fn default_dotenv_environment() -> Vec<String> {
+    [
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "PWD",
+        "TMPDIR",
+        "LANG",
+        "TERM",
+        "LD_LIBRARY_PATH",
+    ]
+    .iter()
+    .map(|name| name.to_string())
+    .collect()
+}
+
 /// The full deserialized contents of `.sopsy.yml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
@@ -198,6 +236,11 @@ pub struct Config {
     /// Which key stores members may use. Omitted when unrestricted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_policy: Option<KeyPolicy>,
+
+    /// How `sopsy dotenv` reads values. Absent in configs written before it
+    /// existed, which get [`DotenvPolicy::default`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dotenv: Option<DotenvPolicy>,
 }
 
 impl Default for Config {
@@ -208,6 +251,7 @@ impl Default for Config {
             sops_version: None,
             join_request_ttl: default_request_ttl(),
             key_policy: None,
+            dotenv: Some(DotenvPolicy::default()),
         }
     }
 }

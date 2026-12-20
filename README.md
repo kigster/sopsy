@@ -1386,6 +1386,29 @@ sopsy dotenv decrypt [-o OUTPUT] [FILE]
 sopsy dotenv run [--pristine] [FILE] -- COMMAND
 ```
 
+Values follow dotenv syntax, as the dotenv libraries read it ([dotenvy](https://github.com/allan2/dotenvy)'s parser, vendored):
+
+| Stored in the file | Arrives as |
+| --- | --- |
+| `DB_URL="postgres://user@host/app"` | quotes removed |
+| `GREETING='single $quoted'` | literal: nothing inside single quotes is special |
+| `QUOTE="she said \"hi\""`, `PATH_ISH="C:\\tmp"`, `LINES="a\nb"` | `\"`, `\\`, `\'`, `\$` and `\n` unescaped inside double quotes |
+| `TOKEN=value # note` | `value`: a `#` after whitespace starts a comment |
+| `PASSWORD=pa#ss$word` | `pa#ss$word`: a bare `#` or `$` is literal |
+| `URL="postgres://${DB_HOST}/app"` | `${…}` expands, outside single quotes |
+| `LOG_DIR=${LOG_DIR:-/tmp/log}` | dotenvx's `${N:-d}`, `${N-d}`, `${N:+a}`, `${N+a}` forms |
+| `WHO=$(whoami)` | literal: command substitution never runs |
+
+`${NAME}` reads values defined earlier in the file, then only the environment variables listed in `.sopsy.yml`, so a file author cannot copy a teammate's own secrets (an `AWS_SECRET_ACCESS_KEY` in their shell, say) into a value:
+
+```yaml
+# .sopsy.yml (defaults shown; edit through a reviewed pull request, then run `sopsy doctor`)
+dotenv:
+  environment: [HOME, USER, LOGNAME, SHELL, PWD, TMPDIR, LANG, TERM, LD_LIBRARY_PATH]
+```
+
+An unset `${NAME}` expands to empty, with a warning on stderr. A value that is not valid dotenv syntax (an unquoted space, an unknown `\` escape, an unclosed quote) is used exactly as stored, as sopsy always did, with a warning naming its key; quote it to silence the warning. Warnings go to stderr and name keys, never values, so `eval` never sees them.
+
 **`sopsy dotenv decrypt`** prints one `export NAME='value'` line per value to stdout. Every value is single-quoted (a `'` inside becomes `'\''`), and comments and blank lines are dropped, so a shell reads each value exactly as stored. Inside `eval` it exports the secrets into the current shell, with no `sed` and no plaintext on disk; in `.envrc`:
 
 ```bash

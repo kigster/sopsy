@@ -15,12 +15,16 @@ Decided 2026-12-20, for release 2.3.0.
 - Rejected: `--format shell` on `decrypt`, and `run --dotenv[=FILE]`. A namespace named for the file format keeps both shell-facing commands together and leaves `decrypt` and `run` unchanged.
 - Rejected: `dotenv write` and `dotenv set`; `decrypt -w` and `set` already do that.
 
-## Lines are built from parsed values
+## Values follow dotenv syntax
 
-- The file is decrypted to JSON through sops and parsed, as `sopsy run` does; lines are never made by rewriting the decrypted text.
-- Every value is single-quoted, a `'` written as `'\''`. Comments and blank lines never reach the shell.
-- Values keep what sops stores: sops does not strip quotes in a dotenv value, so `KEY="a b"` keeps its quotes in the value, as in `sopsy run`.
-- Refused, besides `env::BLOCKED_VARIABLES`: names a shell cannot export, and `IFS`, `CDPATH`, `PS4`, `OPTIND`, `SHELLOPTS`, `BASHOPTS`, `GLOBIGNORE`, `PPID`, `UID`, `EUID`, which change how the shell runs the command or cannot be set.
+- There is no formal dotenv specification (python-dotenv: "not formally specified"). dotenv.org points to the Node `dotenv` package for how it works; dotenvx adds `${…}` expansion.
+- sops stores the text after a line's first `=` verbatim, quotes included. sopsy reads that text with dotenvy's value parser, vendored in `src/dotenv_syntax/` (MIT, commit `e2da110`): quotes removed, `\"`, `\\`, `\'`, `\$`, `\n` unescaped in double quotes, single quotes literal, `# comment` after whitespace dropped.
+- Vendored, not a dependency: stock dotenvy 0.15.7 expands bare `$NAME` (a stored `ab$cd` would become `ab`) and reads the whole environment. The vendored copy keeps only the value parser, with its substitution rewritten.
+- Only the `${…}` forms expand, as dotenvx defines them (`${N}`, `${N:-d}`, `${N-d}`, `${N:+a}`, `${N+a}`). A bare `$` is literal. Command substitution `$(…)` never runs: an encrypted file cannot be reviewed in a pull request, and a value must not become code on every member's machine (the rule behind `env::BLOCKED_VARIABLES`).
+- `${NAME}` reads earlier values in the file, then only the environment variables in `.sopsy.yml`'s `dotenv.environment` (default `HOME`, `USER`, `LOGNAME`, `SHELL`, `PWD`, `TMPDIR`, `LANG`, `TERM`, `LD_LIBRARY_PATH`). The list is committed and checksummed, so changing it is a reviewed change. A config that fails to load warns and uses the defaults.
+- Compatible with values stored before: one that is not valid dotenv syntax is used exactly as stored, with a warning naming its key. `sopsy run` and `sopsy set` are unchanged.
+- Every value is then written single-quoted (`'` as `'\''`); comments and blank lines never reach the shell. Warnings go to stderr, since stdout may be `eval`ed, and never contain a value.
+- Refused, besides `env::BLOCKED_VARIABLES`: names a shell cannot export, and `IFS`, `CDPATH`, `PS4`, `OPTIND`, `SHELLOPTS`, `BASHOPTS`, `GLOBIGNORE`, `PPID`, `UID`, `EUID`.
 
 ## `dotenv run` sources a temporary file
 

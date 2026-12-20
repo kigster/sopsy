@@ -8,13 +8,53 @@ use std::process::Command as StdCommand;
 use predicates::prelude::*;
 use support::{encrypted_dotenv, sopsy_in};
 
-/// Values a naive `sed 's/^/export /'` or direnv's dotenv parser mangles.
-const TRICKY: &str = "PLAIN=bar\n\
-                      # a comment\n\
-                      HASH=pa#ss\n\
-                      DOLLAR=ab$cd\n\
-                      SPACES=hello world\n\
-                      QUOTE=it's\n";
+/// Every quoting rule of dotenv syntax, as sops stores it (the text after
+/// `=` verbatim), with the value each must arrive as.
+const SYNTAX: &[(&str, &str, &str)] = &[
+    ("PLAIN", "bar", "bar"),
+    ("DQ", r#""hello world""#, "hello world"),
+    ("SQ", "'single $quoted'", "single $quoted"),
+    (
+        "DQ_ESCAPES",
+        r#""she said \"hi\" and \\o/""#,
+        r#"she said "hi" and \o/"#,
+    ),
+    ("APOSTROPHE", r#""it's""#, "it's"),
+    ("DQ_IN_SQ", r#"'say "hi"'"#, r#"say "hi""#),
+    ("DOLLAR", "ab$cd", "ab$cd"),
+    ("HASH", "pa#ss", "pa#ss"),
+    ("INLINE", "value # comment", "value"),
+    ("NEWLINE", r#""two\nlines""#, "two\nlines"),
+    ("BACKTICK", r#""run `this`""#, "run `this`"),
+    ("OPERATORS", r#""a;b && c | d > e""#, "a;b && c | d > e"),
+    ("UNICODE", r#""héllo 🔐""#, "héllo 🔐"),
+    ("EMPTY", "", ""),
+    ("HOST", "db.example", "db.example"),
+    (
+        "URL",
+        r#""postgres://${HOST}/app""#,
+        "postgres://db.example/app",
+    ),
+    ("FALLBACK", "${MISSING:-local}", "local"),
+    ("NO_COMMANDS", "$(whoami)", "$(whoami)"),
+];
+
+fn syntax_file() -> String {
+    SYNTAX
+        .iter()
+        .map(|(key, stored, _)| format!("{key}={stored}\n"))
+        .collect()
+}
+
+/// `/bin/sh` prints every [`SYNTAX`] value, `|`-separated, after `setup`.
+fn print_all(setup: &str) -> String {
+    let names: Vec<String> = SYNTAX.iter().map(|(k, _, _)| format!("\"${k}\"")).collect();
+    format!("{setup}printf '%s|' {}", names.join(" "))
+}
+
+fn expected_all() -> String {
+    SYNTAX.iter().map(|(_, _, v)| format!("{v}|")).collect()
+}
 
 fn decrypt(dir: &std::path::Path) -> String {
     let out = sopsy_in(dir).args(["dotenv", "decrypt"]).output().unwrap();
@@ -27,34 +67,156 @@ fn decrypt(dir: &std::path::Path) -> String {
 }
 
 #[test]
-fn decrypt_prints_one_quoted_export_per_value_and_no_comments() {
-    let dir = encrypted_dotenv(TRICKY);
-    let exports = decrypt(dir.path());
+fn decrypt_prints_one_single_quoted_export_per_value() {
+    let dir = encrypted_dotenv("# a comment\nPLAIN=bar\nQUOTE=\"it's\"\nDOLLAR=ab$cd\n");
     assert_eq!(
-        exports,
+        decrypt(dir.path()),
         "export PLAIN='bar'\n\
-         export HASH='pa#ss'\n\
-         export DOLLAR='ab$cd'\n\
-         export SPACES='hello world'\n\
-         export QUOTE='it'\\''s'\n"
+         export QUOTE='it'\\''s'\n\
+         export DOLLAR='ab$cd'\n"
     );
 }
 
 #[test]
-fn decrypted_exports_survive_eval_in_a_shell() {
-    let dir = encrypted_dotenv(TRICKY);
-    let exports = decrypt(dir.path());
-    let out = StdCommand::new("/bin/sh")
+fn every_quoting_rule_survives_decrypt_and_eval() {
+    let dir = encrypted_dotenv(&syntax_file());
+    let out = sopsy_in(dir.path())
+        .args(["dotenv", "decrypt"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let shell = StdCommand::new("/bin/sh")
         .arg("-c")
-        .arg("eval \"$1\"; printf '%s|%s|%s|%s|%s' \"$PLAIN\" \"$HASH\" \"$DOLLAR\" \"$SPACES\" \"$QUOTE\"")
+        .arg(print_all("eval \"$1\"; "))
         .arg("sh")
-        .arg(&exports)
+        .arg(String::from_utf8_lossy(&out.stdout).as_ref())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&shell.stdout), expected_all());
+}
+
+#[test]
+fn every_quoting_rule_survives_dotenv_run() {
+    let dir = encrypted_dotenv(&syntax_file());
+    sopsy_in(dir.path())
+        .args(["dotenv", "run", "--", &print_all("")])
+        .assert()
+        .success()
+        .stdout(expected_all());
+}
+
+/// Values written before sopsy read dotenv syntax keep their stored text,
+/// with a warning on stderr that names the key, never the value.
+#[test]
+fn values_that_are_not_dotenv_syntax_arrive_as_stored() {
+    let dir = encrypted_dotenv("RAW=hello world\nWIN=C:\\temp\\x\n");
+    let out = sopsy_in(dir.path())
+        .args(["dotenv", "decrypt"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "export RAW='hello world'\nexport WIN='C:\\temp\\x'\n"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("`RAW` is not valid dotenv syntax"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("`WIN` is not valid dotenv syntax"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("hello world") && !stderr.contains("temp"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn expansion_reads_only_the_allowed_environment() {
+    let dir = encrypted_dotenv("CACHE=${HOME}/cache\nLEAK=${SOPSY_TEST_SECRET}\n");
+    let out = sopsy_in(dir.path())
+        .env("HOME", "/home/ada")
+        .env("SOPSY_TEST_SECRET", "topsecret")
+        .args(["dotenv", "decrypt"])
         .output()
         .unwrap();
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "bar|pa#ss|ab$cd|hello world|it's"
+        "export CACHE='/home/ada/cache'\nexport LEAK=''\n"
     );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("`${SOPSY_TEST_SECRET}` in `LEAK`"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("topsecret"), "{stderr}");
+}
+
+#[test]
+fn sopsy_yml_decides_which_environment_variables_expand() {
+    let dir = encrypted_dotenv("CACHE=${HOME}/cache\nTOKEN=${SOPSY_TEST_SECRET}\n");
+    assert!(
+        StdCommand::new("git")
+            .arg("init")
+            .arg("-q")
+            .current_dir(dir.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut config = sopsy::config::Config::default();
+    config.dotenv = Some(sopsy::config::DotenvPolicy {
+        environment: vec!["SOPSY_TEST_SECRET".into()],
+    });
+    config.save_to_dir(dir.path()).unwrap();
+    sopsy_in(dir.path())
+        .env("HOME", "/home/ada")
+        .env("SOPSY_TEST_SECRET", "allowed")
+        .args(["dotenv", "decrypt"])
+        .assert()
+        .success()
+        .stdout("export CACHE='/cache'\nexport TOKEN='allowed'\n");
+}
+
+#[test]
+fn a_tampered_sopsy_yml_warns_and_falls_back_to_the_defaults() {
+    let dir = encrypted_dotenv("TOKEN=${SOPSY_TEST_SECRET}\n");
+    assert!(
+        StdCommand::new("git")
+            .arg("init")
+            .arg("-q")
+            .current_dir(dir.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut config = sopsy::config::Config::default();
+    config.dotenv = Some(sopsy::config::DotenvPolicy {
+        environment: vec!["HOME".into()],
+    });
+    config.save_to_dir(dir.path()).unwrap();
+    let yml = dir.path().join(".sopsy.yml");
+    let raw = std::fs::read_to_string(&yml).unwrap();
+    std::fs::write(&yml, raw.replace("- HOME", "- SOPSY_TEST_SECRET")).unwrap();
+    sopsy_in(dir.path())
+        .env("SOPSY_TEST_SECRET", "smuggled")
+        .args(["dotenv", "decrypt"])
+        .assert()
+        .success()
+        .stdout("export TOKEN=''\n")
+        .stderr(predicate::str::contains("integrity check"));
 }
 
 #[test]
@@ -74,7 +236,7 @@ fn decrypt_takes_another_file() {
 
 #[test]
 fn run_expands_values_in_the_command_line_and_passes_the_exit_code() {
-    let dir = encrypted_dotenv(TRICKY);
+    let dir = encrypted_dotenv("HASH=pa#ss\nSPACES=\"hello world\"\n");
     sopsy_in(dir.path())
         .args(["dotenv", "run", "--", r#"printf '%s|%s' "$HASH" "$SPACES""#])
         .assert()
