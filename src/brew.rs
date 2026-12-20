@@ -41,39 +41,52 @@ pub fn ensure_available() -> Result<()> {
 
 /// Whether Homebrew installed `formula` and `binary` (the copy on `PATH`) is
 /// Homebrew's, so `brew upgrade <formula>` would replace it. A copy installed
-/// some other way (a downloaded release, a distribution package) is not.
-pub fn manages(formula: &str, binary: &Path) -> bool {
-    if !is_available() || !lists(formula) {
-        return false;
+/// some other way (a downloaded release, a distribution package) is not, even
+/// one in Homebrew's `bin` directory (`/usr/local/bin` on Intel Macs): the
+/// binary must resolve into the formula's own prefix (its `Cellar` keg).
+///
+/// No Homebrew, or a formula it does not list, is `Ok(false)`; a `brew` that
+/// cannot run or cannot name the formula's prefix is an error.
+pub fn manages(formula: &str, binary: &Path) -> Result<bool> {
+    if !is_available() || !lists(formula)? {
+        return Ok(false);
     }
-    let Some(prefix) = prefix() else {
-        return false;
-    };
+    let prefix = formula_prefix(formula)?;
     let binary = binary
         .canonicalize()
         .unwrap_or_else(|_| binary.to_path_buf());
     let prefix = prefix.canonicalize().unwrap_or(prefix);
-    binary.starts_with(prefix)
+    Ok(binary.starts_with(prefix))
 }
 
-/// Whether `brew list --versions <formula>` reports it installed.
-fn lists(formula: &str) -> bool {
-    Command::new(brew_bin())
+/// Whether `brew list --versions <formula>` reports it installed. Homebrew
+/// exits non-zero for a formula it did not install.
+fn lists(formula: &str) -> Result<bool> {
+    let output = Command::new(brew_bin())
         .args(["list", "--versions", formula])
         .stderr(Stdio::null())
-        .output()
-        .is_ok_and(|out| out.status.success() && !out.stdout.trim_ascii().is_empty())
+        .output()?;
+    Ok(output.status.success() && !output.stdout.trim_ascii().is_empty())
 }
 
-/// `brew --prefix`: where Homebrew installs (`/opt/homebrew`, say).
-fn prefix() -> Option<PathBuf> {
+/// `brew --prefix <formula>`: where Homebrew keeps it
+/// (`/opt/homebrew/opt/sops`, a link into the `Cellar`).
+fn formula_prefix(formula: &str) -> Result<PathBuf> {
     let output = Command::new(brew_bin())
-        .arg("--prefix")
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+        .args(["--prefix", formula])
+        .output()?;
     let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    (output.status.success() && !text.is_empty()).then(|| PathBuf::from(text))
+    if output.status.success() && !text.is_empty() {
+        return Ok(PathBuf::from(text));
+    }
+    Err(Error::ProcessFailed {
+        tool: BREW_BIN.to_string(),
+        code: output.status.code().unwrap_or(-1),
+        message: format!(
+            "`brew --prefix {formula}` failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+    })
 }
 
 /// Run `brew install <tools…>`, streaming Homebrew's output to the terminal.
@@ -157,11 +170,32 @@ mod tests {
         std::fs::write(&elsewhere, "").unwrap();
 
         fake_brew(dir.path(), &prefix, true, 0);
-        assert!(manages("sops", &sops));
-        assert!(!manages("sops", &elsewhere), "a sops outside the prefix");
+        assert!(manages("sops", &sops).unwrap());
+        assert!(
+            !manages("sops", &elsewhere).unwrap(),
+            "a sops outside the prefix"
+        );
+        let log = std::fs::read_to_string(dir.path().join("brew.log")).unwrap();
+        assert!(log.contains("--prefix sops"), "the formula's prefix: {log}");
 
         fake_brew(dir.path(), &prefix, false, 0);
-        assert!(!manages("sops", &sops), "not installed with brew");
+        assert!(!manages("sops", &sops).unwrap(), "not installed with brew");
+        clear();
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn a_brew_that_cannot_name_the_prefix_is_an_error() {
+        let dir = assert_fs::TempDir::new().unwrap();
+        let script = crate::test_support::write_sh_script(
+            dir.path(),
+            "brew",
+            "case \"$1\" in\n list) echo 'sops 3.11.0';;\n --prefix) echo 'brew broke' >&2; exit 1;;\n esac\n",
+        );
+        // SAFETY: serialized via `#[serial]`.
+        unsafe { std::env::set_var(BREW_BIN_ENV, script) };
+        let err = manages("sops", Path::new("/opt/homebrew/bin/sops")).unwrap_err();
+        assert!(err.to_string().contains("brew broke"), "{err}");
         clear();
     }
 
@@ -172,7 +206,7 @@ mod tests {
         unsafe { std::env::set_var(BREW_BIN_ENV, "/nonexistent/sopsy-test-brew") };
         assert!(!is_available());
         assert!(ensure_available().is_err());
-        assert!(!manages("sops", Path::new("/opt/homebrew/bin/sops")));
+        assert!(!manages("sops", Path::new("/opt/homebrew/bin/sops")).unwrap());
         clear();
     }
 

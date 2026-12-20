@@ -49,8 +49,7 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 > **Breaking changes between 2.2.0 → 2.3.0**
 >
 > - **New software and portable keys are post-quantum by default.** With sops 3.12.0+ and age 1.3.0+, sopsy asks `age-keygen` for hybrid ML-KEM-768 + X25519 keys: an `age1pq1…` recipient of about 2,000 characters and an `AGE-SECRET-KEY-PQ-1…` secret. This covers the `keychain` and `file` stores and the break-glass and CI keys. Every member then needs sops 3.12.0 or newer to encrypt, edit or re-key. Pass `--no-pq` for a classic key. Existing classic keys and repositories keep working unchanged. See [Post-quantum keys need sops 3.12.0](#post-quantum-keys-need-sops-3120).
-> - **sopsy checks the sops version before every command, and may upgrade it.** When sops is older than 3.12.0 and Homebrew installed it, sopsy runs `brew upgrade sops` first: after asking at a terminal, without asking under `-y` or without a terminal (CI, or `sopsy decrypt` piped into another program). Homebrew's output goes to stderr. Otherwise sopsy warns on stderr and new keys fall back to classic X25519.
-> - **`sopsy deps --check` fails on a sops older than 3.12.0**, and `sopsy deps` offers to upgrade it (asking at a terminal, not under `--yes`).
+> - **sopsy checks the sops version before every command, and may upgrade it.** When sops is older than 3.12.0 and Homebrew installed it, sopsy offers `brew upgrade sops` first: it asks at a terminal, and upgrades without asking only under `-y`/`--yes`. A run with neither (CI without `-y`, `sopsy decrypt` piped into another program, direnv) never upgrades: it warns on stderr, and new keys fall back to classic X25519. Homebrew's output goes to stderr.
 >
 > **Breaking changes between 2.1.1 → 2.2.0**
 >
@@ -280,20 +279,20 @@ Since age 1.4.0, `age-keygen` makes **post-quantum hybrid** keys (ML-KEM-768 + X
 
 sopsy checks the installed sops before every command except `doctor` and `deps`, which report it, and `completion` (one `sops --version`, about 10 ms, no network):
 
-- **Homebrew installed sops:** sopsy runs `brew upgrade sops`, after asking at a terminal and without asking under `-y` or without a terminal. Homebrew's output goes to stderr, so the output of `sopsy decrypt` stays clean for whatever reads it.
-- **sops came from elsewhere, or you decline:** sopsy warns on stderr and carries on. New `keychain`, `file`, break-glass and CI keys are then **classic X25519** (`age-keygen -pq=false`), which every sops reads. If the repository's `.sops.yaml` already lists a post-quantum recipient, the warning says what will fail.
+- **Homebrew installed sops:** sopsy offers `brew upgrade sops`. It asks at a terminal, and upgrades without asking only under `-y`/`--yes`. Without a terminal and without `-y` (a pipe, direnv, a git hook) it never upgrades. Homebrew's output goes to stderr, so the output of `sopsy decrypt` stays clean for whatever reads it.
+- **sops came from elsewhere, you decline, or there is no terminal and no `-y`:** sopsy warns on stderr and carries on. New `keychain`, `file`, break-glass and CI keys are then **classic X25519** (`age-keygen -pq=false`), which every sops reads. If the repository's `.sops.yaml` already lists a post-quantum recipient, the warning says what will fail.
 
 Every command that generates a `keychain`, `file`, break-glass or CI key takes `--pq` / `--no-pq`:
 
 | Flags | Key |
 | --- | --- |
-| neither | Post-quantum when sops reads it (3.12.0+) and age makes it (1.3.0+); classic X25519 otherwise, after the warning above. |
+| neither | Post-quantum when sops reads it (3.12.0+) and age makes it (1.3.0+); classic X25519 otherwise, with a warning naming the tool to upgrade. |
 | `--pq` | Post-quantum, or an error naming what to upgrade. |
 | `--no-pq` | Classic X25519, which every sops reads: for a team whose members cannot upgrade sops yet. |
 
 **Existing repositories keep working.** Classic and post-quantum recipients mix freely in one `.sops.yaml`: sops wraps the data key for each, so a classic key still decrypts after a post-quantum member is approved. Nothing is migrated; rotate a key to post-quantum with `sopsy recipient rotate` when you choose to.
 
-`sopsy doctor` reports whether your sops reads post-quantum keys, and `sopsy deps` upgrades it. Hardware keys (`enclave`, `yubikey`) are unaffected: their plugins make their own key types, and `--pq` is refused for them.
+`sopsy doctor` reports whether your sops reads post-quantum keys, and `sopsy deps` offers to upgrade it. `sopsy deps --check` fails on an old sops only in a repository whose `.sops.yaml` already lists a post-quantum recipient; elsewhere it warns, because an old sops still reads classic keys. Hardware keys (`enclave`, `yubikey`) are unaffected: their plugins make their own key types. `--pq` together with `--store enclave` or `--store yubikey` is refused; when sopsy picks a hardware store itself, `--pq` only applies to the portable keys (`init`'s break-glass key).
 
 ## Install
 
@@ -913,7 +912,7 @@ These apply to **every** subcommand (they are global and may appear before or af
 
 | Flag                               | Description                                                                                                                                                                                            |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `-y`, `--yes`, `--non-interactive` | Never prompt: a question that needs an answer fails with a clear error instead. Auto-enabled when stdout is not a TTY. For `encrypt`/`decrypt` it also allows replacing an existing output file. It never approves a key or confirms a portable key is stored; automation sets `SOPSY_ASSUME_YES=1` for those. |
+| `-y`, `--yes`, `--non-interactive` | Never prompt: a question that needs an answer fails with a clear error instead. Auto-enabled when stdout is not a TTY. For `encrypt`/`decrypt` it also allows replacing an existing output file, and it lets sopsy upgrade a Homebrew sops older than 3.12.0 (`brew upgrade sops`) without asking. It never approves a key or confirms a portable key is stored; automation sets `SOPSY_ASSUME_YES=1` for those. |
 | `--no-color`                       | Disable colored output. Also honored via the `NO_COLOR` environment variable.                                                                                                                          |
 | `-v`, `--verbose`                  | Increase verbosity (show debug detail such as the resolved editor and file type).                                                                                                                      |
 | `--git`                            | After a command changes files, `git add` exactly those files and print ready-to-paste `git commit` / `git push` / `gh pr create` instructions. A no-op for commands that don't modify committed files. |
@@ -1000,7 +999,7 @@ sopsy init -y -n ci-bot --allow-stores any \
 
 ### `sopsy doctor`
 
-Print a colorful, grouped health report and **always exit 0** - it is purely informational and safe to paste into a bug report. Takes no flags. Unlike other commands, it never upgrades sops; it only reports.
+Print a colorful, grouped health report and **always exit 0** - it is purely informational and safe to paste into a bug report. Takes no flags. Unlike the startup check, it never upgrades sops; it only reports.
 
 It reports five groups:
 
@@ -1401,7 +1400,7 @@ sopsy enclave --help        # age-plugin-se's own help
 
 ### `sopsy deps`
 
-Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se` on Apple Silicon, `age-plugin-yubikey` and `ykman`) with [Homebrew](https://brew.sh). It probes for each tool first and only installs the ones that are missing, so it is safe to run repeatedly. A sops older than 3.12.0 counts as outdated: `deps` offers to upgrade it with `brew upgrade sops`, asking first at a terminal and not under `--yes` (see [Post-quantum keys need sops 3.12.0](#post-quantum-keys-need-sops-3120)); one Homebrew did not install is reported for you to upgrade. This is the *remedy* that pairs with `sopsy doctor`'s *diagnosis*.
+Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se` on Apple Silicon, `age-plugin-yubikey` and `ykman`) with [Homebrew](https://brew.sh). It probes for each tool first and only installs the ones that are missing, so it is safe to run repeatedly. A sops older than 3.12.0 counts as outdated: `deps` offers to upgrade it with `brew upgrade sops`, asking first at a terminal and upgrading unasked only under `--yes` (see [Post-quantum keys need sops 3.12.0](#post-quantum-keys-need-sops-3120)). One Homebrew did not install gets a warning to upgrade it yourself; `deps` still succeeds. This is the *remedy* that pairs with `sopsy doctor`'s *diagnosis*.
 
 | Flag        | Effect                                                        |
 | ----------- | ------------------------------------------------------------- |
@@ -1411,7 +1410,7 @@ Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se` on Apple 
 ```bash
 sopsy deps              # install whatever is missing; asks before upgrading sops
 sopsy deps --yes        # the same, upgrading an outdated sops without asking
-sopsy deps --check      # CI / pre-flight: fail if a dependency is absent
+sopsy deps --check      # CI / pre-flight: fail if a dependency is absent, or sops is too old for this repository's post-quantum keys
 sopsy deps --dry-run    # preview the brew command without touching the system
 ```
 
@@ -1558,7 +1557,7 @@ ______________________________________________________________________
 | `SOPSY_USB_LIST_BIN`               | Override the USB device listing used to count plugged-in YubiKeys (for testing).                                                      |
 | `SOPSY_KEYCHAIN_BIN`               | Override the Keychain / Secret Service tool (`security` / `secret-tool`) used by the keychain store (for testing).                    |
 | `SOPSY_AGE_KEYGEN_BIN`             | Override the `age-keygen` binary path (used by break-glass; for testing).                                                             |
-| `SOPSY_BREW_BIN`                   | Override the `brew` binary that `sopsy deps` runs (for testing).                                                                      |
+| `SOPSY_BREW_BIN`                   | Override the `brew` binary that `sopsy deps`, `init` and the startup sops check run (for testing).                                    |
 | `SOPSY_ASSUME_YES`                 | Assume interactive confirmations (break-glass press-ENTER, `approve` vouch). For automation/CI only.                                  |
 
 ______________________________________________________________________

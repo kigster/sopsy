@@ -11,14 +11,17 @@
 //!
 //! A sops older than 3.12.0 counts as outdated: it cannot read the
 //! post-quantum age keys `age-keygen` makes by default since age 1.4.0, so
-//! `deps` upgrades it with `brew upgrade sops`.
+//! `deps` offers `brew upgrade sops` (see [`crate::sops::upgrade`]). An
+//! outdated sops is a warning, not a failure: it still reads classic keys.
+//! `--check` fails on it only in a repository whose `.sops.yaml` lists a
+//! post-quantum recipient.
 //!
 //! Homebrew itself is driven through [`crate::brew`].
 
 use crate::brew;
 use crate::cli::DepsArgs;
 use crate::error::{Error, Result};
-use crate::sops;
+use crate::sops::{self, Support, upgrade};
 use crate::ui::Ui;
 
 /// External tools sopsy installs via Homebrew on this platform, in probe order.
@@ -50,9 +53,10 @@ pub fn run(ui: &Ui, args: &DepsArgs) -> Result<()> {
     ui.header("sopsy deps");
 
     let missing = report_and_collect_missing(ui);
-    let outdated_sops = report_outdated_sops(ui);
+    let outdated_sops = report_sops_support(ui);
 
-    // `--check`: report only; exit non-zero if anything is missing or outdated.
+    // `--check`: report only; exit non-zero if anything is missing, or sops is
+    // too old for a repository that already lists post-quantum keys.
     if args.check {
         return check_result(ui, &missing, outdated_sops);
     }
@@ -63,7 +67,6 @@ pub fn run(ui: &Ui, args: &DepsArgs) -> Result<()> {
     }
 
     let install_command = format!("{BREW_BIN} install {}", missing.join(" "));
-    let upgrade_command = format!("{BREW_BIN} upgrade sops");
 
     // `--dry-run`: show the commands without touching the system.
     if args.dry_run {
@@ -71,29 +74,30 @@ pub fn run(ui: &Ui, args: &DepsArgs) -> Result<()> {
             ui.info(format!("dry run — would run: {install_command}"));
         }
         if outdated_sops.is_some() {
-            ui.info(format!("dry run — would run: {upgrade_command}"));
+            ui.info(format!("dry run — would run: {}", upgrade::UPGRADE_COMMAND));
         }
         return Ok(());
     }
 
-    brew::ensure_available()?;
-
     // `deps` is an explicit install command, and `--dry-run` / `--check` already
     // cover previewing, so missing tools are installed without a prompt. An
     // outdated sops is a change to a tool the user already has, so its
-    // upgrade asks first at a terminal (`--yes` skips the question).
+    // upgrade needs consent (see `sops::upgrade::confirm`).
     if !missing.is_empty() {
+        brew::ensure_available()?;
         ui.info(format!("running: {install_command}"));
         brew::install(&missing)?;
         ui.success(format!("installed: {}", missing.join(", ")));
     }
     if let Some(found) = outdated_sops {
-        upgrade_sops(ui, found, &upgrade_command)?;
+        upgrade_sops(ui, found)?;
     }
     Ok(())
 }
 
-/// The `--check` verdict: fail naming what is missing or outdated.
+/// The `--check` verdict: fail naming what is missing, or an outdated sops
+/// in a repository that lists post-quantum recipients. An outdated sops
+/// elsewhere was already reported as a warning: it still reads classic keys.
 fn check_result(ui: &Ui, missing: &[&str], outdated_sops: Option<(u32, u32, u32)>) -> Result<()> {
     let mut problems = Vec::new();
     if !missing.is_empty() {
@@ -103,8 +107,14 @@ fn check_result(ui: &Ui, missing: &[&str], outdated_sops: Option<(u32, u32, u32)
             missing.join(", ")
         ));
     }
-    if let Some(found) = outdated_sops {
-        problems.push(outdated_sops_message(found));
+    if let Some(found) = outdated_sops
+        && repository_lists_post_quantum()?
+    {
+        problems.push(format!(
+            "{}, and this repository's {} lists one",
+            upgrade::outdated_message(found),
+            sops::SOPS_CONFIG_FILE
+        ));
     }
     if problems.is_empty() {
         ui.success("all dependencies are installed");
@@ -113,67 +123,61 @@ fn check_result(ui: &Ui, missing: &[&str], outdated_sops: Option<(u32, u32, u32)
     Err(Error::Validation(problems.join("; ")))
 }
 
-/// Upgrade an outdated sops with Homebrew, refusing when Homebrew did not
-/// install the sops on `PATH` (upgrading its copy would change nothing).
-fn upgrade_sops(ui: &Ui, found: (u32, u32, u32), command: &str) -> Result<()> {
-    let managed = sops::resolved_path().is_some_and(|path| brew::manages("sops", &path));
-    if !managed {
-        return Err(Error::Validation(format!(
-            "{}; Homebrew did not install the sops on PATH, so upgrade it yourself \
-             (a release from https://github.com/getsops/sops/releases)",
-            outdated_sops_message(found)
-        )));
+/// Whether the current repository's `.sops.yaml` lists a post-quantum
+/// recipient; `false` outside a repository.
+fn repository_lists_post_quantum() -> Result<bool> {
+    match crate::commands::recipient::current_repo_root() {
+        Ok(root) => sops::lists_post_quantum_recipient(&root),
+        Err(_) => Ok(false),
     }
-    if !confirm_sops_upgrade(ui, found)? {
-        ui.warn("Skipped; run `sopsy deps` again, or `brew upgrade sops`, to upgrade it later.");
-        return Ok(());
-    }
-    ui.info(format!("running: {command}"));
-    brew::upgrade("sops")?;
-    match sops::version() {
-        Ok(now) if sops::version_supports_post_quantum(now) => {
+}
+
+/// Offer `brew upgrade sops` for an outdated sops. Declining, or a sops
+/// Homebrew did not install, only warns; a failed upgrade is an error.
+fn upgrade_sops(ui: &Ui, found: (u32, u32, u32)) -> Result<()> {
+    match upgrade::upgrade_outdated(ui, found)? {
+        upgrade::Upgrade::Upgraded(now) => {
             ui.success(format!("upgraded sops to {}", sops::display_version(now)));
             Ok(())
         }
-        _ => Err(Error::Validation(format!(
-            "`{command}` ran, but {}",
-            outdated_sops_message(found)
+        upgrade::Upgrade::Declined => {
+            ui.warn(format!(
+                "Skipped; run `sopsy deps --yes`, or `{}`, to upgrade it later.",
+                upgrade::UPGRADE_COMMAND
+            ));
+            Ok(())
+        }
+        upgrade::Upgrade::NotManaged => {
+            ui.warn(
+                "Homebrew did not install the sops on PATH, so upgrade it yourself \
+                 (a release from https://github.com/getsops/sops/releases); until then \
+                 new keys are classic X25519",
+            );
+            Ok(())
+        }
+        upgrade::Upgrade::StillOutdated(now) => Err(Error::Validation(format!(
+            "`{}` ran, but {}",
+            upgrade::UPGRADE_COMMAND,
+            upgrade::outdated_message(now)
         ))),
+        upgrade::Upgrade::Failed(err) => Err(err),
     }
 }
 
-/// Whether to upgrade sops `found` with Homebrew: the user's answer at a
-/// terminal (default yes), and yes in an unattended run (`-y`/`--yes`, or no
-/// terminal). Shared by `deps` and the startup check, so both ask alike.
-pub(crate) fn confirm_sops_upgrade(ui: &Ui, found: (u32, u32, u32)) -> Result<bool> {
-    if !ui.is_interactive() {
-        return Ok(true);
+/// Print a ⚠ line when sops is too old for post-quantum keys or its version
+/// cannot be read, returning the outdated version.
+fn report_sops_support(ui: &Ui) -> Option<(u32, u32, u32)> {
+    match sops::post_quantum_support() {
+        Support::Outdated(found) => {
+            ui.warn(upgrade::outdated_message(found));
+            Some(found)
+        }
+        Support::Unreadable(reason) => {
+            ui.warn(format!("could not read the sops version: {reason}"));
+            None
+        }
+        Support::PostQuantum(_) | Support::Missing => None,
     }
-    ui.confirm(
-        &format!(
-            "{}. Upgrade it now with `brew upgrade sops`?",
-            outdated_sops_message(found)
-        ),
-        "--yes",
-        true,
-    )
-}
-
-/// Print a ⚠ line when sops is too old for post-quantum keys, returning its
-/// version then.
-fn report_outdated_sops(ui: &Ui) -> Option<(u32, u32, u32)> {
-    let found = sops::outdated_for_post_quantum()?;
-    ui.warn(outdated_sops_message(found));
-    Some(found)
-}
-
-/// `sops 3.11.0 is older than 3.12.0, …`.
-pub(crate) fn outdated_sops_message(found: (u32, u32, u32)) -> String {
-    format!(
-        "sops {} is older than {}, which post-quantum age keys need",
-        sops::display_version(found),
-        sops::display_version(sops::POST_QUANTUM_SINCE)
-    )
 }
 
 /// Make sure the supporting tools are installed before `sopsy init` uses them.
@@ -235,17 +239,19 @@ mod tests {
     use crate::ui::Answer;
 
     #[test]
-    fn an_unattended_run_upgrades_sops_without_asking() {
+    fn no_terminal_and_no_yes_never_upgrades_sops() {
         let ui = Ui::new(false, false, false);
-        assert!(confirm_sops_upgrade(&ui, (3, 11, 0)).unwrap());
+        assert!(!upgrade::confirm(&ui, (3, 11, 0)).unwrap());
+        let ui = Ui::new(false, false, false).with_yes_flag(true);
+        assert!(upgrade::confirm(&ui, (3, 11, 0)).unwrap());
     }
 
     #[test]
     fn an_interactive_run_asks_before_upgrading_sops() {
         let ui = Ui::scripted(vec![Answer::Yes(false)]);
-        assert!(!confirm_sops_upgrade(&ui, (3, 11, 0)).unwrap());
+        assert!(!upgrade::confirm(&ui, (3, 11, 0)).unwrap());
         let ui = Ui::scripted(vec![Answer::Yes(true)]);
-        assert!(confirm_sops_upgrade(&ui, (3, 11, 0)).unwrap());
+        assert!(upgrade::confirm(&ui, (3, 11, 0)).unwrap());
     }
 
     /// `sopsy deps` at a terminal, declining the sops upgrade: brew never
@@ -282,7 +288,7 @@ mod tests {
 
         // The upgrade asks first at a terminal, and the answer is no.
         let ui = Ui::scripted(vec![Answer::Yes(false)]);
-        let result = upgrade_sops(&ui, (3, 11, 0), "brew upgrade sops");
+        let result = upgrade_sops(&ui, (3, 11, 0));
 
         // SAFETY: serialized via `#[serial]`.
         unsafe {
