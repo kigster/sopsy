@@ -1,9 +1,15 @@
 //! Helpers for generating **portable** age key pairs via external `age-keygen`.
 //!
 //! Unlike Secure Enclave identities (see [`crate::hardware::enclave`]), these are ordinary
-//! X25519 age keys whose private half is a portable string. sopsy uses them for
+//! age keys whose private half is a portable string. sopsy uses them for
 //! the **break-glass** emergency recipient, which must be exportable so it can be
 //! stored offline (e.g. in 1Password) rather than bound to a single device.
+//!
+//! Since age 1.4.0, `age-keygen` makes a post-quantum hybrid (ML-KEM-768 +
+//! X25519) pair by default: an `age1pq1…` recipient and an
+//! `AGE-SECRET-KEY-PQ-1…` secret. Only sops 3.12.0 and newer read those, so
+//! [`generate_keypair_for`] makes a classic X25519 pair for an older sops, or
+//! when asked to with sopsy's `--no-pq` ([`KeyType::Classic`]).
 //!
 //! The binary is resolved via the `SOPSY_AGE_KEYGEN_BIN` environment variable
 //! (defaulting to `age-keygen`) so tests can inject a fake script that emits
@@ -30,7 +36,7 @@ fn keygen_bin() -> OsString {
 pub struct AgeKeypair {
     /// The age recipient (public key), e.g. `age1...`.
     pub public_key: String,
-    /// The full identity-file contents, including the `AGE-SECRET-KEY-1...` line
+    /// The full identity-file contents, including the `AGE-SECRET-KEY-…` line
     /// (this is what an operator stores to retain decryption ability).
     pub identity: String,
 }
@@ -48,13 +54,116 @@ pub fn ensure_available() -> Result<()> {
     )))
 }
 
-/// Generate a portable age key pair by running `age-keygen`.
+/// The prefix of a post-quantum hybrid (ML-KEM-768 + X25519) age recipient.
+pub const POST_QUANTUM_RECIPIENT_PREFIX: &str = "age1pq1";
+
+/// The `age-keygen` flag (age 1.3.0+) that asks for a post-quantum pair.
+const POST_QUANTUM_KEY_FLAG: &str = "-pq";
+
+/// The `age-keygen` flag (age 1.3.0+) that asks for a classic X25519 pair.
+const CLASSIC_KEY_FLAG: &str = "-pq=false";
+
+/// Which kind of age key pair to generate: sopsy's `--pq` / `--no-pq`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeyType {
+    /// Neither flag: post-quantum when sops reads it (3.12.0+) and age makes
+    /// it (1.3.0+), classic X25519 otherwise.
+    #[default]
+    PreferPostQuantum,
+    /// `--pq`: post-quantum, or an error naming what to upgrade.
+    PostQuantum,
+    /// `--no-pq`: classic X25519, which every sops reads.
+    Classic,
+}
+
+/// Whether `recipient` is a post-quantum hybrid age recipient (`age1pq1…`).
+pub fn is_post_quantum_recipient(recipient: &str) -> bool {
+    recipient.trim().starts_with(POST_QUANTUM_RECIPIENT_PREFIX)
+}
+
+impl AgeKeypair {
+    /// Whether this is a post-quantum hybrid pair.
+    pub fn is_post_quantum(&self) -> bool {
+        is_post_quantum_recipient(&self.public_key)
+    }
+}
+
+/// Generate a portable age key pair by running `age-keygen` with its default
+/// key type (post-quantum since age 1.4.0, classic X25519 before).
 ///
 /// `age-keygen` writes the identity file (a header comment block plus the
-/// `AGE-SECRET-KEY-1...` line) to standard output and prints `Public key:
+/// `AGE-SECRET-KEY-…` line) to standard output and prints `Public key:
 /// age1...` to standard error. Both are parsed.
 pub fn generate_keypair() -> Result<AgeKeypair> {
-    let output = Command::new(keygen_bin()).output()?;
+    run_keygen(&[])
+}
+
+/// Generate a `key_type` pair the installed sops can use.
+///
+/// `sops_reads_post_quantum` is whether sops reads post-quantum keys
+/// (3.12.0+, see `sops::installed_supports_post_quantum`):
+///
+/// - [`KeyType::Classic`], or [`KeyType::PreferPostQuantum`] with an older
+///   sops: a classic X25519 pair.
+/// - [`KeyType::PreferPostQuantum`] with a current sops: a post-quantum pair,
+///   or a classic one from an age older than 1.3.0, which has no `-pq`.
+/// - [`KeyType::PostQuantum`]: a post-quantum pair, or an error naming the
+///   tool to upgrade.
+///
+/// Every age `-pq` flag is tried first and dropped only when age rejects it,
+/// so the key type never depends on which default the installed age has.
+pub fn generate_keypair_for(
+    key_type: KeyType,
+    sops_reads_post_quantum: bool,
+) -> Result<AgeKeypair> {
+    match key_type {
+        KeyType::PostQuantum if !sops_reads_post_quantum => Err(Error::Validation(format!(
+            "--pq makes a post-quantum key, which needs sops {} or newer; upgrade it ({}), \
+             or pass --no-pq for a classic key",
+            crate::sops::display_version(crate::sops::POST_QUANTUM_SINCE),
+            crate::sops::UPGRADE_HINT
+        ))),
+        KeyType::Classic => generate_classic(),
+        KeyType::PreferPostQuantum if !sops_reads_post_quantum => generate_classic(),
+        KeyType::PostQuantum => generate_post_quantum(true),
+        KeyType::PreferPostQuantum => generate_post_quantum(false),
+    }
+}
+
+/// A classic X25519 pair: `-pq=false`, or a plain run on an age older than
+/// 1.3.0, whose only key type is classic.
+fn generate_classic() -> Result<AgeKeypair> {
+    let pair = match run_keygen(&[CLASSIC_KEY_FLAG]) {
+        Ok(pair) => pair,
+        Err(_) => generate_keypair()?,
+    };
+    if pair.is_post_quantum() {
+        return Err(Error::Validation(format!(
+            "age-keygen ignored `{CLASSIC_KEY_FLAG}` and made a post-quantum key; \
+             upgrade sops ({}) to use it",
+            crate::sops::UPGRADE_HINT
+        )));
+    }
+    Ok(pair)
+}
+
+/// A post-quantum pair with `-pq`. An age older than 1.3.0 rejects the flag:
+/// then a `required` key is an error, and otherwise its classic pair is used.
+fn generate_post_quantum(required: bool) -> Result<AgeKeypair> {
+    match run_keygen(&[POST_QUANTUM_KEY_FLAG]) {
+        Ok(pair) if pair.is_post_quantum() => Ok(pair),
+        _ if required => Err(Error::Validation(
+            "--pq needs age 1.3.0 or newer, which makes post-quantum keys; \
+             upgrade it (`brew upgrade age`), or pass --no-pq for a classic key"
+                .into(),
+        )),
+        _ => generate_classic(),
+    }
+}
+
+/// Run `age-keygen` with `args` and parse the pair it prints.
+fn run_keygen(args: &[&str]) -> Result<AgeKeypair> {
+    let output = Command::new(keygen_bin()).args(args).output()?;
     if !output.status.success() {
         return Err(Error::ProcessFailed {
             tool: KEYGEN_BIN.to_string(),
@@ -194,6 +303,189 @@ mod tests {
         assert!(pair.public_key.starts_with("age1"));
         assert!(pair.identity.contains("AGE-SECRET-KEY-1"));
         clear_fake_keygen();
+    }
+
+    /// The `age-keygen` versions the fakes behave like.
+    #[derive(Clone, Copy)]
+    enum FakeAge {
+        /// 1.4.0+: post-quantum by default; `-pq=false` makes a classic pair.
+        PostQuantumDefault,
+        /// 1.3.x: classic by default; `-pq` makes a post-quantum pair.
+        ClassicDefault,
+        /// Before 1.3.0: classic only, and any flag is an error.
+        NoPqFlag,
+        /// A broken age that answers `-pq=false` with a post-quantum pair.
+        IgnoresClassicFlag,
+    }
+
+    /// Install a fake `age-keygen` behaving like `age`, logging its
+    /// arguments to `keygen.log`.
+    fn install_age(dir: &std::path::Path, age: FakeAge) {
+        const PQ: &str =
+            "echo '# public key: age1pq1hybridqqqq'; echo 'AGE-SECRET-KEY-PQ-1HYBRID'; exit 0";
+        const CLASSIC: &str =
+            "echo '# public key: age1classicqqqq'; echo 'AGE-SECRET-KEY-1CLASSIC'; exit 0";
+        const UNKNOWN: &str = "echo \"flag provided but not defined: $1\" >&2; exit 2";
+        let (pq, classic, none) = match age {
+            FakeAge::PostQuantumDefault => (PQ, CLASSIC, PQ),
+            FakeAge::ClassicDefault => (PQ, CLASSIC, CLASSIC),
+            FakeAge::NoPqFlag => (UNKNOWN, UNKNOWN, CLASSIC),
+            FakeAge::IgnoresClassicFlag => (PQ, PQ, PQ),
+        };
+        install_fake_keygen(
+            dir,
+            &format!(
+                "echo \"args:$*\" >> '{log}'\n\
+                 case \"$1\" in\n\
+                 -pq) {pq};;\n\
+                 -pq=false) {classic};;\n\
+                 *) {none};;\n\
+                 esac\n",
+                log = dir.join("keygen.log").display()
+            ),
+        );
+    }
+
+    fn keygen_calls(dir: &std::path::Path) -> Vec<String> {
+        std::fs::read_to_string(dir.join("keygen.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Generate with `age`, returning the pair (or error) and the calls.
+    fn generate_with(
+        age: FakeAge,
+        key_type: KeyType,
+        sops_reads_post_quantum: bool,
+    ) -> (Result<AgeKeypair>, Vec<String>) {
+        let dir = assert_fs::TempDir::new().unwrap();
+        install_age(dir.path(), age);
+        let result = generate_keypair_for(key_type, sops_reads_post_quantum);
+        let calls = keygen_calls(dir.path());
+        clear_fake_keygen();
+        (result, calls)
+    }
+
+    fn assert_post_quantum(result: &Result<AgeKeypair>) {
+        let pair = result.as_ref().expect("a key pair");
+        assert!(pair.is_post_quantum(), "{pair:?}");
+        assert!(pair.identity.contains("AGE-SECRET-KEY-PQ-1HYBRID"));
+    }
+
+    fn assert_classic(result: &Result<AgeKeypair>) {
+        let pair = result.as_ref().expect("a key pair");
+        assert!(!pair.is_post_quantum(), "{pair:?}");
+        assert!(pair.identity.contains("AGE-SECRET-KEY-1CLASSIC"));
+    }
+
+    #[test]
+    fn recognizes_post_quantum_recipients() {
+        assert!(is_post_quantum_recipient("age1pq1abc"));
+        assert!(is_post_quantum_recipient("  age1pq1abc\n"));
+        assert!(!is_post_quantum_recipient("age1ql3z7hjy"));
+        assert!(!is_post_quantum_recipient("age1se1qabc"));
+        assert!(!is_post_quantum_recipient(""));
+    }
+
+    #[test]
+    fn parses_a_post_quantum_identity() {
+        let pair = parse_keygen_output(
+            "# public key: age1pq1hybridqqqq\nAGE-SECRET-KEY-PQ-1HYBRID\n",
+            "",
+        )
+        .unwrap();
+        assert_eq!(pair.public_key, "age1pq1hybridqqqq");
+        assert!(pair.is_post_quantum());
+        assert!(pair.identity.contains("AGE-SECRET-KEY-PQ-1HYBRID"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn the_default_is_post_quantum_on_every_age_that_makes_it() {
+        for age in [FakeAge::PostQuantumDefault, FakeAge::ClassicDefault] {
+            let (result, calls) = generate_with(age, KeyType::PreferPostQuantum, true);
+            assert_post_quantum(&result);
+            assert_eq!(calls, ["args:-pq"]);
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn the_default_is_classic_for_an_old_sops() {
+        let (result, calls) = generate_with(
+            FakeAge::PostQuantumDefault,
+            KeyType::PreferPostQuantum,
+            false,
+        );
+        assert_classic(&result);
+        assert_eq!(calls, ["args:-pq=false"], "no post-quantum key is made");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn the_default_is_classic_on_an_age_without_pq() {
+        let (result, calls) = generate_with(FakeAge::NoPqFlag, KeyType::PreferPostQuantum, true);
+        assert_classic(&result);
+        assert_eq!(calls, ["args:-pq", "args:-pq=false", "args:"]);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn no_pq_is_classic_on_every_age() {
+        for age in [FakeAge::PostQuantumDefault, FakeAge::ClassicDefault] {
+            let (result, calls) = generate_with(age, KeyType::Classic, true);
+            assert_classic(&result);
+            assert_eq!(calls, ["args:-pq=false"]);
+        }
+        let (result, calls) = generate_with(FakeAge::NoPqFlag, KeyType::Classic, true);
+        assert_classic(&result);
+        assert_eq!(calls, ["args:-pq=false", "args:"]);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn pq_is_post_quantum_when_sops_and_age_allow_it() {
+        let (result, calls) = generate_with(FakeAge::ClassicDefault, KeyType::PostQuantum, true);
+        assert_post_quantum(&result);
+        assert_eq!(calls, ["args:-pq"]);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn pq_with_an_old_sops_fails_before_running_age() {
+        let (result, calls) =
+            generate_with(FakeAge::PostQuantumDefault, KeyType::PostQuantum, false);
+        let err = result.unwrap_err();
+        assert!(
+            matches!(&err, Error::Validation(msg)
+                if msg.contains("sops 3.12.0") && msg.contains("brew upgrade sops") && msg.contains("--no-pq")),
+            "{err}"
+        );
+        assert!(calls.is_empty(), "{calls:?}");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn pq_on_an_age_without_pq_names_the_age_upgrade() {
+        let (result, _) = generate_with(FakeAge::NoPqFlag, KeyType::PostQuantum, true);
+        let err = result.unwrap_err();
+        assert!(
+            matches!(&err, Error::Validation(msg) if msg.contains("brew upgrade age")),
+            "{err}"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn an_age_that_ignores_the_classic_flag_is_an_error() {
+        let (result, _) = generate_with(FakeAge::IgnoresClassicFlag, KeyType::Classic, true);
+        let err = result.unwrap_err();
+        assert!(
+            matches!(&err, Error::Validation(msg) if msg.contains("ignored `-pq=false`")),
+            "{err}"
+        );
     }
 
     #[test]

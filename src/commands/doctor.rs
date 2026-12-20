@@ -189,6 +189,54 @@ fn tool_checks(ui: &Ui) {
             Err(_) => ui.failure(format!("{tool} not found on PATH")),
         }
     }
+    sops_version_check(ui);
+}
+
+/// Report whether sops reads post-quantum age keys (3.12.0+). A sops that is
+/// missing was reported above; one whose version cannot be read is a warning.
+fn sops_version_check(ui: &Ui) {
+    if crate::sops::resolved_path().is_none() {
+        return;
+    }
+    match crate::sops::version() {
+        Ok(found) => match sops_version_line(found) {
+            Ok(line) => ui.success(line),
+            Err(line) => ui.failure(line),
+        },
+        Err(err) => ui.warn(format!("could not read the sops version: {err}")),
+    }
+}
+
+/// The sops version line: `Ok` for a success line, `Err` for a failure.
+fn sops_version_line(found: (u32, u32, u32)) -> std::result::Result<String, String> {
+    if crate::sops::version_supports_post_quantum(found) {
+        Ok(format!(
+            "sops {} reads post-quantum age keys",
+            crate::sops::display_version(found)
+        ))
+    } else {
+        Err(format!(
+            "{}: run `brew upgrade sops` (or `sopsy deps`)",
+            crate::commands::deps::outdated_sops_message(found)
+        ))
+    }
+}
+
+/// The line for a `.sops.yaml` that lists post-quantum recipients: `Ok` (an
+/// info line) when the installed sops reads them, `Err` (a failure) otherwise.
+fn post_quantum_recipients_line(sops_reads_them: bool) -> std::result::Result<String, String> {
+    if sops_reads_them {
+        Ok(
+            ".sops.yaml lists post-quantum recipients: every member needs sops 3.12.0 or newer"
+                .to_string(),
+        )
+    } else {
+        Err(
+            ".sops.yaml lists post-quantum recipients, which this sops cannot read: \
+             encrypting, editing and re-keying fail until you run `brew upgrade sops`"
+                .to_string(),
+        )
+    }
 }
 
 // ----- Key stores ---------------------------------------------------------
@@ -283,7 +331,17 @@ fn repo_checks(ui: &Ui) {
         ui.failure(err.to_string());
     } else if sops_yaml.exists() {
         match parse_yaml(&sops_yaml) {
-            Ok(()) => ui.success(".sops.yaml present and parses"),
+            Ok(()) => {
+                ui.success(".sops.yaml present and parses");
+                if crate::sops::lists_post_quantum_recipient(&root) {
+                    match post_quantum_recipients_line(
+                        crate::sops::installed_supports_post_quantum(),
+                    ) {
+                        Ok(line) => ui.info(line),
+                        Err(line) => ui.failure(line),
+                    }
+                }
+            }
             Err(err) => ui.failure(format!(".sops.yaml present but failed to parse: {err}")),
         }
     } else {
@@ -391,6 +449,24 @@ fn recipient_checks(ui: &Ui, config: &Config) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sops_version_line_names_the_post_quantum_floor() {
+        assert_eq!(
+            sops_version_line((3, 13, 3)).unwrap(),
+            "sops 3.13.3 reads post-quantum age keys"
+        );
+        let line = sops_version_line((3, 11, 0)).unwrap_err();
+        assert!(line.contains("sops 3.11.0 is older than 3.12.0"), "{line}");
+        assert!(line.contains("brew upgrade sops"), "{line}");
+    }
+
+    #[test]
+    fn post_quantum_recipients_fail_only_on_an_old_sops() {
+        assert!(post_quantum_recipients_line(true).is_ok());
+        let line = post_quantum_recipients_line(false).unwrap_err();
+        assert!(line.contains("brew upgrade sops"), "{line}");
+    }
     use crate::config::Recipient;
     use crate::ui::Ui;
 

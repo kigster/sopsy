@@ -51,6 +51,7 @@ pub(super) fn break_glass(ui: &Ui, args: &RecipientBreakGlassArgs) -> Result<()>
         args.name.as_deref(),
         args.overwrite,
         args.no_updatekeys,
+        args.post_quantum.key_type(),
     )
 }
 
@@ -69,6 +70,7 @@ pub(super) fn ci(ui: &Ui, args: &RecipientCiArgs) -> Result<()> {
         args.name.as_deref(),
         args.overwrite,
         args.no_updatekeys,
+        args.post_quantum.key_type(),
     )
 }
 
@@ -146,6 +148,7 @@ fn portable_key_ceremony(
     name: Option<&str>,
     overwrite: bool,
     no_updatekeys: bool,
+    key_type: age::KeyType,
 ) -> Result<()> {
     let label = kind.label();
     ui.header(format!("sopsy recipient {}", kind.default_name()));
@@ -198,7 +201,8 @@ fn portable_key_ceremony(
     // Generate a portable age key pair.
     age::ensure_available()?;
     let spinner = ui.spinner(format!("Generating a portable age key pair for {label}…"));
-    let keypair = age::generate_keypair();
+    let keypair =
+        age::generate_keypair_for(key_type, crate::sops::installed_supports_post_quantum());
     spinner.finish_and_clear();
     let keypair = keypair?;
 

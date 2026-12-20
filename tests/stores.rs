@@ -19,6 +19,18 @@ use predicates::prelude::*;
 
 const PLAINTEXT: &str = "PASSWORD=hunter2\n"; // pragma: allowlist secret
 
+/// Whether `text` starts with an age secret key: classic X25519
+/// (`AGE-SECRET-KEY-1…`) or, the `age-keygen` default since age 1.4.0,
+/// post-quantum hybrid (`AGE-SECRET-KEY-PQ-1…`).
+fn starts_with_age_secret(text: &str) -> bool {
+    text.starts_with("AGE-SECRET-KEY-1") || text.starts_with("AGE-SECRET-KEY-PQ-1")
+}
+
+/// Whether some line of `text` is an age secret key (either kind).
+fn holds_age_secret(text: &str) -> bool {
+    text.lines().any(starts_with_age_secret)
+}
+
 fn write_script(path: &Path, body: &str) {
     support::write_executable(path, format!("#!/bin/sh\n{body}"));
 }
@@ -145,7 +157,7 @@ fn file_store_round_trips_and_warns() {
         .success()
         .stdout(predicate::str::contains("PLAINTEXT"));
 
-    assert!(sb.read("age-keys.txt").contains("AGE-SECRET-KEY-1"));
+    assert!(holds_age_secret(&sb.read("age-keys.txt")));
     assert!(sb.read(".sopsy.yml").contains("store: file"));
     assert!(!sb.read(".sopsy.yml").contains("key_policy"));
     sb.assert_decrypts();
@@ -172,7 +184,7 @@ fn keychain_store_keeps_the_secret_off_disk_and_out_of_argv() {
     let index = sb.read("sopsy-keychain.txt");
     assert!(index.contains("\nage1"), "{index}");
     assert!(!index.contains("AGE-SECRET-KEY"), "secret leaked to disk");
-    assert!(sb.read("keyring.secret").starts_with("AGE-SECRET-KEY-1"));
+    assert!(starts_with_age_secret(&sb.read("keyring.secret")));
     assert!(!sb.read("keyring.log").contains("AGE-SECRET-KEY"));
     assert!(sb.read(".sopsy.yml").contains("store: keychain"));
     // sopsy hands the keyring secret to sops via SOPS_AGE_KEY.
@@ -545,7 +557,7 @@ fn keygen_saves_software_keys_instead_of_printing_them() {
         .assert()
         .success()
         .stdout(predicate::str::contains("AGE-SECRET-KEY").not());
-    assert!(sb.read("age-keys.txt").contains("AGE-SECRET-KEY-1"));
+    assert!(holds_age_secret(&sb.read("age-keys.txt")));
 }
 
 #[test]
@@ -644,4 +656,58 @@ fn allow_stores_order_is_the_default_auto_order() {
     let config = sb.read(".sopsy.yml");
     assert!(config.contains("store: yubikey"), "{config}");
     assert!(config.contains("allowed:") && config.contains("- yubikey"));
+}
+
+/// A repository made before post-quantum keys keeps working: its classic
+/// admin key still decrypts after a newcomer joins with a post-quantum key,
+/// and both members read every secret. Runs the real `sops` and `age`.
+#[test]
+fn a_classic_repository_accepts_a_post_quantum_member() {
+    let sb = Sandbox::new();
+    sb.sopsy()
+        .args([
+            "init",
+            "--allow-stores",
+            "any",
+            "--store",
+            "file",
+            "--no-pq",
+            "--no-emergency-keys",
+        ])
+        .assert()
+        .success();
+    let admin_keys = sb.read("age-keys.txt");
+    assert!(admin_keys.contains("AGE-SECRET-KEY-1"), "classic admin");
+    assert!(!admin_keys.contains("AGE-SECRET-KEY-PQ"), "classic admin");
+    assert!(!sb.read(".sops.yaml").contains("age1pq1"));
+    sb.assert_decrypts();
+
+    // The newcomer generates a post-quantum key (the default) in their own
+    // keys file.
+    let grace_keys = sb.path().join("grace-keys.txt");
+    sb.sopsy()
+        .env("SOPSY_KEYS_FILE", &grace_keys)
+        .args(["join", "grace", "--store", "file"])
+        .assert()
+        .success();
+    let grace = std::fs::read_to_string(&grace_keys).unwrap();
+    assert!(grace.contains("AGE-SECRET-KEY-PQ-1"), "post-quantum member");
+
+    // The classic admin approves: sops re-wraps the data key for both types.
+    sb.sopsy()
+        .env("SOPSY_ASSUME_YES", "1")
+        .args(["approve", "grace"])
+        .assert()
+        .success();
+    let sops_yaml = sb.read(".sops.yaml");
+    assert!(sops_yaml.contains("age1pq1"), "{sops_yaml}");
+
+    // Both keys decrypt.
+    sb.assert_decrypts();
+    sb.sopsy()
+        .env("SOPSY_KEYS_FILE", &grace_keys)
+        .args(["secrets", "decrypt", ".env.encrypted"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("PASSWORD=hunter2"));
 }

@@ -28,12 +28,17 @@ use std::process::Command;
 use crate::error::{Error, Result};
 
 mod linked_config;
+mod pq;
 mod probe;
 mod rules;
 mod status;
 pub(crate) mod suffix;
 
 pub(crate) use self::rules::{CreationRules, SOPS_CONFIG_FILE};
+pub use pq::{
+    POST_QUANTUM_SINCE, UPGRADE_HINT, display_version, installed_supports_post_quantum,
+    lists_post_quantum_recipient, outdated_for_post_quantum, version_supports_post_quantum,
+};
 pub use probe::{Ciphertext, probe_ciphertext};
 pub use status::ensure_encrypted;
 
@@ -182,6 +187,12 @@ fn check_status(output: &std::process::Output) -> Result<()> {
     })
 }
 
+/// The `sops` binary sopsy runs (honoring [`SOPS_BIN_ENV`]), resolved on
+/// `PATH`; `None` when it is not installed.
+pub fn resolved_path() -> Option<std::path::PathBuf> {
+    which::which(sops_bin()).ok()
+}
+
 /// Verify that the `sops` binary is available on `PATH` (or via
 /// [`SOPS_BIN_ENV`]), returning a friendly error otherwise.
 pub fn ensure_available() -> Result<()> {
@@ -328,12 +339,10 @@ pub fn require_version(min: (u32, u32, u32), feature: &str) -> Result<()> {
     if found >= min {
         return Ok(());
     }
-    let show = |(a, b, c): (u32, u32, u32)| format!("{a}.{b}.{c}");
     Err(Error::Validation(format!(
-        "{feature} needs sops {} or newer, and sops {} is installed; upgrade it \
-         (`brew upgrade sops`, or a release from https://github.com/getsops/sops/releases)",
-        show(min),
-        show(found)
+        "{feature} needs sops {} or newer, and sops {} is installed; upgrade it ({UPGRADE_HINT})",
+        display_version(min),
+        display_version(found)
     )))
 }
 
