@@ -7,7 +7,7 @@
 //!   it is covered by the default `.sops.yaml` rule; sops is told that name via
 //!   `--filename-override` to resolve the recipients.
 //! - `secrets decrypt <file>` prints the plaintext — designed for piping, e.g.
-//!   `eval "$(sopsy secrets decrypt .env.encrypted | direnv dotenv bash /dev/stdin)"`
+//!   `eval "$(sopsy secrets decrypt .env.encrypted | "$direnv" dotenv bash /dev/stdin)"`
 //!   in a direnv `.envrc`, so direnv's own parser handles quoting.
 //!
 //! `-w` writes by naming convention (`FILE` ↔ `FILE.encrypted`). Whenever a

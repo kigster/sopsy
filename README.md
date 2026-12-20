@@ -576,10 +576,10 @@ Pair it with an `.envrc` that uses the local `.env` while it is current, and oth
 
 ```bash
 watch_file .env.encrypted   # reload after a pull changes it
-if [[ -f .env && "$(cat .env.source 2>/dev/null)" == "$(git hash-object .env.encrypted)" ]]; then
+if [[ -f .env && -f .env.encrypted && "$(cat .env.source 2>/dev/null)" == "$(git hash-object .env.encrypted)" ]]; then
   dotenv .env
 elif [[ -f .env.encrypted ]]; then
-  eval "$(sopsy decrypt .env.encrypted | direnv dotenv bash /dev/stdin)"
+  eval "$(sopsy decrypt .env.encrypted | "$direnv" dotenv bash /dev/stdin)"
 fi
 ```
 
@@ -1268,7 +1268,7 @@ When the output file already exists, a terminal asks first; a script fails unles
 > **Load secrets into your shell with `direnv`** - drop this in `.envrc` so the decrypted values live only in memory, only inside the project directory:
 >
 > ```bash
-> eval "$(sopsy decrypt .env.encrypted | direnv dotenv bash /dev/stdin)"
+> eval "$(sopsy decrypt .env.encrypted | "$direnv" dotenv bash /dev/stdin)"
 > ```
 >
 > direnv's own dotenv parser handles quotes, comments and blank lines. To start your app (Rails, etc.) with the secrets in its environment, use `sopsy run -- bin/rails server` - nothing is ever written to disk in plaintext.
