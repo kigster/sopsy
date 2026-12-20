@@ -32,6 +32,7 @@ use crate::error::{Error, Result};
 
 mod checklist;
 mod fatal;
+pub mod stderr;
 
 pub use fatal::{print_fatal, set_color_flag};
 
@@ -182,6 +183,14 @@ impl Ui {
     /// only by `encrypt`/`decrypt`, where a replaced plaintext file is backed
     /// up first.
     pub fn consents_to_overwrite(&self) -> bool {
+        self.yes_flag || self.assumes_yes()
+    }
+
+    /// Whether the user consented in advance, with `-y/--yes` or
+    /// [`ASSUME_YES_ENV`], to sopsy upgrading an outdated tool it depends on
+    /// (`brew upgrade sops`). A missing terminal alone never counts: a piped
+    /// `sopsy decrypt` must not change the system.
+    pub fn consents_to_tool_upgrade(&self) -> bool {
         self.yes_flag || self.assumes_yes()
     }
 

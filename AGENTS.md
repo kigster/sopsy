@@ -56,8 +56,10 @@ Library crate (`src/lib.rs::run` dispatches `Command`), with a thin binary in `s
 - **External-tool wrappers** live in their own modules. Each honors a `SOPSY_*_BIN` override so tests can inject fakes.
   - `sops/`: encrypt, decrypt, edit, updatekeys.
   - `hardware/`: private-key stores. `enclave.rs` wraps `age-plugin-se`; `yubikey.rs` wraps `age-plugin-yubikey`.
-  - `age.rs`: `age-keygen`, portable keys.
+  - `age.rs`: `age-keygen`, portable keys. Post-quantum (`age1pq1…`, `-pq`) by default; `--no-pq` (`KeyType::Classic`) or a sops older than 3.12.0 gives classic X25519 (`-pq=false`), and `--pq` insists. Classic and post-quantum recipients mix in one repository.
+  - `brew.rs`: Homebrew (`install`, `upgrade`, and `manages`, true only when Homebrew installed the binary on `PATH`). Its output on upgrade goes to stderr.
   - `git/`.
+- **`preflight.rs`** runs before every command but `doctor`, `deps` and `completion`. For a sops older than 3.12.0 (`sops::post_quantum_support`) that Homebrew installed, it offers `brew upgrade sops` through `sops::upgrade` (shared with `deps`): asked at a terminal, unasked only under `-y` or `SOPSY_ASSUME_YES` (`Ui::consents_to_tool_upgrade`), never with neither. Otherwise, or for an unreadable version, it warns. Its notices go to stderr through `ui::stderr`, so the stdout of `sopsy decrypt` stays clean. See `docs/decisions/decisions-on-post-quantum-keys.md`.
 - **`keystore.rs`** owns the per-user age `keys.txt`. It holds non-secret hardware identity handles and points every `sops` run at that file through `SOPS_AGE_KEY_FILE`. Portable private keys are never stored there.
 - **Trailing arguments:** `edit` takes a file path plus `sops_args` (everything after `--`, via `#[arg(last = true)]`), forwarded to `sops`. `recipient keygen` and `join` forward trailing arguments to `age-plugin-se keygen` the same way.
 - **Real files only** (#95). sopsy never follows a symlink. Every file it reads or writes in a repository, or takes as an argument or `-o`/`-w` destination, goes through `fs_guard` (`require_real_file` for an argument or destination, `require_real_repo_file` for a file found by name, `create_real_file` to open a destination with `O_NOFOLLOW`, `write_real_repo_file` to rewrite a committed repository file the same way while keeping its mode), which refuses a symlink with `Error::Symlink` (or `Error::Symlinks` for several) naming the link, its target and the fix. Never downgrade either error to a warning or a default. Discovery reports the links it meets, and the re-keying commands refuse on them before changing anything (`preflight_rekey`). Hard links are real files. Files outside the repository that only the user controls may be symlinks: the per-user keys file in `keystore.rs`, and a `.sops.yaml` outside every repository, decided by asking git about the link's own directory (`sops::refuse_linked_config`, #99).
@@ -76,6 +78,9 @@ flowchart LR
   cmds --> hw[hardware/<br/>enclave · yubikey]
   cmds --> age[age.rs]
   cmds --> git[git/]
+  lib --> pre[preflight.rs] --> brew[brew.rs]
+  pre --> sops
+  brew -.shells out.-> BREW[(brew)]
   sops --> keystore[keystore.rs<br/>keys.txt]
   sops -.shells out.-> SOPS[(sops)]
   hw -.shells out.-> PLUG[(age-plugin-se<br/>age-plugin-yubikey)]

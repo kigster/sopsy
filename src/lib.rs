@@ -14,9 +14,11 @@
 //! - [`error`] — the library [`Error`](error::Error) enum and [`Result`].
 //! - `fs_guard` — the real-files-only rule: refuse a symlink, never follow it.
 //! - [`commands`] — one module per subcommand.
-//! - [`sops`], [`hardware`], [`age`], [`git`] — helpers wrapping external tools.
+//! - [`sops`], [`hardware`], [`age`], [`git`], [`brew`] — helpers wrapping external tools.
+//! - `preflight` — the startup check that sops reads post-quantum keys.
 
 pub mod age;
+pub mod brew;
 pub mod cli;
 pub mod commands;
 pub mod config;
@@ -26,6 +28,7 @@ pub mod git;
 pub mod hardware;
 pub mod help;
 pub mod keystore;
+pub(crate) mod preflight;
 pub mod sops;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -56,6 +59,7 @@ pub fn run() -> Result<()> {
     )
     .with_git(cli.global.git)
     .with_yes_flag(cli.global.non_interactive);
+    preflight::run(&ui, &cli.command)?;
     dispatch(&ui, cli.command)
 }
 

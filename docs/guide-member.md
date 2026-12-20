@@ -197,6 +197,7 @@ flowchart TD
 | Touch ID never prompts / decrypt hangs     | Enclave/Touch ID not enrolled. Check `sopsy doctor` **System** group.       |
 | `not inside a git repository`              | Run commands from within the cloned repo (or `git init`).                   |
 | `.sopsy.yml not found — run sopsy init`    | The repo wasn't bootstrapped with sopsy; the owner should run `sopsy init`. |
+| *sops X is older than 3.12.0, which post-quantum age keys need* | Your sops cannot read post-quantum (`age1pq1…`) keys, so your new keys are classic. If `.sops.yaml` already lists an `age1pq1…` recipient, encrypting, editing and re-keying fail until you upgrade. Run `sopsy deps` (or `brew upgrade sops`). |
 
 ## FAQ
 

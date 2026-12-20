@@ -2,6 +2,7 @@
 //! pick a store (`--store`, the member's priority, the repo's allowed set),
 //! generate the identity there, and persist it where `sops` will find it.
 
+use crate::age;
 use crate::cli::StoreArgs;
 use crate::error::{Error, Result};
 use crate::hardware::{
@@ -44,6 +45,7 @@ pub(crate) fn generate(
     persist: bool,
 ) -> Result<GeneratedIdentity> {
     let store = choose_store(ui, key, allowed)?;
+    check_post_quantum_store(ui, key, store)?;
     if without_touch && store.kind() != StoreKind::Hardware {
         return Err(Error::Validation(format!(
             "--without-touch-id applies to hardware stores only, not `{store}`"
@@ -81,6 +83,7 @@ pub(crate) fn generate(
         without_touch,
         yubikey: yubikey_opts,
         new_slot,
+        key_type: key.post_quantum.key_type(),
     };
 
     let (identity, reused) = match store {
@@ -142,11 +145,47 @@ pub(crate) fn generate(
         StoreKind::Plaintext => "The private key is stored unencrypted on this machine.".into(),
     });
 
+    if let Some(notice) =
+        first_post_quantum_notice(&identity.public_key, repository_lists_post_quantum())
+    {
+        ui.warn(notice);
+    }
+
     if persist {
         let location = hardware::persist(label, &identity)?;
         ui.success(format!("Stored your identity in {location}."));
     }
     Ok(identity)
+}
+
+/// Whether the current repository's `.sops.yaml` lists a post-quantum
+/// recipient; `None` outside a repository, without a `.sops.yaml`, or when
+/// it cannot be read.
+fn repository_lists_post_quantum() -> Option<bool> {
+    let root = crate::commands::recipient::current_repo_root().ok()?;
+    if !root.join(crate::sops::SOPS_CONFIG_FILE).exists() {
+        return None;
+    }
+    crate::sops::lists_post_quantum_recipient(&root).ok()
+}
+
+/// The warning for the first post-quantum key in a repository whose
+/// `.sops.yaml` lists only classic ones: once approved, it raises the sops
+/// every member needs.
+fn first_post_quantum_notice(
+    public_key: &str,
+    repo_lists_post_quantum: Option<bool>,
+) -> Option<String> {
+    (age::is_post_quantum_recipient(public_key) && repo_lists_post_quantum == Some(false)).then(
+        || {
+            format!(
+                "This is a post-quantum key, and this repository has none yet: once it is \
+             approved, every member needs sops {} or newer to encrypt, edit or re-key. \
+             Pass --no-pq for a classic key.",
+                crate::sops::display_version(crate::sops::POST_QUANTUM_SINCE)
+            )
+        },
+    )
 }
 
 /// Resolve the store: explicit `--store`, else the ready stores in priority
@@ -421,6 +460,28 @@ fn join(serials: &[u32]) -> String {
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// `--pq` asks for a post-quantum age key, which only the keychain and file
+/// stores make. Naming a hardware store with `--store` as well is a
+/// contradiction and fails. A hardware store sopsy picked itself only gets a
+/// note: in `init`, `--pq` still governs the break-glass key.
+fn check_post_quantum_store(ui: &Ui, key: &StoreArgs, store: Store) -> Result<()> {
+    if key.post_quantum.key_type() != age::KeyType::PostQuantum
+        || store.kind() != StoreKind::Hardware
+    {
+        return Ok(());
+    }
+    if key.store.store().is_some() {
+        return Err(Error::Validation(format!(
+            "--pq applies to the keychain and file stores, not `{store}`, which makes \
+             its own key type; pick one with --store, or drop --pq"
+        )));
+    }
+    ui.info(format!(
+        "--pq applies to the keychain and file stores; `{store}` makes its own key type"
+    ));
+    Ok(())
 }
 
 /// Say so when the chosen store keeps the secret in software.
@@ -859,6 +920,37 @@ esac"
 
     #[test]
     #[serial]
+    fn pq_is_refused_for_a_hardware_store_and_no_pq_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = fake_yubikeys(dir.path(), 1, Some("19108090"), true, 0);
+        let pq = StoreArgs {
+            post_quantum: crate::cli::PostQuantumArgs {
+                pq: true,
+                no_pq: false,
+            },
+            ..yubikey_args()
+        };
+        let err = generate_with(&Ui::scripted(vec![]), &pq).unwrap_err();
+        assert!(
+            matches!(&err, Error::Validation(msg)
+                if msg.contains("--pq applies to the keychain and file stores, not `yubikey`")),
+            "{err}"
+        );
+
+        // `--no-pq` asks for what a YubiKey makes anyway, so it is accepted.
+        let no_pq = StoreArgs {
+            post_quantum: crate::cli::PostQuantumArgs {
+                pq: false,
+                no_pq: true,
+            },
+            yubikey_slot: Some(1),
+            ..yubikey_args()
+        };
+        assert!(generate_with(&Ui::scripted(vec![]), &no_pq).is_ok());
+    }
+
+    #[test]
+    #[serial]
     fn always_new_slot_skips_the_reuse_question() {
         let dir = tempfile::tempdir().unwrap();
         let _env = fake_yubikeys(dir.path(), 1, Some("19108090"), true, 0);
@@ -884,6 +976,37 @@ esac"
         let ui = Ui::scripted(vec![pick(1)]);
         let store = choose_store(&ui, &StoreArgs::default(), None).unwrap();
         assert_eq!(store, Store::File);
+    }
+
+    #[test]
+    fn pq_is_only_a_note_for_a_hardware_store_sopsy_picked() {
+        let pq = StoreArgs {
+            post_quantum: crate::cli::PostQuantumArgs {
+                pq: true,
+                no_pq: false,
+            },
+            ..StoreArgs::default()
+        };
+        let ui = Ui::new(false, false, false);
+        // No --store: `init --pq` on a Secure Enclave Mac keeps going, so the
+        // flag still reaches the break-glass key.
+        assert!(check_post_quantum_store(&ui, &pq, Store::Enclave).is_ok());
+        assert!(check_post_quantum_store(&ui, &pq, Store::Keychain).is_ok());
+        let named = StoreArgs {
+            store: crate::cli::StoreChoice::Enclave,
+            ..pq
+        };
+        assert!(check_post_quantum_store(&ui, &named, Store::Enclave).is_err());
+    }
+
+    #[test]
+    fn the_first_post_quantum_key_in_a_classic_repository_is_announced() {
+        let notice = first_post_quantum_notice("age1pq1hybrid", Some(false)).unwrap();
+        assert!(notice.contains("sops 3.12.0 or newer"), "{notice}");
+        assert!(notice.contains("--no-pq"), "{notice}");
+        assert_eq!(first_post_quantum_notice("age1pq1hybrid", Some(true)), None);
+        assert_eq!(first_post_quantum_notice("age1pq1hybrid", None), None);
+        assert_eq!(first_post_quantum_notice("age1qclassic", Some(false)), None);
     }
 
     #[test]

@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use clap::{ArgGroup, Args, Parser, Subcommand};
 
+use crate::age::KeyType;
 use crate::hardware::Store;
 use crate::hardware::yubikey::{PinPolicy, TouchPolicy};
 use crate::sops::FileType;
@@ -51,7 +52,8 @@ pub struct GlobalArgs {
     /// `encrypt`/`decrypt` replace an existing output file, and lets
     /// `recipient remove`/`rotate` and `rotate-data-key` re-key only the
     /// `encrypted_globs` matches when the `.sops.yaml` rules cannot be
-    /// followed. It never approves
+    /// followed, and upgrades a Homebrew sops too old for post-quantum keys
+    /// (`brew upgrade sops`) without asking. It never approves
     /// a key or confirms a portable key is stored; automation sets
     /// `SOPSY_ASSUME_YES=1` for those.
     #[arg(
@@ -493,6 +495,35 @@ impl StoreChoice {
     }
 }
 
+/// `--pq` / `--no-pq`: the type of age key generated for the `keychain` and
+/// `file` stores and for portable (break-glass, CI) keys.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Args)]
+pub struct PostQuantumArgs {
+    /// Generate a post-quantum hybrid key (ML-KEM-768 + X25519), the default.
+    /// Every member then needs sops 3.12.0 or newer. The flag insists: it
+    /// fails when this machine's sops or age is too old, where the default
+    /// falls back to a classic key. Refused with `--store enclave|yubikey`,
+    /// whose hardware makes its own key type.
+    #[arg(long = "pq", overrides_with = "no_pq", help_heading = KEY_HEADING, display_order = 1)]
+    pub pq: bool,
+
+    /// Generate a classic X25519 key, which every sops reads: for a team
+    /// whose members cannot upgrade sops yet.
+    #[arg(long = "no-pq", overrides_with = "pq", help_heading = KEY_HEADING, display_order = 2)]
+    pub no_pq: bool,
+}
+
+impl PostQuantumArgs {
+    /// The key type these flags ask for (the last one given wins).
+    pub fn key_type(self) -> KeyType {
+        match (self.pq, self.no_pq) {
+            (true, _) => KeyType::PostQuantum,
+            (_, true) => KeyType::Classic,
+            _ => KeyType::PreferPostQuantum,
+        }
+    }
+}
+
 /// Key-store selection shared by `init`, `join` and `recipient keygen`.
 #[derive(Debug, Clone, Default, Args)]
 pub struct StoreArgs {
@@ -542,6 +573,10 @@ pub struct StoreArgs {
     #[arg(long, value_name = "SLOT", help_heading = YUBIKEY_HEADING, display_order = 23,
         value_parser = clap::value_parser!(u8).range(1..=20))]
     pub yubikey_slot: Option<u8>,
+
+    /// Post-quantum or classic, for the `keychain` and `file` stores.
+    #[command(flatten)]
+    pub post_quantum: PostQuantumArgs,
 }
 
 /// Arguments for `sopsy approve`.
@@ -743,6 +778,10 @@ pub struct RecipientBreakGlassArgs {
     /// Skip running `sops updatekeys` after editing `.sops.yaml`.
     #[arg(long)]
     pub no_updatekeys: bool,
+
+    /// Post-quantum (the default) or classic.
+    #[command(flatten)]
+    pub post_quantum: PostQuantumArgs,
 }
 
 /// Arguments for `sopsy recipient ci`.
@@ -765,6 +804,10 @@ pub struct RecipientCiArgs {
     /// Skip running `sops updatekeys` after editing `.sops.yaml`.
     #[arg(long)]
     pub no_updatekeys: bool,
+
+    /// Post-quantum (the default) or classic.
+    #[command(flatten)]
+    pub post_quantum: PostQuantumArgs,
 }
 
 /// Arguments for `sopsy recipient add`.
