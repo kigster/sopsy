@@ -145,11 +145,47 @@ pub(crate) fn generate(
         StoreKind::Plaintext => "The private key is stored unencrypted on this machine.".into(),
     });
 
+    if let Some(notice) =
+        first_post_quantum_notice(&identity.public_key, repository_lists_post_quantum())
+    {
+        ui.warn(notice);
+    }
+
     if persist {
         let location = hardware::persist(label, &identity)?;
         ui.success(format!("Stored your identity in {location}."));
     }
     Ok(identity)
+}
+
+/// Whether the current repository's `.sops.yaml` lists a post-quantum
+/// recipient; `None` outside a repository, without a `.sops.yaml`, or when
+/// it cannot be read.
+fn repository_lists_post_quantum() -> Option<bool> {
+    let root = crate::commands::recipient::current_repo_root().ok()?;
+    if !root.join(crate::sops::SOPS_CONFIG_FILE).exists() {
+        return None;
+    }
+    crate::sops::lists_post_quantum_recipient(&root).ok()
+}
+
+/// The warning for the first post-quantum key in a repository whose
+/// `.sops.yaml` lists only classic ones: once approved, it raises the sops
+/// every member needs.
+fn first_post_quantum_notice(
+    public_key: &str,
+    repo_lists_post_quantum: Option<bool>,
+) -> Option<String> {
+    (age::is_post_quantum_recipient(public_key) && repo_lists_post_quantum == Some(false)).then(
+        || {
+            format!(
+                "This is a post-quantum key, and this repository has none yet: once it is \
+             approved, every member needs sops {} or newer to encrypt, edit or re-key. \
+             Pass --no-pq for a classic key.",
+                crate::sops::display_version(crate::sops::POST_QUANTUM_SINCE)
+            )
+        },
+    )
 }
 
 /// Resolve the store: explicit `--store`, else the ready stores in priority
@@ -426,7 +462,6 @@ fn join(serials: &[u32]) -> String {
         .join(", ")
 }
 
-/// Say so when the chosen store keeps the secret in software.
 /// `--pq` asks for a post-quantum age key, which only the keychain and file
 /// stores make. Naming a hardware store with `--store` as well is a
 /// contradiction and fails. A hardware store sopsy picked itself only gets a
@@ -449,6 +484,7 @@ fn check_post_quantum_store(ui: &Ui, key: &StoreArgs, store: Store) -> Result<()
     Ok(())
 }
 
+/// Say so when the chosen store keeps the secret in software.
 fn warn_if_weak(ui: &Ui, store: Store) {
     match store.kind() {
         StoreKind::Hardware => {}
@@ -961,6 +997,16 @@ esac"
             ..pq
         };
         assert!(check_post_quantum_store(&ui, &named, Store::Enclave).is_err());
+    }
+
+    #[test]
+    fn the_first_post_quantum_key_in_a_classic_repository_is_announced() {
+        let notice = first_post_quantum_notice("age1pq1hybrid", Some(false)).unwrap();
+        assert!(notice.contains("sops 3.12.0 or newer"), "{notice}");
+        assert!(notice.contains("--no-pq"), "{notice}");
+        assert_eq!(first_post_quantum_notice("age1pq1hybrid", Some(true)), None);
+        assert_eq!(first_post_quantum_notice("age1pq1hybrid", None), None);
+        assert_eq!(first_post_quantum_notice("age1qclassic", Some(false)), None);
     }
 
     #[test]
