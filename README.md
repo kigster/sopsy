@@ -37,7 +37,7 @@ sopsy does not replace SOPS. It sits on top of SOPS and age and handles the team
 
 [Asciicinema Demo](https://asciinema.org/a/IEWV1JX2Qh12mwbs)
 
-![Inline Demo](docs/images/sopsy-demo-enclave.gif)
+![Inline Demo](docs/images/sopsy-key-flow.gif)
 
 These and more features are described and demonstrated at <https://sopsy-cli.dev>.
 
