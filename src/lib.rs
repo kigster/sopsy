@@ -139,6 +139,7 @@ fn dispatch(ui: &Ui, command: Command) -> Result<()> {
         Command::Deps(args) => commands::deps::run(ui, &args),
         Command::Completion(args) => commands::completion::run(&args),
         Command::Run(args) => commands::env::run(ui, &args),
+        Command::Dotenv(cmd) => commands::dotenv::run(ui, &cmd),
         Command::Set(args) => commands::env::set(ui, &args),
         Command::Unset(args) => commands::env::unset(ui, &args),
         Command::RotateDataKey(args) => commands::env::rotate_data_key(ui, &args),

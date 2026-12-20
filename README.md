@@ -607,11 +607,11 @@ watch_file .env.encrypted   # reload after a pull changes it
 if [[ -f .env && -f .env.encrypted && "$(cat .env.source 2>/dev/null)" == "$(git hash-object .env.encrypted)" ]]; then
   dotenv .env
 elif [[ -f .env.encrypted ]]; then
-  eval "$(sopsy decrypt .env.encrypted | "$direnv" dotenv bash /dev/stdin)"
+  eval "$(sopsy dotenv decrypt)"
 fi
 ```
 
-Both load through direnv's own dotenv parser, which handles quotes, comments and blank lines. Don't hand-roll it with `sed 's/^/export /'`: a whitespace-only line or an indented comment becomes a bare `export`, which prints every exported variable, secrets included.
+`sopsy dotenv decrypt` prints one `export NAME='value'` line per value, single-quoted, with comments and blank lines gone, so `eval` exports every value into the shell exactly as stored (see [`sopsy dotenv`](#sopsy-dotenv)). Don't hand-roll it with `sed 's/^/export /'`: a comment line becomes a bare `export`, which prints every exported variable, secrets included, and a value with spaces, `$` or quotes breaks or runs as code. direnv's `dotenv` parser is no fix either: it cuts a value at an unquoted `#` or `$`, and prints a line it rejects, secret included, on stderr.
 
 The trade-off: each worktree holds a plaintext `.env` until it is removed. That is the price of keeping Touch ID; without the plaintext copies, use a key without a presence gate, as above.
 
@@ -1301,10 +1301,10 @@ When the output file already exists, a terminal asks first; a script fails unles
 > **Load secrets into your shell with `direnv`** - drop this in `.envrc` so the decrypted values live only in memory, only inside the project directory:
 >
 > ```bash
-> eval "$(sopsy decrypt .env.encrypted | "$direnv" dotenv bash /dev/stdin)"
+> eval "$(sopsy dotenv decrypt)"
 > ```
 >
-> direnv's own dotenv parser handles quotes, comments and blank lines. To start your app (Rails, etc.) with the secrets in its environment, use `sopsy run -- bin/rails server` - nothing is ever written to disk in plaintext.
+> Every value arrives exactly as stored: `#`, `$`, spaces and quotes included. To start your app (Rails, etc.) with the secrets in its environment, use `sopsy run -- bin/rails server` - nothing is ever written to disk in plaintext.
 
 > [!NOTE]
 >
@@ -1376,6 +1376,41 @@ sopsy finds the command with your own `PATH`, before any decrypted value applies
 sopsy run -- npm test
 sopsy run bin/rails console        # `--` is optional when the command comes last
 ```
+
+### `sopsy dotenv`
+
+Work with an encrypted dotenv file as shell `export` lines. `FILE` defaults to `.env.encrypted` and is always read as dotenv.
+
+```bash
+sopsy dotenv decrypt [-o OUTPUT] [FILE]
+sopsy dotenv run [--pristine] [FILE] -- COMMAND
+```
+
+**`sopsy dotenv decrypt`** prints one `export NAME='value'` line per value to stdout. Every value is single-quoted (a `'` inside becomes `'\''`), and comments and blank lines are dropped, so a shell reads each value exactly as stored. Inside `eval` it exports the secrets into the current shell, with no `sed` and no plaintext on disk; in `.envrc`:
+
+```bash
+eval "$(sopsy dotenv decrypt)"
+```
+
+`-o OUTPUT` writes the lines to a file instead, with the rules of `sopsy decrypt -o`: mode `0600`, never through a link, and an existing file replaced only with consent, after a `.bak` backup.
+
+**`sopsy dotenv run`** runs `COMMAND` through `/bin/sh` with the values sourced, so the command line can expand them, which `sopsy run` cannot:
+
+```bash
+sopsy dotenv run -- 'psql "$DATABASE_URL"'
+sopsy dotenv run staging.env.encrypted -- 'curl -H "Authorization: Bearer $API_TOKEN" https://api.example.com'
+```
+
+The command comes after `--`, and its words are joined with spaces into one shell command line: quote it to keep `$NAME` for the shell. sopsy writes the `export` lines to a private (`0600`) temporary file and replaces itself with `/bin/sh`. The shell opens that file and deletes it before reading it, then runs the command, so the plaintext is on disk only until the shell starts, never while the command runs. `--pristine` starts the shell with only the decrypted values, as `sopsy run --pristine` does.
+
+| | `sopsy run` | `sopsy dotenv run` |
+| --- | --- | --- |
+| Starts | the program itself | `/bin/sh -c COMMAND` |
+| `$NAME` in the command | not expanded | expanded |
+| Files | any type, several with `-f` | one dotenv file |
+| Plaintext on disk | never | a `0600` temp file, deleted before the command starts |
+
+Both commands refuse the variables `sopsy run` refuses, and also `IFS`, `CDPATH`, `PS4`, `OPTIND`, `SHELLOPTS`, `BASHOPTS`, `GLOBIGNORE`, `PPID`, `UID` and `EUID`, which change how a shell runs what follows. A name a shell cannot export (anything but letters, digits and `_`, or starting with a digit) is an error.
 
 ### `sopsy set` / `sopsy unset`
 

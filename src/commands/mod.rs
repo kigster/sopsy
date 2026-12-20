@@ -11,6 +11,7 @@ pub mod check;
 pub mod completion;
 pub mod deps;
 pub mod doctor;
+pub mod dotenv;
 pub mod edit;
 pub mod env;
 pub mod init;

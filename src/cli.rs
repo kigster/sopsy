@@ -150,6 +150,11 @@ pub enum Command {
     /// is written to disk: `sopsy run -- rails server`.
     Run(RunArgs),
 
+    /// Work with an encrypted dotenv file as shell `export` lines: print them
+    /// for `eval`, or source them in `/bin/sh` to run a command.
+    #[command(subcommand)]
+    Dotenv(DotenvCommand),
+
     /// Set one value in an encrypted file without opening an editor:
     /// `sopsy set API_KEY` (asks for the value, hidden).
     Set(SetArgs),
@@ -667,6 +672,51 @@ pub struct CompletionArgs {
     /// The shell to generate a completion script for.
     #[arg(value_enum)]
     pub shell: clap_complete::Shell,
+}
+
+/// `sopsy dotenv` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum DotenvCommand {
+    /// Print the values as `export NAME='value'` lines, one per variable,
+    /// safe for any value: `eval "$(sopsy dotenv decrypt)"` in `.envrc`.
+    Decrypt(DotenvDecryptArgs),
+
+    /// Run a command through `/bin/sh` with the values sourced, so the
+    /// command can expand them: `sopsy dotenv run -- 'psql "$DATABASE_URL"'`.
+    Run(DotenvRunArgs),
+}
+
+/// Arguments for `sopsy dotenv decrypt`.
+#[derive(Debug, Args)]
+pub struct DotenvDecryptArgs {
+    /// The encrypted dotenv file.
+    #[arg(value_name = "FILE", default_value = ".env.encrypted")]
+    pub file: PathBuf,
+
+    /// Write the `export` lines here (mode 0600) instead of stdout. An
+    /// existing file is replaced only after you agree (or with `--yes`), and
+    /// backed up first.
+    #[arg(short = 'o', long = "output", value_name = "OUTPUT")]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `sopsy dotenv run`.
+#[derive(Debug, Args)]
+pub struct DotenvRunArgs {
+    /// The encrypted dotenv file.
+    #[arg(value_name = "FILE", default_value = ".env.encrypted")]
+    pub file: PathBuf,
+
+    /// Start the shell with only the decrypted values (no inherited
+    /// environment, not even `PATH`); the dropped variables are listed on
+    /// stderr.
+    #[arg(long)]
+    pub pristine: bool,
+
+    /// The command, after `--`. Its words are joined with spaces into one
+    /// shell command line, so `$NAME` expands: quote it to keep it whole.
+    #[arg(last = true, required = true, value_name = "COMMAND")]
+    pub command: Vec<String>,
 }
 
 /// `sopsy recipient` subcommands.
