@@ -44,7 +44,13 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 > [!WARNING]
 >
 > <details>
-> <summary><h4>Breaking changes between 2.0.0 → 2.2.0</h4></summary>
+> <summary><h4>Breaking changes between 2.0.0 → 2.3.0</h4></summary>
+>
+> **Breaking changes between 2.2.0 → 2.3.0**
+>
+> - **New software and portable keys are post-quantum by default.** With sops 3.12.0+ and age 1.3.0+, sopsy asks `age-keygen` for hybrid ML-KEM-768 + X25519 keys: an `age1pq1…` recipient of about 2,000 characters and an `AGE-SECRET-KEY-PQ-1…` secret. This covers the `keychain` and `file` stores and the break-glass and CI keys. Every member then needs sops 3.12.0 or newer to encrypt, edit or re-key. Pass `--no-pq` for a classic key. Existing classic keys and repositories keep working unchanged. See [Post-quantum keys need sops 3.12.0](#post-quantum-keys-need-sops-3120).
+> - **sopsy checks the sops version before every command, and may upgrade it.** When sops is older than 3.12.0 and Homebrew installed it, sopsy runs `brew upgrade sops` first: after asking at a terminal, without asking under `-y` or without a terminal (CI, or `sopsy decrypt` piped into another program). Homebrew's output goes to stderr. Otherwise sopsy warns on stderr and new keys fall back to classic X25519.
+> - **`sopsy deps --check` fails on a sops older than 3.12.0**, and `sopsy deps` upgrades it.
 >
 > **Breaking changes between 2.1.1 → 2.2.0**
 >
@@ -267,6 +273,27 @@ brew install sops age age-plugin-se age-plugin-yubikey ykman   # age-plugin-se: 
 > [!TIP]
 >
 > Not sure what's installed? Run `sopsy doctor` - it prints exactly which tools were found on your `PATH` and where.
+
+### Post-quantum keys need sops 3.12.0
+
+Since age 1.4.0, `age-keygen` makes **post-quantum hybrid** keys (ML-KEM-768 + X25519) by default: an `age1pq1…` public key and an `AGE-SECRET-KEY-PQ-1…` private key. sops reads them from **3.12.0** on; an older sops fails to encrypt, edit or re-key a file with such a recipient.
+
+sopsy checks the installed sops before every command except `doctor` and `deps`, which report it, and `completion` (one `sops --version`, about 10 ms, no network):
+
+- **Homebrew installed sops:** sopsy runs `brew upgrade sops`, after asking at a terminal and without asking under `-y` or without a terminal. Homebrew's output goes to stderr, so the output of `sopsy decrypt` stays clean for whatever reads it.
+- **sops came from elsewhere, or you decline:** sopsy warns on stderr and carries on. New `keychain`, `file`, break-glass and CI keys are then **classic X25519** (`age-keygen -pq=false`), which every sops reads. If the repository's `.sops.yaml` already lists a post-quantum recipient, the warning says what will fail.
+
+Every command that generates a `keychain`, `file`, break-glass or CI key takes `--pq` / `--no-pq`:
+
+| Flags | Key |
+| --- | --- |
+| neither | Post-quantum when sops reads it (3.12.0+) and age makes it (1.3.0+); classic X25519 otherwise, after the warning above. |
+| `--pq` | Post-quantum, or an error naming what to upgrade. |
+| `--no-pq` | Classic X25519, which every sops reads: for a team whose members cannot upgrade sops yet. |
+
+**Existing repositories keep working.** Classic and post-quantum recipients mix freely in one `.sops.yaml`: sops wraps the data key for each, so a classic key still decrypts after a post-quantum member is approved. Nothing is migrated; rotate a key to post-quantum with `sopsy recipient rotate` when you choose to.
+
+`sopsy doctor` reports whether your sops reads post-quantum keys, and `sopsy deps` upgrades it. Hardware keys (`enclave`, `yubikey`) are unaffected: their plugins make their own key types, and `--pq` is refused for them.
 
 ## Install
 
@@ -929,6 +956,7 @@ Before anything else, `init` installs missing supporting tools (the `sopsy deps`
 | `-u`, `--username <NAME>` | Username of who generated the key, recorded in `.sopsy.yml`. When generating interactively, this is the default offered at the prompt (falls back to `$USER`). |
 | `-p`, `--age-public-key <age1...>` | Use an existing `age` public key instead of generating a new identity. |
 | `--no-generate` | Skip identity generation. Requires `--age-public-key`, else init errors. |
+| `--pq` / `--no-pq` | A post-quantum key (the default) or a classic X25519 one, for the `keychain` and `file` stores and the break-glass key `init` offers. `--pq` fails when sops or age is too old instead of falling back. See [Post-quantum keys need sops 3.12.0](#post-quantum-keys-need-sops-3120). |
 
 **YubiKey options** (also on `join` and `recipient keygen`):
 
@@ -972,14 +1000,14 @@ sopsy init -y -n ci-bot --allow-stores any \
 
 ### `sopsy doctor`
 
-Print a colorful, grouped health report and **always exit 0** - it is purely informational and safe to paste into a bug report. Takes no flags.
+Print a colorful, grouped health report and **always exit 0** - it is purely informational and safe to paste into a bug report. Takes no flags. Unlike other commands, it never upgrades sops; it only reports.
 
 It reports five groups:
 
 - **System** - macOS version, Apple Silicon, Secure Enclave, Touch ID (macOS only; a neutral "n/a" line elsewhere).
 - **Key stores** - which stores this machine can use (Secure Enclave, YubiKey, keychain, file), the `auto` order, and the store `auto` would pick.
-- **Tools** - where `sops`, `age`, and `git` resolve on `PATH`.
-- **Repository** - git presence, `.sops.yaml`, `.sopsy.yml` presence and parsing, and the `.sopsy.sha` integrity checksum. A missing or stale checksum is **repaired** here - the doctor's one write - so after a legitimate manual edit of `.sopsy.yml`, run `sopsy doctor` and commit both files.
+- **Tools** - where `sops`, `age`, and `git` resolve on `PATH`, and whether sops reads post-quantum keys (3.12.0 or newer; ✗ with the upgrade command otherwise).
+- **Repository** - git presence, `.sops.yaml` (and whether it lists post-quantum recipients your sops cannot read), `.sopsy.yml` presence and parsing, and the `.sopsy.sha` integrity checksum. A missing or stale checksum is **repaired** here - the doctor's one write - so after a legitimate manual edit of `.sopsy.yml`, run `sopsy doctor` and commit both files.
 - **Recipients** - a loud reminder if no break-glass recipient is configured.
 
 ```bash
@@ -1022,6 +1050,7 @@ Request membership in a repo someone else bootstrapped. Generates your identity 
 | `-s`, `--store <STORE>`            | Where to generate your key: `auto` (default), `enclave`, `yubikey`, `keychain`, `file`. |
 | `-p`, `--age-public-key <age1...>` | Use an existing public key instead of generating a new identity.                      |
 | `-t`, `--without-touch-id`         | No presence gate: an Enclave key without Touch ID, a YubiKey key without touch (PIN kept). |
+| `--pq` / `--no-pq`                 | A post-quantum key (the default) or a classic X25519 one, for the `keychain` and `file` stores. |
 | `--sopsy-file <FILE>`              | Path to the `.sopsy.yml` to update (defaults to the one in the repo root).            |
 | `-- <age flags>`                   | Everything after `--` is forwarded to the store's plugin (`age-plugin-se` or `age-plugin-yubikey`). |
 
@@ -1121,10 +1150,11 @@ sopsy recipient list
 
 #### `recipient keygen`
 
-Generate a fresh identity in any store (`-s enclave|yubikey|keychain|file`) and print its public key, without changing the repository (register the key with `recipient add`, or use `recipient rotate` to swap it in). The identity is saved to your `keys.txt`, so `sops` finds it: for the Enclave and YubiKey that is a non-secret handle to the device. Trailing args after `--` are forwarded to the store's plugin.
+Generate a fresh identity in any store (`-s enclave|yubikey|keychain|file`) and print its public key, without changing the repository (register the key with `recipient add`, or use `recipient rotate` to swap it in). The identity is saved to your `keys.txt`, so `sops` finds it: for the Enclave and YubiKey that is a non-secret handle to the device. Trailing args after `--` are forwarded to the store's plugin. `--no-pq` makes a classic X25519 key instead of a post-quantum one for the `keychain` and `file` stores (see [Post-quantum keys need sops 3.12.0](#post-quantum-keys-need-sops-3120)).
 
 ```bash
 sopsy recipient keygen
+sopsy recipient keygen -s file --no-pq
 sopsy recipient keygen -s yubikey -c cached -a
 sopsy recipient keygen -- --access-control=any-biometry-or-passcode
 ```
@@ -1163,6 +1193,7 @@ Generate the offline emergency key in one guided ceremony: write `<output>.priva
 | `--name <NAME>`       | Recipient name to record (defaults to `break-glass`).             |
 | `--overwrite`         | Overwrite the `.private` / `.public` files if they already exist. |
 | `--no-updatekeys`     | Skip the `sops updatekeys` re-encryption step.                    |
+| `--pq` / `--no-pq`    | A post-quantum key (the default) or a classic X25519 one.         |
 
 ```bash
 sopsy recipient break-glass -o break-glass
@@ -1182,6 +1213,7 @@ Give your CI pipeline decryption access, in the same guided ceremony as break-gl
 | `--name <NAME>`       | Recipient name to record (defaults to `ci`).                                 |
 | `--overwrite`         | Overwrite the `.private` / `.public` files if they already exist.            |
 | `--no-updatekeys`     | Skip the `sops updatekeys` re-encryption step.                               |
+| `--pq` / `--no-pq`    | A post-quantum key (the default) or a classic X25519 one: use `--no-pq` while CI pins a sops older than 3.12.0. |
 
 ```bash
 sopsy recipient ci                                  # ceremony: generate → store → delete → register
@@ -1369,12 +1401,12 @@ sopsy enclave --help        # age-plugin-se's own help
 
 ### `sopsy deps`
 
-Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se` on Apple Silicon, `age-plugin-yubikey` and `ykman`) with [Homebrew](https://brew.sh). It probes for each tool first and only installs the ones that are missing, so it is safe to run repeatedly. This is the *remedy* that pairs with `sopsy doctor`'s *diagnosis*.
+Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se` on Apple Silicon, `age-plugin-yubikey` and `ykman`) with [Homebrew](https://brew.sh). It probes for each tool first and only installs the ones that are missing, so it is safe to run repeatedly. A sops older than 3.12.0 counts as outdated and is upgraded with `brew upgrade sops` (see [Post-quantum keys need sops 3.12.0](#post-quantum-keys-need-sops-3120)); one Homebrew did not install is reported for you to upgrade. This is the *remedy* that pairs with `sopsy doctor`'s *diagnosis*.
 
 | Flag        | Effect                                                        |
 | ----------- | ------------------------------------------------------------- |
-| `--check`   | Report status only; exit **non-zero** if anything is missing. |
-| `--dry-run` | Print the `brew install …` command without running it.        |
+| `--check`   | Report status only; exit **non-zero** if anything is missing or sops is older than 3.12.0. |
+| `--dry-run` | Print the `brew install …` / `brew upgrade sops` commands without running them.        |
 
 ```bash
 sopsy deps              # install whatever is missing
@@ -1485,7 +1517,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |                       # install sops + sopsy for your platform
-          SOPS_VERSION=v3.11.0       # pin the release you have tested
+          SOPS_VERSION=v3.13.3       # 3.12.0+ reads post-quantum (age1pq1) keys
           curl -fsSLo /usr/local/bin/sops \
             "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.linux.amd64"
           chmod +x /usr/local/bin/sops
