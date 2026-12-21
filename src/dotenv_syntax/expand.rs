@@ -10,10 +10,15 @@
 //!
 //! `word` is literal text in which a nested `${…}` expands in turn, and only
 //! when the word is used: `${UNSET:-${HOST}}` gives `HOST`'s value. Anything
-//! else inside `${…}` is an error.
+//! else inside `${…}` is an error, and so is nesting deeper than
+//! [`MAX_NESTING`], which keeps the work linear and the recursion shallow.
+
+/// The deepest a `${…}` may nest inside another one.
+pub const MAX_NESTING: usize = 8;
 
 /// The index in `chars` of the `}` that closes a `${` whose text starts at
-/// `start`, counting the `${` nested inside it; `None` when it never closes.
+/// `start`, counting the `${` nested inside it; `None` when it never closes
+/// or nests deeper than [`MAX_NESTING`].
 pub fn closing_brace(chars: &[char], start: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut index = start;
@@ -21,6 +26,9 @@ pub fn closing_brace(chars: &[char], start: usize) -> Option<usize> {
         match chars[index] {
             '$' if chars.get(index + 1) == Some(&'{') => {
                 depth += 1;
+                if depth > MAX_NESTING {
+                    return None;
+                }
                 index += 1;
             }
             '}' if depth == 0 => return Some(index),

@@ -297,4 +297,16 @@ mod tests {
         as_stored("${HOST:-${OTHER}");
         as_stored("${UNSET:-${1BAD}}");
     }
+
+    #[test]
+    fn nesting_deeper_than_the_limit_is_used_as_stored() {
+        let nested =
+            |depth: usize| format!("{}OTHER{}", "${UNSET:-".repeat(depth), "}".repeat(depth));
+        let within = nested(expand::MAX_NESTING);
+        let (value, _) = after_host_and_other(&within);
+        assert_eq!(value, "OTHER", "{within}");
+        as_stored(&nested(expand::MAX_NESTING + 2));
+        // A deeply nested value is rejected quickly, without recursing.
+        as_stored(&nested(100_000));
+    }
 }
