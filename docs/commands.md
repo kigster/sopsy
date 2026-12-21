@@ -17,7 +17,7 @@ These apply to **every** subcommand (they are global and may appear before or af
 | `-y`, `--yes`, `--non-interactive` | Never prompt: a question that needs an answer fails with a clear error instead. Prompting is also off when stdout is not a TTY, but only the flag itself grants the consents below. For `encrypt`/`decrypt` it also allows replacing an existing output file. Passed explicitly (or with `SOPSY_ASSUME_YES=1`), it also lets sopsy upgrade a Homebrew sops older than 3.12.0 (`brew upgrade sops`) without asking; a piped run without it never upgrades. It never approves a key or confirms a portable key is stored; automation sets `SOPSY_ASSUME_YES=1` for those. |
 | `--no-color`                       | Disable colored output. Also honored via the `NO_COLOR` environment variable.                                                                                                                          |
 | `-v`, `--verbose`                  | Increase verbosity (show debug detail such as the resolved editor and file type).                                                                                                                      |
-| `--git`                            | After a command changes files, `git add` exactly those files and print ready-to-paste `git commit` / `git push` / `gh pr create` instructions. A no-op for commands that don't modify committed files. |
+| `-g`, `--git`                      | After a command changes files, `git add` exactly those files and print ready-to-paste `git commit` / `git push` / `gh pr create` instructions. A no-op for commands that don't modify committed files. |
 
 > [!IMPORTANT]
 >
@@ -142,7 +142,7 @@ sopsy edit config/db.yaml.encrypted -- --indent 4
 
 ## `sopsy join`
 
-Request membership in a repo someone else bootstrapped. Generates your identity in your key store (`--store`, default `auto`: the Secure Enclave, a YubiKey, the keychain or a file, as the repository allows), or uses `--age-public-key`, and records a **pending** entry in `.sopsy.yml` with a timestamp. A pending entry is *not* added to `.sops.yaml`, so it grants no access - it is purely a request you then push as a pull request.
+Alias: `sopsy request-access`. Request membership in a repo someone else bootstrapped. Generates your identity in your key store (`--store`, default `auto`: the Secure Enclave, a YubiKey, the keychain or a file, as the repository allows), or uses `--age-public-key`, and records a **pending** entry in `.sopsy.yml` with a timestamp. A pending entry is *not* added to `.sops.yaml`, so it grants no access - it is purely a request you then push as a pull request.
 
 | Argument / Flag                    | Description                                                                           |
 | ---------------------------------- | ------------------------------------------------------------------------------------- |

@@ -1,6 +1,6 @@
 # Team scenarios
 
-One team, four people, four key stores: how a repository's policy decides who can join and with what, and how to cut down on Touch ID and PIN prompts. Back to the [README](../README.md).
+How a repository's policy decides who can join and with what, and how to cut down on Touch ID and PIN prompts. Back to the [README](../README.md).
 
 One team, four people:
 

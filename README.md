@@ -121,7 +121,7 @@ ______________________________________________________________________
 
 The killer property: the secret values live in Git in *encrypted* form, while the private key that can decrypt them stays in hardware you hold.
 
-Each member's private key lives in one of four **key stores**, strongest first. A repository lists the stores its members may use, in order of preference (`sopsy init --allow-stores`), and `--store auto` picks the first one that works on your machine (see [How sopsy picks a key store](docs/key-stores.md#how-sopsy-picks-a-key-store)). The default is hardware only (Secure Enclave, then YubiKey); pass `--allow-stores software` or `--allow-stores any` to allow weaker stores:
+Each member's private key lives in one of four **key stores**, strongest first. A repository lists the stores its members may use, in order of preference (`sopsy init --allow-stores`), and `--store auto` picks the first one that works on your machine (see [How sopsy picks a key store](docs/key-stores.md#how-sopsy-picks-a-key-store)). The default is hardware only (Secure Enclave, then YubiKey); to accept weaker stores as well, pass `--allow-stores any` or a list that adds the `software` group, such as `onchip,exthardware,software`. The list replaces the default, so `--allow-stores software` alone accepts only the software stores:
 
 | Store      | Where the key lives                                  | Unlocked by                     | Details                                                                |
 | ---------- | ---------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------- |
@@ -132,7 +132,7 @@ Each member's private key lives in one of four **key stores**, strongest first. 
 
 The hardware stores never let the private key out. The two software stores are for machines with neither, and sopsy warns when it uses them.
 
-Software and portable keys (`keychain`, `file`, break-glass and CI) are **post-quantum** by default: hybrid ML-KEM-768 + X25519, which needs sops 3.12.0 or newer. sopsy checks sops before each command and can upgrade it with `brew upgrade sops`; `--no-pq` makes a classic X25519 key. See [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
+Software and portable keys (`keychain`, `file`, break-glass and CI) are **post-quantum** by default: hybrid ML-KEM-768 + X25519, which needs sops 3.12.0 or newer. sopsy checks sops before most commands and can upgrade it with `brew upgrade sops`; `--no-pq` makes a classic X25519 key. See [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
 
 Secrets reach your programs without a plaintext file: `sopsy run` puts them in one command's environment, `sopsy dotenv decrypt` prints safe `export` lines for direnv, and `sopsy dotenv run` hands them to a `/bin/sh` command line that can expand `$NAME`, with the inherited environment filtered by the allow and disallow lists in `.sopsy.yml`.
 
@@ -157,7 +157,7 @@ Secrets reach your programs without a plaintext file: `sopsy run` puts them in o
 - **`encrypt`/`decrypt`** - one-shot encrypt/decrypt of `.env`/YAML/JSON/INI files to stdout (or `-o`), for scripts and process wrappers. For `direnv`, use `sopsy dotenv decrypt`.
 - **`run`** - decrypt into one command's environment, with nothing written to disk; exit codes and signals are the command's own.
 - **`dotenv`** - `sopsy dotenv decrypt` prints single-quoted `export` lines that are safe to `eval` in `.envrc`; `sopsy dotenv run` runs a `/bin/sh` command line with the values sourced, so it can expand `$NAME`, and passes on only the inherited variables `.sopsy.yml`'s allow and disallow lists permit.
-- **Post-quantum keys by default** - new `keychain`, `file`, break-glass and CI keys are hybrid ML-KEM-768 + X25519 (`--pq` insists, `--no-pq` makes a classic key). They need sops 3.12.0+, which sopsy checks before each command and can upgrade with `brew upgrade sops`.
+- **Post-quantum keys by default** - new `keychain`, `file`, break-glass and CI keys are hybrid ML-KEM-768 + X25519 (`--pq` insists, `--no-pq` makes a classic key). They need sops 3.12.0+, which sopsy checks before most commands and can upgrade with `brew upgrade sops`.
 - **One-value edits and data-key rotation** - `sopsy set` / `unset` change one value without an editor (the value travels on stdin); `sopsy rotate-data-key` re-encrypts every file under a new data key.
 - **Break-glass ceremony** - `sopsy recipient break-glass` generates a portable emergency key, hands it off for offline storage, then deletes the local copy.
 - **CI decryption ceremony** - `sopsy recipient ci` runs the same guided flow to give your pipeline a portable decryption key: one CI secret (`SOPS_AGE_KEY`) and your workflows can decrypt - [CI setup guide](docs/ci.md).
@@ -196,7 +196,7 @@ brew install sops age age-plugin-se age-plugin-yubikey ykman   # age-plugin-se: 
 >
 > Your private key lives in a **key store**: the Secure Enclave, a YubiKey, the OS keychain or a plaintext file. `--store auto` (the default) picks the first store your repository allows and your machine supports; `sopsy doctor` shows which one that is. Details: [How sopsy picks a key store](docs/key-stores.md#how-sopsy-picks-a-key-store).
 
-New software and portable keys are post-quantum, and every member needs **sops 3.12.0 or newer** to encrypt, edit or re-key a file that lists one. sopsy checks the installed sops before each command and offers `brew upgrade sops` when Homebrew installed it. Details: [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
+New software and portable keys are post-quantum, and every member needs **sops 3.12.0 or newer** to encrypt, edit or re-key a file that lists one. sopsy checks the installed sops before every command except `doctor`, `deps` and `completion`, and offers `brew upgrade sops` when Homebrew installed it. Details: [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
 
 > [!TIP]
 >

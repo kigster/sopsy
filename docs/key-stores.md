@@ -220,7 +220,7 @@ $ sopsy join "Alex Example" -s keychain        # illustrative output
 
 > [!WARNING]
 >
-> Any program running as you can read a keyring item. Use this store when no hardware store is available. `sopsy init` already records a hardware-only policy by default; pass `--allow-stores software` (or `--allow-stores any`) only when the repository should accept software keys.
+> Any program running as you can read a keyring item. Use this store when no hardware store is available. `sopsy init` already records a hardware-only policy by default; pass `--allow-stores onchip,exthardware,software` (or `--allow-stores any`) only when the repository should accept software keys as well. `--allow-stores software` alone accepts only the software stores.
 
 ## Plaintext key file
 
@@ -235,7 +235,7 @@ $ sopsy init --allow-stores any -s file --no-emergency-keys        # illustrativ
 ⚠   yubikey not used: no YubiKey with PIV (CCID) is plugged in
 ```
 
-`auto` reaches this store only when nothing better is available. `SOPSY_PRIVATE_KEY_STORE_PRIORITY` lets you leave it out (for example `enclave,yubikey,keychain`). A repository refuses it by default (`sopsy init` records hardware only); pass `--allow-stores software` or `--allow-stores any` to allow it.
+`auto` reaches this store only when nothing better is available. `SOPSY_PRIVATE_KEY_STORE_PRIORITY` lets you leave it out (for example `enclave,yubikey,keychain`). A repository refuses it by default (`sopsy init` records hardware only); pass `--allow-stores any`, or a list that names `file`, to allow it.
 
 ## Break-glass keys
 
