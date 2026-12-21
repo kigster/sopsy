@@ -7,13 +7,32 @@
 
 use crate::error::{Error, Result};
 
-/// Variables that change how a shell parses or runs what follows, or that it
-/// will not let a script set. `sopsy run` already refuses the ones that change
-/// which code a program loads (`env::BLOCKED_VARIABLES`).
+/// Variables that change how a shell parses or runs what follows, run code
+/// in an interactive shell (prompts expand `$(…)` in bash, and in zsh with
+/// `PROMPT_SUBST`), make zsh load code from elsewhere, or that a shell will not
+/// let a script set. `sopsy run` already refuses the ones that change which
+/// code a program loads (`env::BLOCKED_VARIABLES`).
 pub const SHELL_VARIABLES: &[&str] = &[
     "IFS",
     "CDPATH",
+    // prompts and the hook bash runs before each one
+    "PROMPT_COMMAND",
+    "PS0",
+    "PS1",
+    "PS2",
+    "PS3",
     "PS4",
+    "PROMPT",
+    "PROMPT2",
+    "PROMPT3",
+    "PROMPT4",
+    "RPROMPT",
+    "RPROMPT2",
+    "RPS1",
+    "RPS2",
+    // where zsh reads its startup files and autoloads functions from
+    "ZDOTDIR",
+    "FPATH",
     "OPTIND",
     "SHELLOPTS",
     "BASHOPTS",
