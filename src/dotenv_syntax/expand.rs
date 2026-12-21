@@ -26,7 +26,7 @@ pub fn closing_brace(chars: &[char], start: usize) -> Option<usize> {
         match chars[index] {
             '$' if chars.get(index + 1) == Some(&'{') => {
                 depth += 1;
-                if depth > MAX_NESTING {
+                if depth >= MAX_NESTING {
                     return None;
                 }
                 index += 1;

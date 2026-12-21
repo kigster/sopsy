@@ -305,7 +305,7 @@ mod tests {
         let within = nested(expand::MAX_NESTING);
         let (value, _) = after_host_and_other(&within);
         assert_eq!(value, "OTHER", "{within}");
-        as_stored(&nested(expand::MAX_NESTING + 2));
+        as_stored(&nested(expand::MAX_NESTING + 1));
         // A deeply nested value is rejected quickly, without recursing.
         as_stored(&nested(100_000));
     }
