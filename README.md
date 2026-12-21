@@ -607,7 +607,8 @@ watch_file .env.encrypted   # reload after a pull changes it
 if [[ -f .env && -f .env.encrypted && "$(cat .env.source 2>/dev/null)" == "$(git hash-object .env.encrypted)" ]]; then
   dotenv .env
 elif [[ -f .env.encrypted ]]; then
-  eval "$(sopsy dotenv decrypt)"
+  sopsy_env="$(sopsy dotenv decrypt)" || exit 1   # fail the load if decryption fails
+  eval "$sopsy_env"; unset sopsy_env
 fi
 ```
 
@@ -1301,10 +1302,11 @@ When the output file already exists, a terminal asks first; a script fails unles
 > **Load secrets into your shell with `direnv`** - drop this in `.envrc` so the decrypted values live only in memory, only inside the project directory:
 >
 > ```bash
-> eval "$(sopsy dotenv decrypt)"
+> sopsy_env="$(sopsy dotenv decrypt)" || exit 1
+> eval "$sopsy_env"; unset sopsy_env
 > ```
 >
-> Every value arrives exactly as stored: `#`, `$`, spaces and quotes included. To start your app (Rails, etc.) with the secrets in its environment, use `sopsy run -- bin/rails server` - nothing is ever written to disk in plaintext.
+> Capture the output first: a bare `eval "$(sopsy dotenv decrypt)"` loses sopsy's exit status, so a failed decrypt (missing file, missing key) would load no secrets while direnv still reports success. Every value arrives exactly as stored: `#`, `$`, spaces and quotes included. To start your app (Rails, etc.) with the secrets in its environment, use `sopsy run -- bin/rails server` - nothing is ever written to disk in plaintext.
 
 > [!NOTE]
 >
@@ -1413,13 +1415,16 @@ dotenv:
 - **`disallowlist`**: inherited variables that never reach the command, even under `--with-current-env`.
 - An entry is a variable name, or a prefix ending in `*` (`LC_*`, `AWS_*`). A name that both lists match (`AWS_REGION` allowed, `AWS_*` disallowed) is an error: `.sopsy.yml` then fails to load.
 
-An unset `${NAME}` expands to empty, with a warning on stderr. A value that is not valid dotenv syntax (an unquoted space, an unknown `\` escape, an unclosed quote) is used exactly as stored, as sopsy always did, with a warning naming its key; quote it to silence the warning. Warnings go to stderr and name keys, never values, so `eval` never sees them.
+A `${…}` default or alternate word may nest another (`${PORT:-${DEFAULT_PORT}}`), which expands only when the word is used. An unset `${NAME}` expands to empty, with a warning on stderr; that includes a name the file defines only *later*, since a value reads only what precedes it. Leading and trailing spaces around an unquoted value are dropped, as dotenv libraries do (`KEY=  padded` gives `padded`); quote the value to keep them. A value that is not valid dotenv syntax (an unquoted space, an unknown `\` escape, an unclosed quote) is used exactly as stored, as sopsy always did, with a warning naming its key; quote it to silence the warning. Warnings go to stderr and name keys, never values, so `eval` never sees them.
 
 **`sopsy dotenv decrypt`** prints one `export NAME='value'` line per value to stdout. Every value is single-quoted (a `'` inside becomes `'\''`), and comments and blank lines are dropped, so a shell reads each value exactly as stored. Inside `eval` it exports the secrets into the current shell, with no `sed` and no plaintext on disk; in `.envrc`:
 
 ```bash
-eval "$(sopsy dotenv decrypt)"
+sopsy_env="$(sopsy dotenv decrypt)" || exit 1
+eval "$sopsy_env"; unset sopsy_env
 ```
+
+Capture the output before `eval`ing it, as above. In `eval "$(sopsy dotenv decrypt)"` the shell discards sopsy's exit status, so a failed decrypt (missing file, missing key, a refused name) loads nothing while direnv reports success. With `|| exit 1`, direnv reports the error.
 
 `-o OUTPUT` writes the lines to a file instead, with the rules of `sopsy decrypt -o`: mode `0600`, never through a link, and an existing file replaced only with consent, after a `.bak` backup.
 
@@ -1430,7 +1435,7 @@ sopsy dotenv run -- 'psql "$DATABASE_URL"'
 sopsy dotenv run staging.env.encrypted -- 'curl -H "Authorization: Bearer $API_TOKEN" https://api.example.com'
 ```
 
-The command comes after `--`, and its words are joined with spaces into one shell command line: quote it to keep `$NAME` for the shell. sopsy writes the `export` lines to a private (`0600`) temporary file and replaces itself with `/bin/sh`. The shell opens that file and deletes it before reading it, then runs the command, so the plaintext is on disk only until the shell starts, never while the command runs. The shell starts with a clean environment: the decrypted values plus the inherited variables on the allowlist, and nothing else.
+The command comes after `--`, and its words are joined with spaces into one shell command line: quote it to keep `$NAME` for the shell. Because the words are joined, quoting you applied to separate arguments is lost (`sopsy dotenv run -- printf '%s' 'a  b'` passes `a` and `b`); write the whole command line as one quoted string instead. sopsy writes the `export` lines to a private (`0600`) temporary file and replaces itself with `/bin/sh`. The shell opens that file and deletes it before reading it, then runs the command, so the plaintext is on disk only until the shell starts, never while the command runs. The shell starts with a clean environment: the decrypted values plus the inherited variables on the allowlist, and nothing else.
 
 | Flags | Inherited variables the command gets |
 | --- | --- |
@@ -1448,7 +1453,7 @@ A decrypted value always arrives, even when its name is on the disallowlist: the
 | Inherited environment | all of it (`--pristine`: none) | the allowlist (`--with-current-env`: all but the disallowlist) |
 | Plaintext on disk | never | a `0600` temp file, deleted before the command starts |
 
-Both commands refuse the variables `sopsy run` refuses, and also `IFS`, `CDPATH`, `PS4`, `OPTIND`, `SHELLOPTS`, `BASHOPTS`, `GLOBIGNORE`, `PPID`, `UID` and `EUID`, which change how a shell runs what follows. A name a shell cannot export (anything but letters, digits and `_`, or starting with a digit) is an error.
+Both commands refuse the variables `sopsy run` refuses, and also variables that change how a shell runs what follows (`IFS`, `CDPATH`, `OPTIND`, `SHELLOPTS`, `BASHOPTS`, `GLOBIGNORE`, `PPID`, `UID`, `EUID`), that run code at an interactive prompt (`PROMPT_COMMAND`, `PS0`–`PS4`, zsh's `PROMPT`, `PROMPT2`–`PROMPT4`, `RPROMPT`, `RPROMPT2`, `RPS1`, `RPS2`), or that make zsh load code from elsewhere (`ZDOTDIR`, `FPATH`). An `eval` in `.envrc` puts these in your interactive shell, so a value there would run as code on every teammate's machine. A name a shell cannot export (anything but letters, digits and `_`, or starting with a digit) is an error.
 
 ### `sopsy set` / `sopsy unset`
 

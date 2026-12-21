@@ -678,7 +678,8 @@ pub struct CompletionArgs {
 #[derive(Debug, Subcommand)]
 pub enum DotenvCommand {
     /// Print the values as `export NAME='value'` lines, one per variable,
-    /// safe for any value: `eval "$(sopsy dotenv decrypt)"` in `.envrc`.
+    /// safe for any value. In `.envrc`, capture then eval, so a failure is not
+    /// lost: `sopsy_env="$(sopsy dotenv decrypt)" || exit 1; eval "$sopsy_env"`.
     Decrypt(DotenvDecryptArgs),
 
     /// Run a command through `/bin/sh` with the values sourced, so the

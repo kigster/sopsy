@@ -9,7 +9,7 @@ Decided 2026-12-20, for release 2.3.0.
 
 ## Two subcommands, nothing more
 
-- `sopsy dotenv decrypt [-o OUTPUT] [FILE]`: one `export NAME='value'` line per value, for `eval "$(sopsy dotenv decrypt)"`.
+- `sopsy dotenv decrypt [-o OUTPUT] [FILE]`: one `export NAME='value'` line per value, for `.envrc`. The documented form captures the output first, `sopsy_env="$(sopsy dotenv decrypt)" || exit 1` then `eval "$sopsy_env"`: in a bare `eval "$(…)"` the shell discards the exit status, so direnv loaded nothing yet reported success.
 - `sopsy dotenv run [--with-current-env [--ignore-disallow-list]] [FILE] -- COMMAND`: the command line runs in `/bin/sh` with the values sourced.
 - `FILE` defaults to `.env.encrypted` and is always read as dotenv. A subcommand takes it as a plain positional, so no `--flag=FILE` is needed to tell it from the command.
 - Rejected: `--format shell` on `decrypt`, and `run --dotenv[=FILE]`. A namespace named for the file format keeps both shell-facing commands together and leaves `decrypt` and `run` unchanged.
@@ -20,11 +20,12 @@ Decided 2026-12-20, for release 2.3.0.
 - There is no formal dotenv specification (python-dotenv: "not formally specified"). dotenv.org points to the Node `dotenv` package for how it works; dotenvx adds `${…}` expansion.
 - sops stores the text after a line's first `=` verbatim, quotes included. sopsy reads that text with dotenvy's value parser, vendored in `src/dotenv_syntax/` (MIT, commit `e2da110`): quotes removed, `\"`, `\\`, `\'`, `\$`, `\n` unescaped in double quotes, single quotes literal, `# comment` after whitespace dropped.
 - Vendored, not a dependency: stock dotenvy 0.15.7 expands bare `$NAME` (a stored `ab$cd` would become `ab`) and reads the whole environment. The vendored copy keeps only the value parser, with its substitution rewritten.
+- A default or alternate word may nest `${…}`, matched by brace depth and expanded only when the word is used, as dotenvx does (`${UNSET:-${HOST}}` gives `HOST`'s value). Rejected: copying the word verbatim, which turned `${HOST:-${OTHER}}` into `db}`.
 - Only the `${…}` forms expand, as dotenvx defines them (`${N}`, `${N:-d}`, `${N-d}`, `${N:+a}`, `${N+a}`). A bare `$` is literal. Command substitution `$(…)` never runs: an encrypted file cannot be reviewed in a pull request, and a value must not become code on every member's machine (the rule behind `env::BLOCKED_VARIABLES`).
 - `${NAME}` reads earlier values in the file, then only the inherited variables on `.sopsy.yml`'s `dotenv.environment.allowlist` (see below), whatever the `run` flags: it guards against a file author, not the person running the command.
 - Compatible with values stored before: one that is not valid dotenv syntax is used exactly as stored, with a warning naming its key. `sopsy run` and `sopsy set` are unchanged.
 - Every value is then written single-quoted (`'` as `'\''`); comments and blank lines never reach the shell. Warnings go to stderr, since stdout may be `eval`ed, and never contain a value.
-- Refused, besides `env::BLOCKED_VARIABLES`: names a shell cannot export, and `IFS`, `CDPATH`, `PS4`, `OPTIND`, `SHELLOPTS`, `BASHOPTS`, `GLOBIGNORE`, `PPID`, `UID`, `EUID`.
+- Refused, besides `env::BLOCKED_VARIABLES`: names a shell cannot export; `IFS`, `CDPATH`, `OPTIND`, `SHELLOPTS`, `BASHOPTS`, `GLOBIGNORE`, `PPID`, `UID`, `EUID`; the prompt variables, which run code in an interactive shell (bash expands `$(…)` in them, zsh with `PROMPT_SUBST`): `PROMPT_COMMAND`, `PS0`–`PS4`, `PROMPT`, `PROMPT2`–`PROMPT4`, `RPROMPT`, `RPROMPT2`, `RPS1`, `RPS2`; and `ZDOTDIR`, `FPATH`, which make zsh load startup files or functions from elsewhere (`commands::dotenv::SHELL_VARIABLES`).
 
 ## Which inherited variables get through
 

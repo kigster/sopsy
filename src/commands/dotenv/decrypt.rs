@@ -8,7 +8,7 @@ use crate::error::Result;
 use crate::ui::Ui;
 
 /// Print the values of `args.file` as `export` lines on stdout, for
-/// `eval "$(sopsy dotenv decrypt)"`, or write them to `-o OUTPUT` with the
+/// `eval` in `.envrc` (captured first, so a failure is not lost), or write them to `-o OUTPUT` with the
 /// rules `sopsy decrypt -o` follows.
 pub fn decrypt(ui: &Ui, args: &DotenvDecryptArgs) -> Result<()> {
     let lists = environment::lists_for(Inheritance::Allowlisted)?;
