@@ -19,7 +19,7 @@ mod exports;
 mod run;
 mod shell;
 
-pub use exports::SHELL_VARIABLES;
+pub use exports::{COMMAND_VARIABLES, SHELL_VARIABLES};
 
 /// Dispatch a `sopsy dotenv` subcommand.
 pub fn run(ui: &Ui, command: &DotenvCommand) -> Result<()> {
@@ -61,9 +61,28 @@ fn notice_message(notice: &crate::dotenv_syntax::Notice) -> String {
             "`{key}` is not valid dotenv syntax, so its value is used exactly as stored; \
              quote it to silence this"
         ),
-        Notice::Unset { key, name } => format!(
-            "`${{{name}}}` in `{key}` is not set earlier in the file, nor an environment \
-             variable on the `dotenv.environment.allowlist` in .sopsy.yml; it expands to empty"
+        // The name inside `${…}` is text of the value, which may be a secret
+        // that only looks like a reference, so the warning names the key alone.
+        Notice::Unset { key, .. } => format!(
+            "`{key}` refers with `${{…}}` to a variable that is not set earlier in the file, \
+             nor on the `dotenv.environment.allowlist` in .sopsy.yml; it expands to empty. \
+             To keep a literal `$`, single-quote the value"
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::notice_message;
+    use crate::dotenv_syntax::Notice;
+
+    #[test]
+    fn an_unset_warning_names_the_key_but_no_text_of_the_value() {
+        let message = notice_message(&Notice::Unset {
+            key: "PASSWORD".into(),
+            name: "Qx9z".into(),
+        });
+        assert!(message.contains("`PASSWORD`"), "{message}");
+        assert!(!message.contains("Qx9z"), "{message}");
     }
 }
