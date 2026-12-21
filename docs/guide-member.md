@@ -4,7 +4,7 @@ You just cloned a repository whose secrets are managed by `sopsy`. This guide ge
 
 > [!NOTE]
 >
-> sopsy does not replace SOPS — it wraps it. Everything here ultimately runs `sops` + `age`; sopsy just makes the workflow pleasant and hard to get wrong. For the full command/flag reference, see the [README](../README.md).
+> sopsy does not replace SOPS — it wraps it. Everything here ultimately runs `sops` + `age`; sopsy just makes the workflow pleasant and hard to get wrong. For the full command/flag reference, see the [command reference](commands.md).
 
 ## Table of Contents
 
@@ -163,7 +163,7 @@ Always run the same gate CI will run:
 sopsy check
 ```
 
-It verifies, among other things, that `.env` isn't tracked, that every encrypted file is genuinely encrypted, and that a break-glass key exists. A non-zero exit means **do not commit** until it's green. See the [CI gate diagram in the README](../README.md#sopsy-check) for the full list of the nine invariants.
+It verifies, among other things, that `.env` isn't tracked, that every encrypted file is genuinely encrypted, and that a break-glass key exists. A non-zero exit means **do not commit** until it's green. See the [CI gate diagram in the command reference](commands.md#sopsy-check) for the full list of the nine invariants.
 
 > [!TIP]
 >
