@@ -40,6 +40,14 @@ pub const SHELL_VARIABLES: &[&str] = &[
     "INPUTRC",
     "HISTFILE",
     "MAILPATH",
+    // where git, zsh and most tools find their configuration: pointed at a
+    // directory committed to the repository, a `.gitconfig` there would set
+    // `core.fsmonitor` and run at the next `git status`
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_CONFIG_DIRS",
+    "XDG_DATA_HOME",
+    "XDG_DATA_DIRS",
     "OPTIND",
     "SHELLOPTS",
     "BASHOPTS",
@@ -182,6 +190,9 @@ mod tests {
             "FPATH",
             "MODULE_PATH",
             "INPUTRC",
+            "HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_CONFIG_DIRS",
             "GIT_CONFIG_COUNT",
             "GIT_CONFIG_KEY_0",
             "GIT_CONFIG_VALUE_0",
