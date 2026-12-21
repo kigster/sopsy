@@ -607,11 +607,12 @@ watch_file .env.encrypted   # reload after a pull changes it
 if [[ -f .env && -f .env.encrypted && "$(cat .env.source 2>/dev/null)" == "$(git hash-object .env.encrypted)" ]]; then
   dotenv .env
 elif [[ -f .env.encrypted ]]; then
-  eval "$(sopsy decrypt .env.encrypted | "$direnv" dotenv bash /dev/stdin)"
+  sopsy_env="$(sopsy dotenv decrypt)" || exit 1   # fail the load if decryption fails
+  eval "$sopsy_env"; unset sopsy_env
 fi
 ```
 
-Both load through direnv's own dotenv parser, which handles quotes, comments and blank lines. Don't hand-roll it with `sed 's/^/export /'`: a whitespace-only line or an indented comment becomes a bare `export`, which prints every exported variable, secrets included.
+`sopsy dotenv decrypt` prints one `export NAME='value'` line per value, single-quoted, with comments and blank lines gone, so `eval` exports every value exactly as the dotenv file defines it, quotes removed and `${…}` expanded (see [`sopsy dotenv`](#sopsy-dotenv)). Don't hand-roll it with `sed 's/^/export /'`: a comment line becomes a bare `export`, which prints every exported variable, secrets included, and a value with spaces, `$` or quotes breaks or runs as code. direnv's `dotenv` parser is no fix either: it cuts a value at an unquoted `#` or `$`, and prints a line it rejects, secret included, on stderr.
 
 The trade-off: each worktree holds a plaintext `.env` until it is removed. That is the price of keeping Touch ID; without the plaintext copies, use a key without a presence gate, as above.
 
@@ -1301,10 +1302,11 @@ When the output file already exists, a terminal asks first; a script fails unles
 > **Load secrets into your shell with `direnv`** - drop this in `.envrc` so the decrypted values live only in memory, only inside the project directory:
 >
 > ```bash
-> eval "$(sopsy decrypt .env.encrypted | "$direnv" dotenv bash /dev/stdin)"
+> sopsy_env="$(sopsy dotenv decrypt)" || exit 1
+> eval "$sopsy_env"; unset sopsy_env
 > ```
 >
-> direnv's own dotenv parser handles quotes, comments and blank lines. To start your app (Rails, etc.) with the secrets in its environment, use `sopsy run -- bin/rails server` - nothing is ever written to disk in plaintext.
+> Capture the output first: a bare `eval "$(sopsy dotenv decrypt)"` loses sopsy's exit status, so a failed decrypt (missing file, missing key) would load no secrets while direnv still reports success. Every value arrives as the dotenv file defines it, `#`, `$` and spaces included. To start your app (Rails, etc.) with the secrets in its environment, use `sopsy run -- bin/rails server` - nothing is ever written to disk in plaintext.
 
 > [!NOTE]
 >
@@ -1376,6 +1378,82 @@ sopsy finds the command with your own `PATH`, before any decrypted value applies
 sopsy run -- npm test
 sopsy run bin/rails console        # `--` is optional when the command comes last
 ```
+
+### `sopsy dotenv`
+
+Work with an encrypted dotenv file as shell `export` lines. `FILE` defaults to `.env.encrypted` and is always read as dotenv.
+
+```bash
+sopsy dotenv decrypt [-o OUTPUT] [FILE]
+sopsy dotenv run [--with-current-env [--ignore-disallow-list]] [FILE] -- COMMAND
+```
+
+Values follow dotenv syntax, as the dotenv libraries read it ([dotenvy](https://github.com/allan2/dotenvy)'s parser, vendored):
+
+| Stored in the file | Arrives as |
+| --- | --- |
+| `DB_URL="postgres://user@host/app"` | quotes removed |
+| `GREETING='single $quoted'` | literal: nothing inside single quotes is special |
+| `QUOTE="she said \"hi\""`, `PATH_ISH="C:\\tmp"`, `LINES="a\nb"` | `\"`, `\\`, `\'`, `\$` and `\n` unescaped inside double quotes |
+| `TOKEN=value # note` | `value`: a `#` after whitespace starts a comment |
+| `PASSWORD=pa#ss$word` | `pa#ss$word`: a bare `#` or `$` is literal |
+| `URL="postgres://${DB_HOST}/app"` | `${…}` expands, outside single quotes |
+| `LOG_DIR=${LOG_DIR:-/tmp/log}` | dotenvx's `${N:-d}`, `${N-d}`, `${N:+a}`, `${N+a}` forms |
+| `WHO=$(whoami)` | literal: command substitution never runs |
+
+`.sopsy.yml` decides which of your shell's own (inherited) variables `sopsy dotenv` lets through:
+
+```yaml
+# .sopsy.yml (defaults shown; edit through a reviewed pull request, then run `sopsy doctor`)
+dotenv:
+  environment:
+    allowlist: [HOME, USER, LOGNAME, SHELL, PATH, PWD, TMPDIR, LANG, "LC_*", TERM, LD_LIBRARY_PATH]
+    disallowlist: []   # e.g. ["AWS_*", GITHUB_TOKEN, GH_TOKEN]
+```
+
+- **`allowlist`**: the inherited variables `sopsy dotenv run` passes to the command, and the only ones a `${NAME}` in a value may read. `${NAME}` reads values defined earlier in the file first. So a file author cannot copy a teammate's own secrets (an `AWS_SECRET_ACCESS_KEY` in their shell, say) into a value.
+- **`disallowlist`**: inherited variables that never reach the command, even under `--with-current-env`.
+- An entry is a variable name, or a prefix ending in `*` (`LC_*`, `AWS_*`). A name that both lists match (`AWS_REGION` allowed, `AWS_*` disallowed) is an error: `.sopsy.yml` then fails to load.
+
+A `${…}` default or alternate word may nest another (`${PORT:-${DEFAULT_PORT}}`), up to 8 levels deep, and expands only when the word is used. An unset `${NAME}` expands to empty, with a warning on stderr; that includes a name the file defines only *later*, since a value reads only what precedes it. Leading and trailing spaces around an unquoted value are dropped, as dotenv libraries do (`KEY=  padded` gives `padded`); quote the value to keep them. A value that is not valid dotenv syntax (an unquoted space, an unknown `\` escape, an unclosed quote) is used exactly as stored, as sopsy always did, with a warning naming its key; quote it to silence the warning. Warnings go to stderr and name keys, never values, so `eval` never sees them.
+
+**`sopsy dotenv decrypt`** prints one `export NAME='value'` line per value to stdout. Every value is single-quoted (a `'` inside becomes `'\''`), and comments and blank lines are dropped, so a shell reads each value exactly as sopsy parsed it. Inside `eval` it exports the secrets into the current shell, with no `sed` and no plaintext on disk; in `.envrc`:
+
+```bash
+sopsy_env="$(sopsy dotenv decrypt)" || exit 1
+eval "$sopsy_env"; unset sopsy_env
+```
+
+Capture the output before `eval`ing it, as above. In `eval "$(sopsy dotenv decrypt)"` the shell discards sopsy's exit status, so a failed decrypt (missing file, missing key, a refused name) loads nothing while direnv reports success. With `|| exit 1`, direnv reports the error.
+
+`-o OUTPUT` writes the lines to a file instead, with the rules of `sopsy decrypt -o`: mode `0600`, never through a link, and an existing file replaced only with consent, after a `.bak` backup.
+
+**`sopsy dotenv run`** runs `COMMAND` through `/bin/sh` with the values sourced, so the command line can expand them, which `sopsy run` cannot:
+
+```bash
+sopsy dotenv run -- 'psql "$DATABASE_URL"'
+sopsy dotenv run staging.env.encrypted -- 'curl -H "Authorization: Bearer $API_TOKEN" https://api.example.com'
+```
+
+The command comes after `--`, and its words are joined with spaces into one shell command line: quote it to keep `$NAME` for the shell. Because the words are joined, quoting you applied to separate arguments is lost (`sopsy dotenv run -- printf '%s' 'a  b'` passes `a` and `b`); write the whole command line as one quoted string instead. sopsy writes the `export` lines to a private (`0600`) temporary file and replaces itself with `/bin/sh`. The shell opens that file and deletes it before reading it, then runs the command, so the plaintext is on disk only until the shell starts, never while the command runs. The shell starts with a clean environment: the decrypted values plus the inherited variables on the allowlist, and nothing else.
+
+| Flags | Inherited variables the command gets |
+| --- | --- |
+| none | only the `allowlist` |
+| `--with-current-env` | all of them except the `disallowlist` |
+| `--with-current-env --ignore-disallow-list` | all of them |
+
+A decrypted value always arrives, even when its name is on the disallowlist: the team put it in the file. If `.sopsy.yml` cannot be read (it failed its integrity check, say), the clean default warns and uses the default allowlist, but `--with-current-env` refuses to run, since without the repository's disallowlist it would pass the very variables it holds back.
+
+| | `sopsy run` | `sopsy dotenv run` |
+| --- | --- | --- |
+| Starts | the program itself | `/bin/sh -c COMMAND` |
+| `$NAME` in the command | not expanded | expanded |
+| Files | any type, several with `-f` | one dotenv file |
+| Inherited environment | all of it (`--pristine`: none) | the allowlist (`--with-current-env`: all but the disallowlist) |
+| Plaintext on disk | never | a `0600` temp file, deleted before the command starts |
+
+Both commands refuse the variables `sopsy run` refuses, and also variables that change how a shell runs what follows (`IFS`, `CDPATH`, `OPTIND`, `SHELLOPTS`, `BASHOPTS`, `GLOBIGNORE`, `PPID`, `UID`, `EUID`), that run code at an interactive prompt (`PROMPT_COMMAND`, `PS0`–`PS4`, zsh's `PROMPT`, `PROMPT2`–`PROMPT4`, `RPROMPT`, `RPROMPT2`, `RPS1`, `RPS2`, `SPROMPT`, `PROMPT_EOL_MARK`), that make zsh load code from elsewhere (`ZDOTDIR`, `FPATH`, `MODULE_PATH`), that name files the shell reads or writes (`INPUTRC`, `HISTFILE`, `MAILPATH`), that say where git and other tools find their configuration (`HOME`, `XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS`, `XDG_DATA_HOME`, `XDG_DATA_DIRS`), or whose value another program runs as a command (every `GIT_*` name, which covers `GIT_CONFIG_COUNT`, `GIT_SSH_COMMAND` and the rest, plus `PAGER`, `MANPAGER`, `LESSOPEN`, `LESSCLOSE`, `EDITOR`, `VISUAL`, `BROWSER`, `SSH_ASKPASS`, `SUDO_ASKPASS`). An `eval` in `.envrc` leaves these in your interactive shell, so a value there would run as code on every teammate's machine: `GIT_CONFIG_KEY_0=core.fsmonitor` runs at the next `git status`, which a git-aware prompt runs at every prompt. The list is a guardrail, not a sandbox: decrypting a file means trusting everyone who can write it. A name a shell cannot export (anything but letters, digits and `_`, or starting with a digit) is an error.
 
 ### `sopsy set` / `sopsy unset`
 

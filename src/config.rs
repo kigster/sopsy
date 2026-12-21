@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::env_policy::EnvironmentLists;
 use crate::error::{Error, Result};
 use crate::hardware::{self, Store};
 
@@ -163,6 +164,16 @@ pub struct KeyPolicy {
     pub allowed: Vec<String>,
 }
 
+/// How `sopsy dotenv` reads values, committed so the whole team agrees.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DotenvPolicy {
+    /// Which inherited variables reach `sopsy dotenv run`'s command and a
+    /// `${NAME}` in a value (`allowlist`), and which never do
+    /// (`disallowlist`). See [`crate::env_policy`].
+    #[serde(default)]
+    pub environment: EnvironmentLists,
+}
+
 /// The full deserialized contents of `.sopsy.yml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
@@ -198,6 +209,11 @@ pub struct Config {
     /// Which key stores members may use. Omitted when unrestricted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_policy: Option<KeyPolicy>,
+
+    /// How `sopsy dotenv` reads values. Absent in configs written before it
+    /// existed, which get [`DotenvPolicy::default`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dotenv: Option<DotenvPolicy>,
 }
 
 impl Default for Config {
@@ -208,6 +224,7 @@ impl Default for Config {
             sops_version: None,
             join_request_ttl: default_request_ttl(),
             key_policy: None,
+            dotenv: Some(DotenvPolicy::default()),
         }
     }
 }
@@ -263,6 +280,18 @@ impl Config {
             }
         }
         Ok(())
+    }
+
+    /// Refuse `dotenv.environment` lists with a malformed entry, or with a
+    /// variable name both lists match (see [`EnvironmentLists::validate`]).
+    pub fn validate_dotenv_environment(&self) -> Result<()> {
+        match &self.dotenv {
+            Some(policy) => policy
+                .environment
+                .validate()
+                .map_err(|problem| Error::Validation(format!("{CONFIG_FILE_NAME} {problem}"))),
+            None => Ok(()),
+        }
     }
 
     /// Return the break-glass recipient, if one is configured.
@@ -330,8 +359,9 @@ impl Config {
     ///
     /// Returns [`Error::FileNotFound`] if the file does not exist,
     /// [`Error::Parse`] if it cannot be deserialized, and [`Error::Validation`]
-    /// if the sidecar checksum does not match (tamper evidence) or an
-    /// `encrypted_globs` entry reaches outside the repository, and
+    /// if the sidecar checksum does not match (tamper evidence), an
+    /// `encrypted_globs` entry reaches outside the repository, or the
+    /// `dotenv.environment` lists are malformed or overlap, and
     /// [`Error::Symlink`] when either file is a symlink. A missing
     /// sidecar is accepted — repos initialised by older sopsy versions have
     /// none; `sopsy doctor` writes it.
@@ -352,6 +382,7 @@ impl Config {
             )));
         }
         config.validate_encrypted_globs()?;
+        config.validate_dotenv_environment()?;
         Ok(config)
     }
 
@@ -802,6 +833,43 @@ mod tests {
         assert_eq!(
             std::fs::read(dir.path().join("shared.sha")).unwrap(),
             before
+        );
+    }
+
+    #[test]
+    fn a_fresh_config_writes_both_dotenv_environment_lists() {
+        let yaml = serde_yaml_ng::to_string(&Config::default()).unwrap();
+        assert!(yaml.contains("allowlist:"), "{yaml}");
+        assert!(yaml.contains("disallowlist: []"), "{yaml}");
+        let back: Config = serde_yaml_ng::from_str(&yaml).unwrap();
+        assert_eq!(back.dotenv, Some(DotenvPolicy::default()));
+    }
+
+    #[test]
+    fn missing_lists_get_the_defaults() {
+        let config: Config =
+            serde_yaml_ng::from_str("dotenv:\n  environment:\n    disallowlist: [GH_TOKEN]\n")
+                .unwrap();
+        let lists = config.dotenv.unwrap().environment;
+        assert!(lists.allows("PATH"));
+        assert!(lists.disallows("GH_TOKEN"));
+    }
+
+    #[test]
+    fn overlapping_lists_fail_validation() {
+        let config = Config {
+            dotenv: Some(DotenvPolicy {
+                environment: EnvironmentLists {
+                    allowlist: vec!["GH_TOKEN".into()],
+                    disallowlist: vec!["GH_*".into()],
+                },
+            }),
+            ..Config::default()
+        };
+        let err = config.validate_dotenv_environment().unwrap_err();
+        assert!(
+            matches!(&err, Error::Validation(m) if m.contains("only one list")),
+            "{err}"
         );
     }
 }

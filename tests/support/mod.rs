@@ -4,6 +4,10 @@
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
+use std::process::Command as StdCommand;
+
+use assert_cmd::Command;
+use assert_fs::TempDir;
 
 /// The line that ends the fake git's quoted here-document.
 const HEREDOC_END: &str = "SOPSY_FAKE_GIT_MESSAGE_END";
@@ -57,4 +61,58 @@ pub fn write_executable(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
         "writing {} failed: {status}",
         path.display()
     );
+}
+
+/// A temp dir with an age key (`key.txt`), a `.sops.yaml` and
+/// `.env.encrypted` holding `dotenv`, made with the real `sops` and `age`.
+pub fn encrypted_dotenv(dotenv: &str) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let key = dir.path().join("key.txt");
+    let out = StdCommand::new("age-keygen")
+        .arg("-o")
+        .arg(&key)
+        .output()
+        .expect("age-keygen should be installed");
+    let public = String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .find_map(|l| l.split("Public key:").nth(1).map(|s| s.trim().to_string()))
+        .unwrap();
+    std::fs::write(
+        dir.path().join(".sops.yaml"),
+        format!("creation_rules:\n  - path_regex: \\.encrypted$\n    age: {public}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join(".env"), dotenv).unwrap();
+    let enc = StdCommand::new("sops")
+        .current_dir(dir.path())
+        .args([
+            "--encrypt",
+            "--input-type",
+            "dotenv",
+            "--output-type",
+            "dotenv",
+        ])
+        .args(["--filename-override", ".env.encrypted", ".env"])
+        .output()
+        .expect("sops should be installed");
+    assert!(
+        enc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&enc.stderr)
+    );
+    std::fs::write(dir.path().join(".env.encrypted"), enc.stdout).unwrap();
+    std::fs::remove_file(dir.path().join(".env")).unwrap();
+    dir
+}
+
+/// The compiled `sopsy`, run in `dir` with its `key.txt` and no prompts.
+pub fn sopsy_in(dir: &Path) -> Command {
+    let mut cmd = Command::cargo_bin("sopsy").unwrap();
+    cmd.current_dir(dir)
+        .env("SOPSY_KEYS_FILE", dir.join("key.txt"))
+        .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
+        .env_remove("SOPS_AGE_KEY")
+        .env_remove("SOPS_AGE_KEY_FILE")
+        .arg("--non-interactive");
+    cmd
 }

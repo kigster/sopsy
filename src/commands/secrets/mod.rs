@@ -6,9 +6,9 @@
 //!   ciphertext. The intended encrypted artifact always ends in `.encrypted`, so
 //!   it is covered by the default `.sops.yaml` rule; sops is told that name via
 //!   `--filename-override` to resolve the recipients.
-//! - `secrets decrypt <file>` prints the plaintext — designed for piping, e.g.
-//!   `eval "$(sopsy secrets decrypt .env.encrypted | "$direnv" dotenv bash /dev/stdin)"`
-//!   in a direnv `.envrc`, so direnv's own parser handles quoting.
+//! - `secrets decrypt <file>` prints the plaintext, for piping. To load a
+//!   dotenv file into a shell, `sopsy dotenv decrypt` prints quoted `export`
+//!   lines instead (see `commands::dotenv`).
 //!
 //! `-w` writes by naming convention (`FILE` ↔ `FILE.encrypted`). Whenever a
 //! file target already exists, [`existing`] decides whether to replace it, back
@@ -82,6 +82,27 @@ fn encrypt(ui: &Ui, args: &SecretsEncryptArgs) -> Result<()> {
         label: "ciphertext",
     };
     sink.deliver(ui, destination.as_deref(), &ciphertext)
+}
+
+/// Deliver decrypted `data` to stdout, or to `destination` with the rules
+/// `sopsy decrypt -o` follows: a private (0600) real file, never written
+/// through a link, and an existing one replaced only with consent, after a
+/// backup. `label` names the payload in the status line.
+pub(crate) fn deliver_plaintext(
+    ui: &Ui,
+    destination: Option<&std::path::Path>,
+    data: &[u8],
+    label: &'static str,
+) -> Result<()> {
+    let sink = Sink {
+        direction: Direction::Decrypt,
+        write: crate::cli::WriteArgs {
+            write: false,
+            overwrite: false,
+        },
+        label,
+    };
+    sink.deliver(ui, destination, data)
 }
 
 /// Decrypt an encrypted file to stdout, `-o <file>` or `FILE` (`-w`).

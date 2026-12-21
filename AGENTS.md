@@ -98,6 +98,7 @@ See `docs/guide-owner.md` and `docs/guide-member.md`. The secrets workflow sopsy
   - lifecycle `state` (`pending` / `active`)
   - provenance: `requested_at` (kept after approval), `approved_at`, and `approved_by` as `"Full Name (username)"`
   - the `break_glass` marker, `encrypted_globs`, `join_request_ttl` and `sops_version`
+  - `dotenv.environment.allowlist` / `disallowlist`: the inherited variables `sopsy dotenv` passes or holds back (`src/env_policy.rs`)
 
   The recipient `init` creates is named `admin` by default and is the first entry.
 - **`.sopsy.sha`** is a committed sidecar holding the SHA-256 of `.sopsy.yml`'s raw bytes, a `\n`, then the admin (first recipient) public key.
