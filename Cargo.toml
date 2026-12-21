@@ -8,6 +8,9 @@ repository = "https://github.com/kigster/sopsy.git"
 homepage = "https://sopsy-cli.dev"
 keywords = ["sops", "secrets", "age", "macos", "enclave"]
 categories = ["command-line-utilities", "config"]
+# Images stay on GitHub: crates.io caps a crate at 10 MB, and it rewrites the
+# README's relative image links to the repository, so they still render there.
+exclude = ["*.gif", "*.png", "*.jpg", "docs/images/"]
 
 [dependencies]
 anyhow = "1.0.103"
