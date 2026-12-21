@@ -157,11 +157,10 @@ fn expansion_reads_only_the_allowed_environment() {
         "export CACHE='/home/ada/cache'\nexport LEAK=''\n"
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("`${SOPSY_TEST_SECRET}` in `LEAK`"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("`LEAK` refers with `${…}`"), "{stderr}");
     assert!(!stderr.contains("topsecret"), "{stderr}");
+    // The name inside `${…}` is text of the value, so it is not printed either.
+    assert!(!stderr.contains("SOPSY_TEST_SECRET"), "{stderr}");
 }
 
 #[test]
@@ -423,7 +422,8 @@ fn both_refuse_variables_that_steer_the_shell_or_the_loader() {
     let names = sopsy::commands::dotenv::SHELL_VARIABLES
         .iter()
         .copied()
-        .chain(["LD_PRELOAD", "PATH", "BASH_ENV"]);
+        .chain(["LD_PRELOAD", "PATH", "BASH_ENV"])
+        .chain(["GIT_CONFIG_COUNT", "GIT_SSH_COMMAND", "PAGER", "LESSOPEN"]);
     for name in names {
         let dir = encrypted_dotenv(&format!("FOO=bar\n{name}=x\n"));
         for args in [
@@ -490,4 +490,17 @@ fn decrypt_output_backs_up_a_file_it_replaces() {
         std::fs::read_to_string(dir.path().join(&backups[0])).unwrap(),
         "export MINE='keep'\n"
     );
+}
+
+#[test]
+fn with_current_env_refuses_a_dangling_sopsy_yml_link() {
+    let dir = encrypted_dotenv("FOO=bar\n");
+    git_init(dir.path());
+    std::os::unix::fs::symlink("missing.yml", dir.path().join(".sopsy.yml")).unwrap();
+    // A dangling link is not "no config": the disallowlist it may have held
+    // cannot be read, so passing the environment is refused.
+    run_with(dir.path(), &["--with-current-env"])
+        .failure()
+        .stdout("")
+        .stderr(predicate::str::contains(".sopsy.yml"));
 }

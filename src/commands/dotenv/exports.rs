@@ -30,9 +30,16 @@ pub const SHELL_VARIABLES: &[&str] = &[
     "RPROMPT2",
     "RPS1",
     "RPS2",
-    // where zsh reads its startup files and autoloads functions from
+    "SPROMPT",
+    "PROMPT_EOL_MARK",
+    // where zsh reads its startup files and loads functions or modules from
     "ZDOTDIR",
     "FPATH",
+    "MODULE_PATH",
+    // files the shell reads keybindings from, writes history to, or checks
+    "INPUTRC",
+    "HISTFILE",
+    "MAILPATH",
     "OPTIND",
     "SHELLOPTS",
     "BASHOPTS",
@@ -42,7 +49,37 @@ pub const SHELL_VARIABLES: &[&str] = &[
     "EUID",
 ];
 
-/// Refuse a name a shell cannot `export`, or one in [`SHELL_VARIABLES`].
+/// Variables whose value another program runs as a command, a trailing `*`
+/// marking a prefix. `GIT_*` covers `GIT_CONFIG_COUNT` with `GIT_CONFIG_KEY_n`
+/// (any git setting, `core.fsmonitor` included, which a git-aware prompt runs
+/// on every `git status`), `GIT_SSH_COMMAND`, `GIT_EXTERNAL_DIFF` and the
+/// rest. An `eval`ed value stays in the interactive shell, so it would run the
+/// next time the user, or their prompt, starts that program. `sopsy run`
+/// passes values to one command and is unchanged.
+pub const COMMAND_VARIABLES: &[&str] = &[
+    "GIT_*",
+    "PAGER",
+    "MANPAGER",
+    "LESSOPEN",
+    "LESSCLOSE",
+    "EDITOR",
+    "VISUAL",
+    "BROWSER",
+    "SSH_ASKPASS",
+    "SUDO_ASKPASS",
+];
+
+fn is_command_variable(name: &str) -> bool {
+    COMMAND_VARIABLES
+        .iter()
+        .any(|entry| match entry.strip_suffix('*') {
+            Some(prefix) => name.starts_with(prefix),
+            None => name == *entry,
+        })
+}
+
+/// Refuse a name a shell cannot `export`, one in [`SHELL_VARIABLES`], or one
+/// in [`COMMAND_VARIABLES`].
 pub fn check_shell_names(vars: &[(String, String)]) -> Result<()> {
     for (name, _) in vars {
         if !is_shell_identifier(name) {
@@ -55,6 +92,12 @@ pub fn check_shell_names(vars: &[(String, String)]) -> Result<()> {
             return Err(Error::Validation(format!(
                 "the encrypted file sets `{name}`, which changes how a shell runs \
                  commands; `sopsy dotenv` refuses it"
+            )));
+        }
+        if is_command_variable(name) {
+            return Err(Error::Validation(format!(
+                "the encrypted file sets `{name}`, whose value other programs run as a \
+                 command; `sopsy dotenv` refuses it (`sopsy run` passes it to one command)"
             )));
         }
     }
@@ -124,6 +167,54 @@ mod tests {
             );
         }
         assert!(check_shell_names(&pairs(&[("_A1", "v"), ("db_url", "v")])).is_ok());
+    }
+
+    #[test]
+    fn the_names_a_review_showed_to_run_code_are_refused_by_name() {
+        // Named literally, so deleting one from a list fails here.
+        for name in [
+            "PROMPT_COMMAND",
+            "PS1",
+            "PROMPT",
+            "RPROMPT",
+            "SPROMPT",
+            "ZDOTDIR",
+            "FPATH",
+            "MODULE_PATH",
+            "INPUTRC",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_KEY_0",
+            "GIT_CONFIG_VALUE_0",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_SSH_COMMAND",
+            "GIT_ASKPASS",
+            "GIT_EXTERNAL_DIFF",
+            "GIT_EXEC_PATH",
+            "GIT_PAGER",
+            "PAGER",
+            "LESSOPEN",
+            "EDITOR",
+            "VISUAL",
+        ] {
+            let err = check_shell_names(&pairs(&[(name, "v")])).unwrap_err();
+            assert!(
+                err.to_string().contains(&format!("`{name}`")),
+                "{name}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn names_that_only_start_alike_are_allowed() {
+        for name in [
+            "GITHUB_TOKEN",
+            "GITLAB_TOKEN",
+            "GIT",
+            "EDITOR_THEME",
+            "MY_PAGER",
+        ] {
+            assert!(check_shell_names(&pairs(&[(name, "v")])).is_ok(), "{name}");
+        }
     }
 
     #[test]
