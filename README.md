@@ -2,7 +2,7 @@
 
 [![crates](https://img.shields.io/crates/v/sopsy?logo=rust&style=flat-square&color=E05D44)](https://crates.io/crates/sopsy) [![CI](https://github.com/kigster/sopsy/actions/workflows/ci.yml/badge.svg)](https://github.com/kigster/sopsy/actions/workflows/ci.yml) [![codecov](https://codecov.io/gh/kigster/sopsy/graph/badge.svg)](https://codecov.io/gh/kigster/sopsy) [![repository](https://img.shields.io/badge/repo-kigster/sopsy-1370D3?style=flat-square&logo=github)](https://github.com/kigster/sopsy) ![License](https://img.shields.io/crates/l/sopsy?style=flat-square&color=1370D3) [![docs](https://img.shields.io/badge/docs-sopsy-1370D3?style=flat-square&logo=rust)](https://docs.rs/crate/sopsy/latest)
 
-Your team’s .env lives encrypted in Git. Developers unlock it with Touch ID or a YubiKey. Sopsy enforces a chain of trust — only existing members can grant access to new ones. No more sending plain text secrets over Slack, or email or USPS.
+Your team's .env lives encrypted in Git. Developers unlock it with Touch ID or a YubiKey. Sopsy enforces a chain of trust: only existing members can grant access to new ones. No more sending plain text secrets over Slack, or email or USPS.
 
 ## Quick Install
 
@@ -12,8 +12,18 @@ cd my-repo                          # cd into your team's project repo
 sopsy init                          # set up your repo and your hardware key
 sopsy edit .env.encrypted           # edit secrets, saved encrypted
 
-# pass environment variables from the encrypted dotenv file to a command
-sopsy run [ options ] command
+# run a command with the secrets in its environment; nothing is written to disk
+sopsy run -- bin/rails server
+
+# run a shell command line that expands the secrets itself
+sopsy dotenv run -- 'psql "$DATABASE_URL"'
+```
+
+Load the secrets into your shell with [direnv](https://direnv.net), by putting this in `.envrc`:
+
+```bash
+sopsy_env="$(sopsy dotenv decrypt)" || exit 1
+eval "$sopsy_env"; unset sopsy_env
 ```
 
 For instance:
@@ -22,22 +32,33 @@ For instance:
 # e.g., say .env.encrypted (the file sopsy run decrypts by default) holds some API keys.
 # --pristine passes the command only those values, without the inherited environment
 # (not even PATH).
-sopsy run --pristine bash -c "set | grep API_KEY | cut -d '=' -f 1"
+sopsy run --pristine -- bash -c "set | grep API_KEY | cut -d '=' -f 1"
 ANTHROPIC_API_KEY
 OPENAI_API_KEY
 ```
 
 - Private keys are created in the Secure Enclave chip of an Apple Silicon Mac, or on a YubiKey
 - Software storage, such as the macOS Keychain, is also supported
+- New software and portable keys are post-quantum (ML-KEM-768 + X25519) by default; `--no-pq` makes a classic one
 - New teammates run `sopsy join`, and any active member approves them with `sopsy approve`
 - `sopsy run` hands secrets to your app without a plaintext file on disk
+- `sopsy dotenv decrypt` prints safe `export` lines for direnv, and `sopsy dotenv run` runs a shell command line that can expand `$NAME`
 - `sopsy check` fails CI when a plaintext secret file, such as `.env`, is tracked
 
 sopsy does not replace SOPS. It sits on top of SOPS and age and handles the team side: keys, onboarding, rotation and safety checks.
 
-[Asciicinema Demo](https://asciinema.org/a/IEWV1JX2Qh12mwbs)
+## Demo
+
+Watch sopsy in action: the [Asciinema demo](https://asciinema.org/a/IEWV1JX2Qh12mwbs), or the site's [animation simulation](https://sopsy-cli.dev/#demo) and [terminal demo](https://sopsy-cli.dev/start/#demo).
 
 ![Inline Demo](docs/images/sopsy-key-flow.gif)
+
+<details>
+<summary>Screenshot: a <code>sopsy init</code> session on a MacBook Pro</summary>
+
+![init](docs/sopsy-init.png)
+
+</details>
 
 These and more features are described and demonstrated at <https://sopsy-cli.dev>.
 
@@ -80,11 +101,9 @@ ______________________________________________________________________
 - [What it is](#what-it-is)
 - [Philosophy](#philosophy)
 - [Features](#features)
-- [Demo](#demo)
 - [Prerequisites](#prerequisites)
 - [Install](#install)
 - [Quick Start](#quick-start)
-- [Screenshot](#screenshot)
 - [Commands](#commands)
 - [Documentation](#documentation)
 - [Scope and roadmap](#scope-and-roadmap)
@@ -98,21 +117,24 @@ ______________________________________________________________________
 >
 > **sopsy does not replace SOPS. It makes SOPS delightful.** SOPS remains the encryption engine; `age` remains the cryptography; your hardware (a Mac's Secure Enclave or a YubiKey) holds the private key. sopsy orchestrates and enhances them with safe defaults, great diagnostics, and a scriptable interface.
 
-
-`sopsy` combines **SOPS**, **age**, and **age-plugin-se** into a seamless, hardware-protected way to encrypt application secrets that can be safely committed to a repository. It is built for developer settings and API keys, but works equally well for staging and production secrets.
+`sopsy` combines **SOPS**, **age**, **age-plugin-se** and **age-plugin-yubikey** into a seamless, hardware-protected way to encrypt application secrets that can be safely committed to a repository. It is built for developer settings and API keys, but works equally well for staging and production secrets.
 
 The killer property: the secret values live in Git in *encrypted* form, while the private key that can decrypt them stays in hardware you hold.
 
 Each member's private key lives in one of four **key stores**, strongest first. A repository lists the stores its members may use, in order of preference (`sopsy init --allow-stores`), and `--store auto` picks the first one that works on your machine (see [How sopsy picks a key store](docs/key-stores.md#how-sopsy-picks-a-key-store)). The default is hardware only (Secure Enclave, then YubiKey); pass `--allow-stores software` or `--allow-stores any` to allow weaker stores:
 
-| Store      | Where the key lives                                    | Unlocked by                    | Details                                               |
-| ---------- | ------------------------------------------------------ | ------------------------------ | ----------------------------------------------------- |
-| `enclave`  | The Secure Enclave of an Apple Silicon Mac             | Touch ID (or none, if chosen)  | [Secure Enclave](docs/key-stores.md#the-secure-enclave-security-model)  |
-| `yubikey`  | A PIV slot on a YubiKey (works on Intel Macs, Linux)   | PIN once per session, a touch  | [YubiKey keys](docs/key-stores.md#yubikey-keys)                         |
-| `keychain` | The macOS Keychain or the Linux Secret Service         | Your login session             | [Keychain keys](docs/key-stores.md#keychain-keys)                       |
-| `file`     | A plaintext `keys.txt` (mode `0600`)                   | Nothing: anyone who can read it | [Plaintext key file](docs/key-stores.md#plaintext-key-file)             |
+| Store      | Where the key lives                                  | Unlocked by                     | Details                                                                |
+| ---------- | ---------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------- |
+| `enclave`  | The Secure Enclave of an Apple Silicon Mac           | Touch ID (or none, if chosen)   | [Secure Enclave](docs/key-stores.md#the-secure-enclave-security-model) |
+| `yubikey`  | A PIV slot on a YubiKey (works on Intel Macs, Linux) | PIN once per session, a touch   | [YubiKey keys](docs/key-stores.md#yubikey-keys)                        |
+| `keychain` | The macOS Keychain or the Linux Secret Service       | Your login session              | [Keychain keys](docs/key-stores.md#keychain-keys)                      |
+| `file`     | A plaintext `keys.txt` (mode `0600`)                 | Nothing: anyone who can read it | [Plaintext key file](docs/key-stores.md#plaintext-key-file)            |
 
 The hardware stores never let the private key out. The two software stores are for machines with neither, and sopsy warns when it uses them.
+
+Software and portable keys (`keychain`, `file`, break-glass and CI) are **post-quantum** by default: hybrid ML-KEM-768 + X25519, which needs sops 3.12.0 or newer. sopsy checks sops before each command and can upgrade it with `brew upgrade sops`; `--no-pq` makes a classic X25519 key. See [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
+
+Secrets reach your programs without a plaintext file: `sopsy run` puts them in one command's environment, `sopsy dotenv decrypt` prints safe `export` lines for direnv, and `sopsy dotenv run` hands them to a `/bin/sh` command line that can expand `$NAME`, with the inherited environment filtered by the allow and disallow lists in `.sopsy.yml`.
 
 ## Philosophy
 
@@ -132,20 +154,18 @@ The hardware stores never let the private key out. The two software stores are f
 - **Self-service onboarding** - newcomers `sopsy join` to generate a key and request access via a pull request; any active member `sopsy approve`s them.
 - **A built-in audit trail** - every member carries their full name, `username`, when they requested access (`requested_at`), and who granted it and when (`approved_by` as `"Grace Hopper (grace)"`, `approved_at`). `sopsy recipient list` shows it all in one table.
 - **Recipient management** - add, remove, and list the people (and machines) who can decrypt.
-- **`encrypt`/`decrypt`** - one-shot encrypt/decrypt of `.env`/YAML/JSON/INI files to stdout (or `-o`), ideal for `direnv` and process wrappers.
+- **`encrypt`/`decrypt`** - one-shot encrypt/decrypt of `.env`/YAML/JSON/INI files to stdout (or `-o`), for scripts and process wrappers. For `direnv`, use `sopsy dotenv decrypt`.
+- **`run`** - decrypt into one command's environment, with nothing written to disk; exit codes and signals are the command's own.
+- **`dotenv`** - `sopsy dotenv decrypt` prints single-quoted `export` lines that are safe to `eval` in `.envrc`; `sopsy dotenv run` runs a `/bin/sh` command line with the values sourced, so it can expand `$NAME`, and passes on only the inherited variables `.sopsy.yml`'s allow and disallow lists permit.
+- **Post-quantum keys by default** - new `keychain`, `file`, break-glass and CI keys are hybrid ML-KEM-768 + X25519 (`--pq` insists, `--no-pq` makes a classic key). They need sops 3.12.0+, which sopsy checks before each command and can upgrade with `brew upgrade sops`.
+- **One-value edits and data-key rotation** - `sopsy set` / `unset` change one value without an editor (the value travels on stdin); `sopsy rotate-data-key` re-encrypts every file under a new data key.
 - **Break-glass ceremony** - `sopsy recipient break-glass` generates a portable emergency key, hands it off for offline storage, then deletes the local copy.
-- **CI decryption ceremony** - `sopsy recipient ci` runs the same guided flow to give your pipeline a portable decryption key: one CI secret (`SOPS_AGE_KEY`) and your workflows can decrypt - [setup guide below](docs/ci.md#using-sopsy-in-ci).
+- **CI decryption ceremony** - `sopsy recipient ci` runs the same guided flow to give your pipeline a portable decryption key: one CI secret (`SOPS_AGE_KEY`) and your workflows can decrypt - [CI setup guide](docs/ci.md).
 - **Config integrity checksum** - `.sopsy.sha` (SHA-256 of `.sopsy.yml` + the admin public key) is refreshed on every write and verified on every read, so hand edits are surfaced instead of silently trusted; `sopsy doctor` repairs it.
 - **SOPS key rotation** - every membership change re-wraps the existing secrets via `sops updatekeys`.
 - **Safe defaults & a CI gate** - `sopsy check` enforces nine hygiene invariants and exits non-zero on any violation.
 - **`--git` staging** - a global flag that `git add`s exactly the files a command changed and prints ready-to-paste commit/push/PR instructions ([details](docs/commands.md#global-flags)).
 - **Readable, colorful output** - key moments (init complete, members approved, ceremony hand-offs, check failures) render as full-width colored banners; with `--no-color`, pipes, or `NO_COLOR` they degrade to plain bordered boxes so logs stay clean.
-
-## Demo
-
-> [!IMPORTANT]
->
-> Watch the demo of sopsy in action in the site's [animation simulation](https://sopsy-cli.dev/#demo) or the [terminal demo](https://sopsy-cli.dev/start/#demo).
 
 ______________________________________________________________________
 
@@ -174,16 +194,9 @@ brew install sops age age-plugin-se age-plugin-yubikey ykman   # age-plugin-se: 
 
 > [!IMPORTANT]
 >
-> Your private key lives in a **key store**. `--store auto` (the default) picks the first allowed store your machine supports:
->
-> | Store      | Kind      | Where the private key lives                                   |
-> | ---------- | --------- | ------------------------------------------------------------- |
-> | `enclave`  | hardware  | Apple Secure Enclave (Apple Silicon); never leaves the chip   |
-> | `yubikey`  | hardware  | A YubiKey PIV slot; never leaves the key                      |
-> | `keychain` | software  | macOS Keychain / Linux Secret Service, encrypted at rest      |
-> | `file`     | plaintext | `keys.txt` (mode `0600`); last resort, with a loud warning    |
->
-> `sopsy init` records a hardware-only policy by default (`onchip,exthardware`). `--allow-stores yubikey,keychain` (or the groups `onchip`, `exthardware`, `software`) changes that, and its order is also the order `auto` tries; `--allow-stores any` (or `all`) records no restriction. `SOPSY_PRIVATE_KEY_STORE_PRIORITY` reorders or narrows that list for you personally. `sopsy doctor` shows what is available here and which store `auto` would use. Details: [How sopsy picks a key store](docs/key-stores.md#how-sopsy-picks-a-key-store).
+> Your private key lives in a **key store**: the Secure Enclave, a YubiKey, the OS keychain or a plaintext file. `--store auto` (the default) picks the first store your repository allows and your machine supports; `sopsy doctor` shows which one that is. Details: [How sopsy picks a key store](docs/key-stores.md#how-sopsy-picks-a-key-store).
+
+New software and portable keys are post-quantum, and every member needs **sops 3.12.0 or newer** to encrypt, edit or re-key a file that lists one. sopsy checks the installed sops before each command and offers `brew upgrade sops` when Homebrew installed it. Details: [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
 
 > [!TIP]
 >
@@ -223,7 +236,7 @@ This is the simplest path: it installs a **prebuilt binary** (no Rust toolchain 
 cargo install sopsy
 ```
 
-You'll still need `sops`, `age`, and `age-plugin-se` on your `PATH` (see [Prerequisites](#prerequisites), or run `sopsy deps`).
+You'll still need `sops`, `age`, and `age-plugin-se` or `age-plugin-yubikey` for a hardware key on your `PATH` (see [Prerequisites](#prerequisites), or run `sopsy deps`).
 
 ### From source
 
@@ -265,12 +278,6 @@ The `sopsy init` run prints your **public recipient** prominently. That string (
 > [!TIP]
 >
 > **Joining a repo someone else bootstrapped?** Don't run `init`. Run `sopsy join <your-name>` to generate your key and record a pending request, open a pull request, and ask any current member to run `sopsy approve <your-name>`. See the [Member guide](docs/guide-member.md).
-
-## Screenshot
-
-The following is a screenshot from the `sopsy init` session on a MacBook Pro:
-
-![init](docs/sopsy-init.png)
 
 ______________________________________________________________________
 
@@ -322,8 +329,6 @@ ______________________________________________________________________
 
 ## Further reading
 
-- **[Member guide](docs/guide-member.md)** - joining a sopsy-managed repo with `sopsy join`, day-to-day workflow, and troubleshooting.
-- **[Owner guide](docs/guide-owner.md)** - bootstrapping, break-glass, the join/approve membership lifecycle, and offboarding.
 - Repository: <https://github.com/kigster/sopsy>
 - Crate: <https://crates.io/crates/sopsy>
-- [SOPS](https://github.com/getsops/sops) · [age](https://github.com/FiloSottile/age) · [age-plugin-se](https://github.com/remko/age-plugin-se)
+- [SOPS](https://github.com/getsops/sops) · [age](https://github.com/FiloSottile/age) · [age-plugin-se](https://github.com/remko/age-plugin-se) · [age-plugin-yubikey](https://github.com/str4d/age-plugin-yubikey)
