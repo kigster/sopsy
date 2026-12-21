@@ -1383,7 +1383,7 @@ Work with an encrypted dotenv file as shell `export` lines. `FILE` defaults to `
 
 ```bash
 sopsy dotenv decrypt [-o OUTPUT] [FILE]
-sopsy dotenv run [--pristine] [FILE] -- COMMAND
+sopsy dotenv run [--with-current-env [--ignore-disallow-list]] [FILE] -- COMMAND
 ```
 
 Values follow dotenv syntax, as the dotenv libraries read it ([dotenvy](https://github.com/allan2/dotenvy)'s parser, vendored):
@@ -1399,13 +1399,19 @@ Values follow dotenv syntax, as the dotenv libraries read it ([dotenvy](https://
 | `LOG_DIR=${LOG_DIR:-/tmp/log}` | dotenvx's `${N:-d}`, `${N-d}`, `${N:+a}`, `${N+a}` forms |
 | `WHO=$(whoami)` | literal: command substitution never runs |
 
-`${NAME}` reads values defined earlier in the file, then only the environment variables listed in `.sopsy.yml`, so a file author cannot copy a teammate's own secrets (an `AWS_SECRET_ACCESS_KEY` in their shell, say) into a value:
+`.sopsy.yml` decides which of your shell's own (inherited) variables `sopsy dotenv` lets through:
 
 ```yaml
 # .sopsy.yml (defaults shown; edit through a reviewed pull request, then run `sopsy doctor`)
 dotenv:
-  environment: [HOME, USER, LOGNAME, SHELL, PWD, TMPDIR, LANG, TERM, LD_LIBRARY_PATH]
+  environment:
+    allowlist: [HOME, USER, LOGNAME, SHELL, PATH, PWD, TMPDIR, LANG, "LC_*", TERM, LD_LIBRARY_PATH]
+    disallowlist: []   # e.g. ["AWS_*", GITHUB_TOKEN, GH_TOKEN]
 ```
+
+- **`allowlist`**: the inherited variables `sopsy dotenv run` passes to the command, and the only ones a `${NAME}` in a value may read. `${NAME}` reads values defined earlier in the file first. So a file author cannot copy a teammate's own secrets (an `AWS_SECRET_ACCESS_KEY` in their shell, say) into a value.
+- **`disallowlist`**: inherited variables that never reach the command, even under `--with-current-env`.
+- An entry is a variable name, or a prefix ending in `*` (`LC_*`, `AWS_*`). A name that both lists match (`AWS_REGION` allowed, `AWS_*` disallowed) is an error: `.sopsy.yml` then fails to load.
 
 An unset `${NAME}` expands to empty, with a warning on stderr. A value that is not valid dotenv syntax (an unquoted space, an unknown `\` escape, an unclosed quote) is used exactly as stored, as sopsy always did, with a warning naming its key; quote it to silence the warning. Warnings go to stderr and name keys, never values, so `eval` never sees them.
 
@@ -1424,13 +1430,22 @@ sopsy dotenv run -- 'psql "$DATABASE_URL"'
 sopsy dotenv run staging.env.encrypted -- 'curl -H "Authorization: Bearer $API_TOKEN" https://api.example.com'
 ```
 
-The command comes after `--`, and its words are joined with spaces into one shell command line: quote it to keep `$NAME` for the shell. sopsy writes the `export` lines to a private (`0600`) temporary file and replaces itself with `/bin/sh`. The shell opens that file and deletes it before reading it, then runs the command, so the plaintext is on disk only until the shell starts, never while the command runs. `--pristine` starts the shell with only the decrypted values, as `sopsy run --pristine` does.
+The command comes after `--`, and its words are joined with spaces into one shell command line: quote it to keep `$NAME` for the shell. sopsy writes the `export` lines to a private (`0600`) temporary file and replaces itself with `/bin/sh`. The shell opens that file and deletes it before reading it, then runs the command, so the plaintext is on disk only until the shell starts, never while the command runs. The shell starts with a clean environment: the decrypted values plus the inherited variables on the allowlist, and nothing else.
+
+| Flags | Inherited variables the command gets |
+| --- | --- |
+| none | only the `allowlist` |
+| `--with-current-env` | all of them except the `disallowlist` |
+| `--with-current-env --ignore-disallow-list` | all of them |
+
+A decrypted value always arrives, even when its name is on the disallowlist: the team put it in the file. If `.sopsy.yml` cannot be read (it failed its integrity check, say), the clean default warns and uses the default allowlist, but `--with-current-env` refuses to run, since without the repository's disallowlist it would pass the very variables it holds back.
 
 | | `sopsy run` | `sopsy dotenv run` |
 | --- | --- | --- |
 | Starts | the program itself | `/bin/sh -c COMMAND` |
 | `$NAME` in the command | not expanded | expanded |
 | Files | any type, several with `-f` | one dotenv file |
+| Inherited environment | all of it (`--pristine`: none) | the allowlist (`--with-current-env`: all but the disallowlist) |
 | Plaintext on disk | never | a `0600` temp file, deleted before the command starts |
 
 Both commands refuse the variables `sopsy run` refuses, and also `IFS`, `CDPATH`, `PS4`, `OPTIND`, `SHELLOPTS`, `BASHOPTS`, `GLOBIGNORE`, `PPID`, `UID` and `EUID`, which change how a shell runs what follows. A name a shell cannot export (anything but letters, digits and `_`, or starting with a digit) is an error.
