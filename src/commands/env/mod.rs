@@ -20,7 +20,7 @@ mod values;
 pub use blocked::{BLOCKED_VARIABLES, is_blocked};
 pub use rotate::rotate_data_key;
 pub use run::run;
-pub(crate) use run::{decrypt_variables, exec, pristine_message};
+pub(crate) use run::{decrypt_variables, exec};
 pub use values::{set, unset};
 
 /// The type of an existing encrypted `file`: `explicit`, else detected from

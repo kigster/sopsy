@@ -80,12 +80,6 @@ pub(crate) fn decrypt_variables(
     Ok(vars)
 }
 
-/// The `--pristine` notice for `name` and `count` decrypted values, naming
-/// the inherited variables the cleared environment drops.
-pub(crate) fn pristine_message(name: &str, count: usize) -> String {
-    pristine_notice(name, count, &dropped_basics())
-}
-
 /// A failed decrypt of a file read as binary only because its name says no
 /// type (`app.encrypted`) most likely needs `--type`; say so.
 fn with_type_hint(

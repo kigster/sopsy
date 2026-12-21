@@ -6,6 +6,7 @@
 //! close it and run the command. A file the shell never reaches is deleted by
 //! sopsy.
 
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -41,13 +42,18 @@ pub fn discard(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-/// `/bin/sh -c <script> <file>`, with the inherited environment cleared when
-/// `pristine`.
-pub fn shell_command(file: &Path, command: &[String], pristine: bool) -> Command {
+/// `/bin/sh -c <script> <file>`, whose environment is exactly `inherited`,
+/// or sopsy's own when `None`.
+pub fn shell_command(
+    file: &Path,
+    command: &[String],
+    inherited: Option<Vec<(OsString, OsString)>>,
+) -> Command {
     let mut shell = Command::new(SHELL);
     shell.arg("-c").arg(script(command)).arg(file);
-    if pristine {
+    if let Some(vars) = inherited {
         shell.env_clear();
+        shell.envs(vars);
     }
     shell
 }
@@ -97,7 +103,7 @@ mod tests {
         let out = shell_command(
             &path,
             &[r#"printf '%s|%s|' "$A" "$B"; test -e "$0" && echo LEFT || echo GONE"#.into()],
-            false,
+            None,
         )
         .output()
         .unwrap();
@@ -113,11 +119,27 @@ mod tests {
     #[test]
     fn a_file_that_fails_to_source_is_still_deleted_and_the_command_never_runs() {
         let path = write_temp_file("export A='unterminated\n").unwrap();
-        let out = shell_command(&path, &["echo RAN".into()], false)
+        let out = shell_command(&path, &["echo RAN".into()], None)
             .output()
             .unwrap();
         assert!(!out.status.success());
         assert!(!String::from_utf8_lossy(&out.stdout).contains("RAN"));
         assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_shell_sees_only_the_inherited_variables_it_is_given() {
+        let path = write_temp_file(&export_lines(&pairs(&[("SECRET", "s")]))).unwrap();
+        let inherited = vec![(OsString::from("KEPT"), OsString::from("k"))];
+        let out = shell_command(
+            &path,
+            &[r#"printf '%s|%s|%s' "$KEPT" "$SECRET" "${HOME-unset}""#.into()],
+            Some(inherited),
+        )
+        .output()
+        .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "k|s|unset");
     }
 }

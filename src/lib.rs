@@ -23,6 +23,7 @@ pub mod cli;
 pub mod commands;
 pub mod config;
 pub mod dotenv_syntax;
+pub mod env_policy;
 pub mod error;
 pub(crate) mod fs_guard;
 pub mod git;

@@ -1,5 +1,6 @@
 //! `sopsy dotenv decrypt [-o OUTPUT] [FILE]`: `export NAME='value'` lines.
 
+use super::environment::{self, Inheritance};
 use super::{exports, shell_variables};
 use crate::cli::DotenvDecryptArgs;
 use crate::commands::secrets;
@@ -10,7 +11,8 @@ use crate::ui::Ui;
 /// `eval "$(sopsy dotenv decrypt)"`, or write them to `-o OUTPUT` with the
 /// rules `sopsy decrypt -o` follows.
 pub fn decrypt(ui: &Ui, args: &DotenvDecryptArgs) -> Result<()> {
-    let vars = shell_variables(ui, &args.file)?;
+    let lists = environment::lists_for(Inheritance::Allowlisted)?;
+    let vars = shell_variables(ui, &args.file, &lists)?;
     ui.flush();
     let lines = exports::export_lines(&vars);
     secrets::deliver_plaintext(ui, args.output.as_deref(), lines.as_bytes(), "exports")

@@ -178,7 +178,7 @@ fn sopsy_yml_decides_which_environment_variables_expand() {
     );
     let mut config = sopsy::config::Config::default();
     config.dotenv = Some(sopsy::config::DotenvPolicy {
-        environment: vec!["SOPSY_TEST_SECRET".into()],
+        environment: lists(&["SOPSY_TEST_SECRET"], &[]),
     });
     config.save_to_dir(dir.path()).unwrap();
     sopsy_in(dir.path())
@@ -204,7 +204,7 @@ fn a_tampered_sopsy_yml_warns_and_falls_back_to_the_defaults() {
     );
     let mut config = sopsy::config::Config::default();
     config.dotenv = Some(sopsy::config::DotenvPolicy {
-        environment: vec!["HOME".into()],
+        environment: lists(&["HOME"], &[]),
     });
     config.save_to_dir(dir.path()).unwrap();
     let yml = dir.path().join(".sopsy.yml");
@@ -297,22 +297,125 @@ fn run_needs_the_command_after_a_double_dash() {
     assert!(!dir.path().join("ran").exists());
 }
 
-#[test]
-fn run_pristine_passes_only_the_secrets() {
-    let dir = encrypted_dotenv("FOO=bar\n");
-    sopsy_in(dir.path())
-        .env("SOPSY_TEST_INHERITED", "leak")
-        .args([
-            "dotenv",
-            "run",
-            "--pristine",
-            "--",
-            r#"printf '%s|%s' "$FOO" "${SOPSY_TEST_INHERITED-unset}""#,
-        ])
+/// Prints `$FOO` (decrypted), then the inherited `SOPSY_TEST_KEPT` and
+/// `SOPSY_TEST_SECRET`, `unset` for each that did not arrive.
+const PRINT_INHERITED: &str =
+    r#"printf '%s|%s|%s' "$FOO" "${SOPSY_TEST_KEPT-unset}" "${SOPSY_TEST_SECRET-unset}""#;
+
+fn run_with(dir: &std::path::Path, flags: &[&str]) -> assert_cmd::assert::Assert {
+    let mut args = vec!["dotenv", "run"];
+    args.extend_from_slice(flags);
+    args.extend_from_slice(&["--", PRINT_INHERITED]);
+    sopsy_in(dir)
+        .env("SOPSY_TEST_KEPT", "kept")
+        .env("SOPSY_TEST_SECRET", "leak")
+        .args(args)
         .assert()
+}
+
+#[test]
+fn run_passes_only_allowlisted_inherited_variables_by_default() {
+    let dir = encrypted_dotenv("FOO=bar\n");
+    with_lists(
+        dir.path(),
+        &["PATH", "SOPSY_TEST_KEPT"],
+        &["SOPSY_TEST_SECRET"],
+    );
+    run_with(dir.path(), &[]).success().stdout("bar|kept|unset");
+}
+
+#[test]
+fn run_without_a_sopsy_yml_passes_only_the_default_allowlist() {
+    let dir = encrypted_dotenv("FOO=bar\n");
+    run_with(dir.path(), &[])
         .success()
-        .stdout("bar|unset")
-        .stderr(predicate::str::contains("--pristine: starting /bin/sh"));
+        .stdout("bar|unset|unset");
+}
+
+#[test]
+fn run_with_current_env_holds_back_only_the_disallowlist() {
+    let dir = encrypted_dotenv("FOO=bar\n");
+    with_lists(dir.path(), &["PATH"], &["SOPSY_TEST_SECRET"]);
+    run_with(dir.path(), &["--with-current-env"])
+        .success()
+        .stdout("bar|kept|unset");
+    run_with(
+        dir.path(),
+        &["--with-current-env", "--ignore-disallow-list"],
+    )
+    .success()
+    .stdout("bar|kept|leak");
+}
+
+#[test]
+fn ignore_disallow_list_needs_with_current_env() {
+    let dir = encrypted_dotenv("FOO=bar\n");
+    run_with(dir.path(), &["--ignore-disallow-list"])
+        .failure()
+        .stderr(predicate::str::contains("--with-current-env"));
+}
+
+#[test]
+fn with_current_env_refuses_when_the_disallowlist_cannot_be_read() {
+    let dir = encrypted_dotenv("FOO=bar\n");
+    with_lists(dir.path(), &["PATH"], &["SOPSY_TEST_SECRET"]);
+    let yml = dir.path().join(".sopsy.yml");
+    let raw = std::fs::read_to_string(&yml).unwrap();
+    std::fs::write(
+        &yml,
+        raw.replace("- SOPSY_TEST_SECRET", "- SOPSY_TEST_OTHER"),
+    )
+    .unwrap();
+    run_with(dir.path(), &["--with-current-env"])
+        .failure()
+        .stdout("")
+        .stderr(predicate::str::contains("integrity check"))
+        .stderr(predicate::str::contains("--ignore-disallow-list"));
+    // The clean default passes less than the defaults would hold back: it warns and runs.
+    run_with(dir.path(), &[])
+        .success()
+        .stdout("bar|unset|unset");
+}
+
+#[test]
+fn a_name_on_both_lists_is_refused_when_the_config_loads() {
+    let dir = encrypted_dotenv("FOO=bar\n");
+    git_init(dir.path());
+    let yml = "recipients: []\nencrypted_globs: ['*.encrypted']\n\
+               dotenv:\n  environment:\n    allowlist: [PATH, AWS_REGION]\n    \
+               disallowlist: ['AWS_*']\n";
+    std::fs::write(dir.path().join(".sopsy.yml"), yml).unwrap();
+    let err = sopsy::config::Config::load_from_dir(dir.path()).unwrap_err();
+    assert!(err.to_string().contains("`AWS_REGION`"), "{err}");
+    assert!(err.to_string().contains("`AWS_*`"), "{err}");
+}
+
+fn git_init(dir: &std::path::Path) {
+    assert!(
+        StdCommand::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+fn lists(allow: &[&str], disallow: &[&str]) -> sopsy::env_policy::EnvironmentLists {
+    sopsy::env_policy::EnvironmentLists {
+        allowlist: allow.iter().map(|s| s.to_string()).collect(),
+        disallowlist: disallow.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+/// Make `dir` a repository whose `.sopsy.yml` sets these lists.
+fn with_lists(dir: &std::path::Path, allow: &[&str], disallow: &[&str]) {
+    git_init(dir);
+    let mut config = sopsy::config::Config::default();
+    config.dotenv = Some(sopsy::config::DotenvPolicy {
+        environment: lists(allow, disallow),
+    });
+    config.save_to_dir(dir).unwrap();
 }
 
 #[test]

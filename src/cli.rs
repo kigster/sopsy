@@ -707,11 +707,15 @@ pub struct DotenvRunArgs {
     #[arg(value_name = "FILE", default_value = ".env.encrypted")]
     pub file: PathBuf,
 
-    /// Start the shell with only the decrypted values (no inherited
-    /// environment, not even `PATH`); the dropped variables are listed on
-    /// stderr.
+    /// Pass the whole inherited environment except the variables on
+    /// `.sopsy.yml`'s `dotenv.environment.disallowlist`. Without it the shell
+    /// inherits only the allowlisted ones (`HOME`, `PATH`, `LANG`, … by default).
     #[arg(long)]
-    pub pristine: bool,
+    pub with_current_env: bool,
+
+    /// With `--with-current-env`, pass the disallowlisted variables too.
+    #[arg(long, requires = "with_current_env")]
+    pub ignore_disallow_list: bool,
 
     /// The command, after `--`. Its words are joined with spaces into one
     /// shell command line, so `$NAME` expands: quote it to keep it whole.

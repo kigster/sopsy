@@ -14,6 +14,7 @@ use crate::error::Result;
 use crate::ui::Ui;
 
 mod decrypt;
+mod environment;
 mod exports;
 mod run;
 mod shell;
@@ -29,16 +30,19 @@ pub fn run(ui: &Ui, command: &DotenvCommand) -> Result<()> {
 }
 
 /// The checked values of the encrypted dotenv `file`, read as dotenv syntax
-/// (quotes removed, `${NAME}` expanded; see [`crate::dotenv_syntax`]).
+/// (quotes removed, `${NAME}` expanded; see [`crate::dotenv_syntax`]). A
+/// `${NAME}` reads only inherited variables the allowlist of `lists` names.
 /// Notices go to stderr, since stdout may be `eval`ed, and name keys only.
-fn shell_variables(ui: &Ui, file: &std::path::Path) -> Result<Vec<(String, String)>> {
+fn shell_variables(
+    ui: &Ui,
+    file: &std::path::Path,
+    lists: &crate::env_policy::EnvironmentLists,
+) -> Result<Vec<(String, String)>> {
     let stored =
         crate::commands::env::decrypt_variables(ui, &[file], Some(crate::sops::FileType::Dotenv))?;
-    let allowed = allowed_environment();
     let environment = |name: &str| {
-        allowed
-            .iter()
-            .any(|allowed| allowed == name)
+        lists
+            .allows(name)
             .then(|| std::env::var(name).ok())
             .flatten()
     };
@@ -50,32 +54,6 @@ fn shell_variables(ui: &Ui, file: &std::path::Path) -> Result<Vec<(String, Strin
     Ok(interpreted.vars)
 }
 
-/// The environment variables `${NAME}` may read: `.sopsy.yml`'s
-/// `dotenv.environment`, else the defaults (also outside a repository). A
-/// config that cannot be read (failed integrity check, say) gets a warning,
-/// and the defaults.
-fn allowed_environment() -> Vec<String> {
-    let Ok(repo) = crate::commands::recipient::current_repo_root() else {
-        return crate::config::default_dotenv_environment();
-    };
-    if !repo.join(crate::config::CONFIG_FILE_NAME).exists() {
-        return crate::config::default_dotenv_environment();
-    }
-    match crate::config::Config::load_from_dir(&repo) {
-        Ok(config) => config
-            .dotenv
-            .map_or_else(crate::config::default_dotenv_environment, |policy| {
-                policy.environment
-            }),
-        Err(err) => {
-            crate::ui::stderr::warn(format!(
-                "{err}; `${{NAME}}` reads only the default environment variables"
-            ));
-            crate::config::default_dotenv_environment()
-        }
-    }
-}
-
 fn notice_message(notice: &crate::dotenv_syntax::Notice) -> String {
     use crate::dotenv_syntax::Notice;
     match notice {
@@ -85,7 +63,7 @@ fn notice_message(notice: &crate::dotenv_syntax::Notice) -> String {
         ),
         Notice::Unset { key, name } => format!(
             "`${{{name}}}` in `{key}` is not set earlier in the file, nor an environment \
-             variable allowed by `dotenv.environment` in .sopsy.yml; it expands to empty"
+             variable on the `dotenv.environment.allowlist` in .sopsy.yml; it expands to empty"
         ),
     }
 }
