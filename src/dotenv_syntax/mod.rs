@@ -243,4 +243,58 @@ mod tests {
             ]
         );
     }
+
+    /// `HOST=db` and `OTHER=o` defined first, then `K=raw`.
+    fn after_host_and_other(raw: &str) -> (String, Vec<Notice>) {
+        let result = interpret(
+            &[
+                ("HOST".into(), "db".into()),
+                ("OTHER".into(), "o".into()),
+                ("K".into(), raw.into()),
+            ],
+            &|_| None,
+        );
+        (result.vars[2].1.clone(), result.notices)
+    }
+
+    #[test]
+    fn a_nested_expansion_in_a_word_expands_like_dotenvx() {
+        for (raw, expected) in [
+            ("${HOST:-${OTHER}}", "db"),
+            ("${UNSET:-${HOST}}", "db"),
+            ("${HOST:+${OTHER}}", "o"),
+            ("${UNSET+${OTHER}}", ""),
+            ("${UNSET-${HOST}}", "db"),
+            ("${UNSET:-pre-${HOST}-post}", "pre-db-post"),
+            ("${UNSET:-${ALSO_UNSET:-${OTHER}}}", "o"),
+            (r#""postgres://${UNSET:-${HOST}}/app""#, "postgres://db/app"),
+            ("${HOST}}", "db}"),
+        ] {
+            let (value, notices) = after_host_and_other(raw);
+            assert_eq!(value, expected, "{raw}");
+            assert!(notices.is_empty(), "{raw}: {notices:?}");
+        }
+    }
+
+    #[test]
+    fn a_word_that_is_not_used_is_not_expanded() {
+        let (value, notices) = after_host_and_other("${HOST:-${MISSING}}");
+        assert_eq!(value, "db");
+        assert!(notices.is_empty(), "{notices:?}");
+        let (value, notices) = after_host_and_other("${UNSET:-${MISSING}}");
+        assert_eq!(value, "");
+        assert_eq!(
+            notices,
+            [Notice::Unset {
+                key: "K".into(),
+                name: "MISSING".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn an_unclosed_nested_expansion_is_used_as_stored() {
+        as_stored("${HOST:-${OTHER}");
+        as_stored("${UNSET:-${1BAD}}");
+    }
 }

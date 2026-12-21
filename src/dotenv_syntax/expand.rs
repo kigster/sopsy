@@ -8,18 +8,40 @@
 //! | `${NAME:+word}` | `word` when `NAME` is set and non-empty, else empty |
 //! | `${NAME+word}` | `word` when `NAME` is set (even empty), else empty |
 //!
-//! `word` is literal. Anything else inside `${…}` is an error.
+//! `word` is literal text in which a nested `${…}` expands in turn, and only
+//! when the word is used: `${UNSET:-${HOST}}` gives `HOST`'s value. Anything
+//! else inside `${…}` is an error.
 
-/// The result of one `${…}`: its value, and the name when it was a plain
-/// `${NAME}` whose variable is not set (worth a warning; the other forms
-/// name their fallback on purpose).
+/// The index in `chars` of the `}` that closes a `${` whose text starts at
+/// `start`, counting the `${` nested inside it; `None` when it never closes.
+pub fn closing_brace(chars: &[char], start: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut index = start;
+    while index < chars.len() {
+        match chars[index] {
+            '$' if chars.get(index + 1) == Some(&'{') => {
+                depth += 1;
+                index += 1;
+            }
+            '}' if depth == 0 => return Some(index),
+            '}' => depth -= 1,
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// The result of one `${…}`: its value, and the names of plain `${NAME}`
+/// references in it whose variables are not set (worth a warning; the other
+/// forms name their fallback on purpose).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Expansion {
     pub value: String,
-    pub unset: Option<String>,
+    pub unset: Vec<String>,
 }
 
-/// Evaluate the text between `${` and `}`.
+/// Evaluate the text between `${` and its closing `}`.
 pub fn evaluate(
     expression: &str,
     lookup: &mut dyn FnMut(&str) -> Option<String>,
@@ -34,35 +56,63 @@ pub fn evaluate(
     let current = lookup(name);
     let set = current.is_some();
     let non_empty = current.as_deref().is_some_and(|v| !v.is_empty());
-    let value = |word: &str, pick: bool| {
-        if pick {
-            current.clone().unwrap_or_default()
-        } else {
-            word.to_string()
-        }
-    };
-    let result = if rest.is_empty() {
+    let (use_current, word) = if rest.is_empty() {
         return Ok(Expansion {
-            value: current.clone().unwrap_or_default(),
-            unset: (!set).then(|| name.to_string()),
+            value: current.unwrap_or_default(),
+            unset: if set {
+                Vec::new()
+            } else {
+                vec![name.to_string()]
+            },
         });
     } else if let Some(word) = rest.strip_prefix(":-") {
-        value(word, non_empty)
+        (non_empty, Some(word))
     } else if let Some(word) = rest.strip_prefix(":+") {
-        if non_empty {
-            word.to_string()
-        } else {
-            String::new()
-        }
+        (false, non_empty.then_some(word))
     } else if let Some(word) = rest.strip_prefix('-') {
-        value(word, set)
+        (set, Some(word))
     } else if let Some(word) = rest.strip_prefix('+') {
-        if set { word.to_string() } else { String::new() }
+        (false, set.then_some(word))
     } else {
         return Err(());
     };
-    Ok(Expansion {
-        value: result,
-        unset: None,
-    })
+    if use_current {
+        return Ok(Expansion {
+            value: current.unwrap_or_default(),
+            unset: Vec::new(),
+        });
+    }
+    match word {
+        Some(word) => expand_word(word, lookup),
+        None => Ok(Expansion {
+            value: String::new(),
+            unset: Vec::new(),
+        }),
+    }
+}
+
+/// A `word`: literal text, with each nested `${…}` expanded.
+fn expand_word(
+    word: &str,
+    lookup: &mut dyn FnMut(&str) -> Option<String>,
+) -> Result<Expansion, ()> {
+    let chars: Vec<char> = word.chars().collect();
+    let mut value = String::new();
+    let mut unset = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        if chars[index] == '$' && chars.get(index + 1) == Some(&'{') {
+            let start = index + 2;
+            let end = closing_brace(&chars, start).ok_or(())?;
+            let inner: String = chars[start..end].iter().collect();
+            let nested = evaluate(&inner, lookup)?;
+            value.push_str(&nested.value);
+            unset.extend(nested.unset);
+            index = end + 1;
+        } else {
+            value.push(chars[index]);
+            index += 1;
+        }
+    }
+    Ok(Expansion { value, unset })
 }

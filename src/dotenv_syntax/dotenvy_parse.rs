@@ -8,7 +8,8 @@
 //!   sops, which splits a dotenv line at its first `=`, so upstream's line and
 //!   key parser is not needed.
 //! - Substitution is rewritten: only the `${…}` forms expand
-//!   ([`super::expand`]), through a lookup the caller restricts; a bare `$` is
+//!   ([`super::expand`], which also matches nested braces and expands a
+//!   nested `${…}` in a default word), through a lookup the caller restricts; a bare `$` is
 //!   literal, so `ab$cd` stays `ab$cd`. Command substitution `$(…)` does not
 //!   exist. Upstream expands bare `$NAME` and reads the whole environment.
 //! - The error is [`ValueError`], which carries the position only, never the
@@ -77,15 +78,15 @@ pub fn parse_value(
             }
         } else if c == '$' && chars.get(index + 1) == Some(&'{') {
             let start = index + 2;
-            let Some(length) = chars[start..].iter().position(|&ch| ch == '}') else {
+            let Some(end) = expand::closing_brace(&chars, start) else {
                 return Err(ValueError { position: index });
             };
-            let expression: String = chars[start..start + length].iter().collect();
+            let expression: String = chars[start..end].iter().collect();
             let expansion = expand::evaluate(&expression, lookup)
                 .map_err(|()| ValueError { position: index })?;
             output.push_str(&expansion.value);
             unset.extend(expansion.unset);
-            index = start + length + 1;
+            index = end + 1;
             continue;
         } else if weak_quote {
             if c == '"' {
