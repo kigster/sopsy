@@ -30,8 +30,8 @@ impl Inheritance {
 }
 
 /// The lists that apply to `mode`. A `.sopsy.yml` that cannot be read (a
-/// failed integrity check, overlapping lists) gets a warning and the default
-/// lists, which pass less, except under [`Inheritance::AllButDisallowed`]:
+/// failed integrity check, overlapping lists, a symlink) gets a warning and
+/// the default lists, except under [`Inheritance::AllButDisallowed`]:
 /// there the defaults would drop the repository's disallowlist and pass the
 /// very variables it holds back, so the command is refused.
 pub fn lists_for(mode: Inheritance) -> Result<EnvironmentLists> {
@@ -57,7 +57,9 @@ fn configured_lists() -> Result<EnvironmentLists> {
     let Ok(repo) = crate::commands::recipient::current_repo_root() else {
         return Ok(EnvironmentLists::default());
     };
-    if !repo.join(CONFIG_FILE_NAME).exists() {
+    // `symlink_metadata`, not `exists`: a dangling link must reach
+    // `Config::load_from_dir`, which refuses it, rather than read as no config.
+    if repo.join(CONFIG_FILE_NAME).symlink_metadata().is_err() {
         return Ok(EnvironmentLists::default());
     }
     let config = Config::load_from_dir(&repo)?;
