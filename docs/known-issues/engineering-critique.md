@@ -149,7 +149,7 @@ git status --porcelain --ignored     # !! .env.encrypted
 
 ### 11. Unpinned and unverified tool downloads in CI and docs
 
-`ci.yml` installs `sops` and `age` with `curl -fsSL -o ...` and then `chmod +x` or `install` (`.github/workflows/ci.yml:42-56` and `:84-94`), with no checksum or signature check. `secret-scan.yml` does the same for gitleaks (`.github/workflows/secret-scan.yml:52-60`). The README's deploy workflow downloads `sops` the same way and runs an unpinned `cargo install sopsy` (`README.md:1534-1539`, and `:1486` in the CI example). The actions in `ci.yml` are pinned by tag (`@v7`, `@v2`, `@v5`, `@stable`), not by SHA, while `release.yml` and `secret-scan.yml` do SHA-pin theirs, so the discipline exists but is applied unevenly.
+`ci.yml` installs `sops` and `age` with `curl -fsSL -o ...` and then `chmod +x` or `install` (`.github/workflows/ci.yml:42-56` and `:84-94`), with no checksum or signature check. `secret-scan.yml` does the same for gitleaks (`.github/workflows/secret-scan.yml:52-60`). The README's deploy workflow downloads `sops` the same way and runs an unpinned `cargo install sopsy` ([Using sopsy in CI](../ci.md), both workflow examples). The actions in `ci.yml` are pinned by tag (`@v7`, `@v2`, `@v5`, `@stable`), not by SHA, while `release.yml` and `secret-scan.yml` do SHA-pin theirs, so the discipline exists but is applied unevenly.
 
 **Fix:** Download to a temp path and verify a pinned SHA-256 before installing. SHA-pin third-party actions. Pin `sopsy` in docs (`--version x.y.z --locked`).
 
@@ -177,7 +177,7 @@ git status --porcelain --ignored     # !! .env.encrypted
 
 ### 15. `approved_by` is derived from spoofable `$USER`; "audit trail" is oversold
 
-`resolve_approver` (`src/commands/approve.rs:165-175`) reads `$USER`/`$LOGNAME` (`src/commands/recipient/mod.rs:49-59`) and writes the result into the committed record as "Full Name (username)". Both variables are user-controlled, so the "who approved" column can name anyone. The code calls it a soft record, but the README calls it "a built-in audit trail" (`README.md:146`) and says the approval "is recorded in `.sopsy.yml` for the audit trail" (`README.md:1087`).
+`resolve_approver` (`src/commands/approve.rs:165-175`) reads `$USER`/`$LOGNAME` (`src/commands/recipient/mod.rs:49-59`) and writes the result into the committed record as "Full Name (username)". Both variables are user-controlled, so the "who approved" column can name anyone. The code calls it a soft record, but the README calls it "a built-in audit trail" ([README Features](../../README.md#features)) and says the approval "is recorded in `.sopsy.yml` for the audit trail" ([`sopsy approve`](../commands.md#sopsy-approve)).
 
 **Fix:** Label the field in output as self-reported. Point to signed commits and branch-protection review as the authoritative record, and soften the README wording.
 

@@ -1,0 +1,277 @@
+# Key stores
+
+Where each member's private key lives, how sopsy picks a store, and the portable break-glass and post-quantum keys. Back to the [README](../README.md).
+
+## How sopsy picks a key store
+
+Three settings decide where a new key goes (`init`, `join`, `recipient keygen`). Each one wins over the next:
+
+| Setting | Set by | Applies to | What it does |
+| --- | --- | --- | --- |
+| `--store <STORE>` | the command line | this run | Uses exactly that store. It must be allowed and work on this machine, or the command fails. |
+| `SOPSY_PRIVATE_KEY_STORE_PRIORITY` | your shell | you | Your own order for `--store auto`, e.g. `yubikey,enclave`. It can reorder or narrow the repository's list, never widen it. |
+| `--allow-stores` (`key_policy.allowed`) | `sopsy init`, committed in `.sopsy.yml` | everyone | Which stores members may use, **and** the default order for `auto` within each tier: hardware stores always come before software, software before plaintext. |
+
+With none of them set (`--allow-stores any`, no env var), `auto` tries `enclave, yubikey, keychain, file`.
+
+The tier rule keeps a committed list from steering members onto a weaker key: `--allow-stores file,keychain,enclave` still tries `enclave` first. Only you can rank a weaker store first, with the env var or `--store`.
+
+`auto` walks the resulting list and takes the first store that works here. Stores this machine cannot support are skipped:
+
+- **Secure Enclave:** skipped on Linux and Intel Macs. On an Apple Silicon Mac without `age-plugin-se` sopsy stops and tells you to install it (`sopsy deps`) rather than quietly falling back to a weaker store.
+- **YubiKey:** skipped unless a PIV-capable YubiKey is plugged in. With one plugged in but no `age-plugin-yubikey`, it is skipped if a store earlier in the list already works, and sopsy stops otherwise.
+- In an interactive run with several usable stores, sopsy asks, listing them in this order.
+
+For example, after `sopsy init --allow-stores yubikey,enclave`:
+
+| Machine | `auto` uses |
+| --- | --- |
+| Any Mac or Linux box with a YubiKey plugged in | `yubikey` |
+| Apple Silicon Mac, no YubiKey | `enclave` |
+| Intel Mac or Linux, no YubiKey | nothing: the command fails, since no allowed store works |
+| Any machine, with `SOPSY_PRIVATE_KEY_STORE_PRIORITY=enclave` | `enclave` (where available) |
+
+The allow list is a soft guardrail: it lives in `.sopsy.yml` like everything else sopsy records. A hand edit breaks the `.sopsy.sha` checksum, so every command refuses to run until `sopsy doctor` accepts the change. Review `.sopsy.yml` changes in pull requests. Break-glass and CI keys are portable by design and exempt from the list.
+
+## The Secure Enclave security model
+
+Each developer owns an individual key pair. On macOS Apple Silicon the private key is generated *inside* the Secure Enclave and is bound to that hardware - it cannot be read, copied, or exported by anyone or anything. Only the **public recipient** is ever shared or committed.
+
+![enclave-model](enclave-security-model.png)
+
+> [!WARNING]
+>
+> Because the private key is bound to one device, **losing that device means losing that key**. The repository stays decryptable as long as *another* recipient - a teammate or the break-glass key - can still read it. This is why a break-glass key is mandatory in `sopsy check`.
+
+### Where your identity lives
+
+When `sopsy init` or `sopsy join` generates a Secure Enclave identity, the **identity handle** (`AGE-PLUGIN-SE-1…`) is written to your per-user `sops` age keys file:
+
+| Platform       | Location                                          |
+| -------------- | ------------------------------------------------- |
+| macOS          | `~/Library/Application Support/sops/age/keys.txt` |
+| Linux / others | `${XDG_CONFIG_HOME:-~/.config}/sops/age/keys.txt` |
+
+That handle is **not** secret key material - the private key never leaves the Secure Enclave, and the handle only works on *this* device, behind Touch ID - so keeping it on disk is safe. `sops` reads this file automatically (sopsy also points at it explicitly via `SOPS_AGE_KEY_FILE`), and that is what lets `sopsy edit` and `sopsy decrypt` unlock your secrets. Override the path with `SOPSY_KEYS_FILE` if you keep identities elsewhere.
+
+> [!NOTE]
+>
+> Lose this file and you lose the *reference* to your Enclave key - re-run `sopsy join` (or `init`) to mint a fresh identity and get re-approved. The portable **break-glass** key is the repo-wide safety net.
+
+### Console session, Touch ID, and one-laptop testing
+
+Secure Enclave keys can only be **used to decrypt** from the user's *active GUI login session*. `sudo`, `su`, and SSH cannot raise the Touch ID prompt, so decryption from those contexts fails with `no identity matched any of the recipients` - often with no prompt at all. Encryption and key generation are unaffected (they never touch the private key).
+
+You are prompted for Touch ID on every operation that **decrypts** an encrypted file - `sopsy decrypt`, `sopsy edit`, and `sopsy approve` (once per encrypted file - so approve can prompt more than once). There is no time-based "remember me"; to prompt less often, decrypt once per shell with direnv and [`sopsy dotenv decrypt`](commands.md#sopsy-dotenv).
+
+This matters when simulating a **team on a single Mac** - e.g. exercising the owner → member (`join` / `approve`) flow with two accounts:
+
+- Switch with **Fast User Switching** (log the second account in at the login screen). Do **not** `sudo`/`su` into it - the Enclave won't be reachable.
+- Touch ID is enrolled **per macOS account**. The second user must add a fingerprint in *System Settings → Touch ID & Password*, or the default `any-biometry-or-passcode` policy falls back to that account's **login password**.
+- Each account has its **own** keystore and its **own** Enclave keys - an identity minted by one user cannot be unwrapped by another. That is the whole point: every member holds a private key only they can use.
+
+> [!NOTE]
+>
+> Because Enclave identities only work interactively at the console, they are useless for CI, automation, and headless/SSH use - which is exactly what the portable [break-glass key](#break-glass-keys) is for.
+
+## YubiKey keys
+
+A YubiKey keeps your private key in one of its PIV slots, so it never touches the disk. That suits machines without a Secure Enclave: Intel Macs and Linux. sopsy drives [`age-plugin-yubikey`](https://github.com/str4d/age-plugin-yubikey) to make the key, and `sops` calls the same plugin to decrypt with it. Only the public recipient (`age1yubikey1…`) is committed.
+
+```bash
+brew install age-plugin-yubikey ykman   # ykman is only needed to set a separate PUK
+sopsy doctor                            # check that the YubiKey is seen
+```
+
+```text
+# illustrative output on an Intel Mac
+Key stores
+  ℹ enclave (Secure Enclave, hardware): age-plugin-se has no Intel build (a T2 Enclave works once the plugin is built by hand)
+  ✔ yubikey (YubiKey, hardware): available
+  ✔ keychain (macOS Keychain, software): available
+  ⚠ file (plaintext key file, plaintext): available (last resort)
+  ℹ auto order (default): enclave, yubikey, keychain, file
+  ✔ auto would use: yubikey
+```
+
+```mermaid
+sequenceDiagram
+    participant U as You
+    participant S as sopsy
+    participant P as age-plugin-yubikey
+    participant Y as YubiKey
+    U->>S: sopsy init -s yubikey
+    S->>U: which YubiKey? reuse a slot or make a new one? separate PUK?
+    S->>P: generate (slot, PIN policy, touch policy)
+    P->>Y: create the key in a PIV slot (PIN, touch)
+    Y-->>P: public key
+    P-->>S: age1yubikey1… + identity handle
+    S->>S: handle → keys.txt, recipient → .sops.yaml
+    Note over U,Y: later: sopsy decrypt → sops → plugin → YubiKey (PIN once per session, touch)
+```
+
+**Forgot to plug it in?** At a terminal, sopsy asks you to insert the YubiKey and waits, instead of failing:
+
+- `sopsy init -s yubikey`, `join -s yubikey` and `recipient keygen -s yubikey` ask before making the key.
+- With `--store auto` and the YubiKey first in your order, sopsy asks you to insert it **or press `e`** to use the Secure Enclave hardware chip instead (`k` for the keychain, `f` for a key file, whichever comes next and works). Someone without their YubiKey is not stuck.
+- `sopsy decrypt`, `edit` and re-keying (`approve`, `recipient add` / `remove`) ask when every active key you have in the repository (matched by `$USER`) is on a YubiKey.
+- Before decrypting it reminds you to touch the key after the PIN, and how to cache the PIN.
+- `sopsy encrypt` never asks: it uses only public keys.
+- Unattended runs (`-y`, no terminal) and `SOPS_AGE_KEY` skip the prompt.
+
+### Set up a repository with a YubiKey
+
+The output below is illustrative; prompts are interactive menus (↑↓ moves, Space toggles, Enter confirms).
+
+```text
+$ sopsy init -A exthardware,software -s yubikey
+
+    If your YubiKey has a default factory PUK (the 'forgot PIN' special recovery PIN), would you like
+    to set it to something different than your YubiKey PIN?
+       Yes, set PUK separately.
+       No, it's ok to keep them the same, just not the factory value.
+
+  ℹ Talking to your YubiKey: enter its PIN when asked.
+  ℹ Nothing is shown while you type a PIN or PUK; the plugin prints [hidden] afterwards.
+  ℹ After entering your PIN, you must touch the YubiKey (its light blinks); nothing happens until you do.
+  ℹ > [!NOTE] To be asked for the PIN only once per session, generate your YubiKey key with `-c cached` (`--yubikey-pin-policy cached`, the default) on `sopsy init`, `join` or `recipient keygen`. The policy is fixed in the key; to change it, `sopsy recipient rotate -s yubikey -c cached` swaps in a new key.
+
+🔐 Enter PIN for YubiKey with serial 12345678 (default is 123456): [hidden]
+👆 Please touch the YubiKey
+✔ Created .sops.yaml, .sopsy.yml, .env.example and .env.encrypted
+
+$ sopsy recipient list
+NAME   USERNAME  PUBLIC KEY            STORE                BREAK-GLASS  APPROVED BY
+admin  alex      age1yubikey1qg8v…     yubikey (hardware)
+```
+
+Everything has a flag, so the same setup runs without prompts:
+
+```bash
+sopsy init -y -s yubikey --always-new-slot \
+  --yubikey-pin-policy cached --yubikey-touch-policy always
+sopsy recipient break-glass     # unattended init skips the emergency key
+```
+
+- With several YubiKeys plugged in, sopsy asks which one to use (by serial). Without a terminal it stops and asks you to unplug all but one.
+- When the YubiKey already holds age keys, sopsy offers to reuse one. `-a` / `--always-new-slot` skips the question and fills the next free slot.
+- `-A` / `--allow-stores` records the allowed stores, in order of preference, in `.sopsy.yml` (`key_policy.allowed`). Non-interactive init without the flag records hardware only (`onchip,exthardware`). `--allow-stores any` (or `all`) records no restriction. Members whose key comes from another store are refused by `join`, `recipient add` and `approve`.
+
+### Join with a YubiKey
+
+```bash
+git switch -c sopsy/add/alex
+sopsy join "Alex Example" -s yubikey      # PIN + touch, then a pending entry in .sopsy.yml
+git add .sopsy.yml .sopsy.sha && git commit -m "join: request access for Alex" && git push
+# any active member: sopsy approve "Alex Example"
+```
+
+After approval, decrypting asks for the PIN (once per session, with the default `cached` policy) and a touch:
+
+```text
+$ sopsy decrypt .env.encrypted
+🔐 Enter PIN for YubiKey with serial 12345678: [hidden]
+👆 Please touch the YubiKey
+DATABASE_URL=postgres://localhost:5432/myapp
+API_KEY=…
+```
+
+To have every member's `auto` prefer a plugged-in YubiKey over the Secure Enclave, list it first when you create the repository: `sopsy init --allow-stores yubikey,enclave`. For just yourself, set your own order: `export SOPSY_PRIVATE_KEY_STORE_PRIORITY=yubikey,enclave`.
+
+### Several keys on one YubiKey
+
+A YubiKey holds up to 20 age keys, one per PIV slot, each with its own PIN and touch policy. Which one decrypts a repository depends on which public key the repository lists, so switching keys means switching the recipient:
+
+```bash
+sopsy yubikey --list                              # every key on the YubiKey: slot, PIN and touch policy
+sopsy recipient rotate -s yubikey -c cached       # pick an existing key or make a new one; re-keys the secrets
+sopsy recipient rotate -s yubikey --yubikey-slot 3   # scripted: use the key in slot 3
+```
+
+`rotate` keeps your name, username and approval, swaps the public key in `.sopsy.yml` and `.sops.yaml`, and re-wraps every secret's data key for the new key. The old key is no longer a recipient; its line in `keys.txt` is harmless. Switching keys is all this is for: see [`recipient rotate`](commands.md#recipient-rotate) when a key was lost or stolen.
+
+### PIN, PUK and touch
+
+| Term  | What it is                                                                                                   | Factory value |
+| ----- | ------------------------------------------------------------------------------------------------------------ | ------------- |
+| PIN   | Unlocks the key for use. 6–8 characters; 3 wrong tries lock it.                                              | `123456`      |
+| PUK   | PIN Unblock Key: resets a locked PIN. 3 wrong tries lock it for good; only a PIV reset (which wipes the keys) recovers. | `12345678`    |
+| Touch | Proof that a person is present. `cached` remembers a touch for 15 seconds; that window is fixed by the YubiKey. | -             |
+
+On a YubiKey still at factory settings, `age-plugin-yubikey` makes you choose a new PIN and then sets the PUK to that same PIN. If you answer **Yes, set PUK separately**, sopsy runs `ykman piv access change-puk` and `change-pin` first, so the PUK stays a separate recovery secret. Keep the PUK in your password manager.
+
+> [!WARNING]
+>
+> A YubiKey key is bound to that YubiKey: lose the key and you lose that identity, just like a laptop's Secure Enclave. Keep a [break-glass key](#break-glass-keys) or a second recipient.
+
+## Keychain keys
+
+With no Secure Enclave and no YubiKey, the next choice is the OS keyring: the macOS login Keychain (through `security`) or the Linux Secret Service, i.e. GNOME Keyring or KWallet (through `secret-tool`). sopsy generates a regular age key with `age-keygen` and files it under the service `sopsy`, with the public key as the account name.
+
+- The secret goes in through stdin, so it never shows up in a process list, and it is never written to disk in plaintext. `keys.txt` holds only a marker line.
+- To decrypt, sopsy reads the key from the keyring and hands it to `sops` in the `SOPS_AGE_KEY` environment variable of that one child process.
+- No PIN or touch is asked: the keyring is unlocked with your login session.
+
+```text
+$ sopsy join "Alex Example" -s keychain        # illustrative output
+⚠ Using the macOS Keychain: a software key, weaker than a Secure Enclave or YubiKey.
+…
+```
+
+> [!WARNING]
+>
+> Any program running as you can read a keyring item. Use this store when no hardware store is available. `sopsy init` already records a hardware-only policy by default; pass `--allow-stores onchip,exthardware,software` (or `--allow-stores any`) only when the repository should accept software keys as well. `--allow-stores software` alone accepts only the software stores.
+
+## Plaintext key file
+
+The last resort: the age private key sits in your per-user `keys.txt` (see [Where your identity lives](#where-your-identity-lives)), readable only by you (mode `0600`). It needs no extra tools, so it works on any machine, including containers and headless servers, but anyone who can read the file can decrypt.
+
+```text
+$ sopsy init --allow-stores any -s file --no-emergency-keys        # illustrative output, on Linux
+╭──────────────────────────────────────────────────────────────╮
+│ Your private key will be a PLAINTEXT file on this machine.   │
+╰──────────────────────────────────────────────────────────────╯
+⚠   enclave not used: no Secure Enclave on this platform
+⚠   yubikey not used: no YubiKey with PIV (CCID) is plugged in
+```
+
+`auto` reaches this store only when nothing better is available. `SOPSY_PRIVATE_KEY_STORE_PRIORITY` lets you leave it out (for example `enclave,yubikey,keychain`). A repository refuses it by default (`sopsy init` records hardware only); pass `--allow-stores any`, or a list that names `file`, to allow it.
+
+## Break-glass keys
+
+A **break-glass key** is a separate emergency `age` key pair stored *offline* (for example in 1Password) and shared with only a few admins. It is your disaster-recovery path: if every developer's hardware key (a Mac's Secure Enclave or a YubiKey) is lost, the break-glass key can still decrypt and re-key the repository. It is a **portable** age key (bound to no hardware), precisely so it can survive the loss of any device. `sopsy recipient break-glass` runs the whole ceremony - generate, hand off, delete, register - in one command:
+
+```bash
+sopsy recipient break-glass -o break-glass
+#  1. generates a portable age key pair
+#  2. writes break-glass.private and break-glass.public
+#  3. prompts you to copy them into 1Password, then WAITS for ENTER
+#  4. deletes both local files and registers the key, re-keying every secret
+```
+
+> [!CAUTION]
+>
+> If you lose your Mac or YubiKey **and** have no break-glass key, every secret in the repository becomes permanently undecryptable. Set up break-glass on day one. `sopsy doctor` and `sopsy check` both nag you until you do, and sopsy refuses to remove the *sole* break-glass recipient.
+
+The same guided ceremony - generate a portable key, hand it off, wait for confirmation, delete the local copies, register and re-key - also powers [`sopsy recipient ci`](commands.md#recipient-ci), which provisions a decryption key for your CI pipeline instead of an offline vault. The two keys must never be shared: break-glass is offline/few-hands, CI is online/every-run - opposite threat models.
+
+## Post-quantum keys need sops 3.12.0
+
+Since age 1.4.0, `age-keygen` makes **post-quantum hybrid** keys (ML-KEM-768 + X25519) by default: an `age1pq1…` public key and an `AGE-SECRET-KEY-PQ-1…` private key. sops reads them from **3.12.0** on; an older sops fails to encrypt, edit or re-key a file with such a recipient.
+
+sopsy checks the installed sops before every command except `doctor` and `deps`, which report it, and `completion` (one `sops --version`, about 10 ms, no network):
+
+- **Homebrew installed sops:** sopsy offers `brew upgrade sops`. It asks at a terminal, and upgrades without asking only under `-y`/`--yes` (or `SOPSY_ASSUME_YES=1`). Without a terminal and without `-y` (a pipe, direnv, a git hook) it never upgrades. Homebrew's output goes to stderr, so the output of `sopsy decrypt` stays clean for whatever reads it.
+- **sops came from elsewhere, you decline, or there is no terminal and no `-y`:** sopsy warns on stderr and carries on. New `keychain`, `file`, break-glass and CI keys are then **classic X25519** (`age-keygen -pq=false`), which every sops reads. If the repository's `.sops.yaml` already lists a post-quantum recipient, the warning says what will fail.
+
+Every command that generates a `keychain`, `file`, break-glass or CI key takes `--pq` / `--no-pq`:
+
+| Flags | Key |
+| --- | --- |
+| neither | Post-quantum when sops reads it (3.12.0+) and age makes it (1.3.0+); classic X25519 otherwise, with a warning naming the tool to upgrade. |
+| `--pq` | Post-quantum, or an error naming what to upgrade. |
+| `--no-pq` | Classic X25519, which every sops reads: for a team whose members cannot upgrade sops yet. |
+
+**Existing repositories keep working.** Classic and post-quantum recipients mix freely in one `.sops.yaml`: sops wraps the data key for each, so a classic key still decrypts after a post-quantum member is approved. Nothing is migrated; rotate a key to post-quantum with `sopsy recipient rotate` when you choose to.
+
+`sopsy doctor` reports whether your sops reads post-quantum keys, and `sopsy deps` offers to upgrade it. `sopsy deps --check` fails on an old sops only in a repository whose `.sops.yaml` already lists a post-quantum recipient; elsewhere it warns, because an old sops still reads classic keys. Hardware keys (`enclave`, `yubikey`) are unaffected: their plugins make their own key types. `--pq` together with `--store enclave` or `--store yubikey` is refused; when sopsy picks a hardware store itself, `--pq` only applies to the portable keys (`init`'s break-glass key).

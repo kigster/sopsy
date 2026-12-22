@@ -2,7 +2,7 @@
 
 ## Secrets Management Guide (Repository Owner)
 
-This guide is for the **owner** of a sopsy-managed repository: the first person to run `sopsy init`. You bootstrap the repo, create the break-glass key, and approve the members who join. For the member's day-to-day perspective, see the [Member guide](guide-member.md); for the full command reference, the [README](../README.md).
+This guide is for the **owner** of a sopsy-managed repository: the first person to run `sopsy init`. You bootstrap the repo, create the break-glass key, and approve the members who join. For the member's day-to-day perspective, see the [Member guide](guide-member.md); for the full command reference, [commands.md](commands.md).
 
 > [!NOTE]
 >
@@ -203,7 +203,7 @@ ______________________________________________________________________
 
 ## Enforcing hygiene in CI
 
-Run `sopsy check` in CI and as a pre-commit hook. It validates nine invariants (`.env` not tracked, `.env` ignored, `.sops.yaml` valid, every encrypted file covered and genuinely encrypted, no plaintext secrets tracked, break-glass present, no plaintext `.bak` backups tracked, no encrypted file a symlink) and exits non-zero on any failure — **without needing any private key**. See the [CI gate diagram and YAML example in the README](../README.md#using-sopsy-in-ci).
+Run `sopsy check` in CI and as a pre-commit hook. It validates nine invariants (`.env` not tracked, `.env` ignored, `.sops.yaml` valid, every encrypted file covered and genuinely encrypted, no plaintext secrets tracked, break-glass present, no plaintext `.bak` backups tracked, no encrypted file a symlink) and exits non-zero on any failure — **without needing any private key**. See the [CI gate diagram](commands.md#sopsy-check) and the [CI guide with a YAML example](ci.md).
 
 When CI must also *decrypt* (deploys, integration tests), mint it a dedicated portable key with `sopsy recipient ci`. It runs the same ceremony as break-glass, except you store the private half as a CI secret named `SOPS_AGE_KEY` (the variable `sops` reads identities from) before the local files are deleted and the key is registered as a recipient.
 
