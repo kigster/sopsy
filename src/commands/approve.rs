@@ -274,8 +274,9 @@ fn check_freshness(
                     return Ok(false);
                 }
                 return Err(Error::Validation(format!(
-                    "`{name}`'s request is older than the allowed window ({}); ask them to re-run \
-                     `sopsy join`, or pass --allow-expired to approve anyway",
+                    "`{name}`'s request is older than the allowed window ({}); drop the request with \
+                     `sopsy recipient remove {name:?}` and ask them to run `sopsy join` again, \
+                     or pass --allow-expired to approve anyway",
                     crate::ui::duration(ttl)
                 )));
             }

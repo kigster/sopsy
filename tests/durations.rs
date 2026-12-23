@@ -48,5 +48,10 @@ fn approve_says_how_old_a_request_is() {
     ));
     let run = sopsy(directory.path(), &["approve", "grace"]).failure();
     let run = run.stderr(predicate::str::contains("the allowed window (3 days);"));
+    // `join` refuses a name that is still on file.
+    let run = run.stderr(predicate::str::contains(
+        "drop the request with `sopsy recipient remove \"grace\"` and ask them to run \
+         `sopsy join` again, or pass --allow-expired",
+    ));
     run.stdout(predicate::str::is_match(r"`grace` requested \d+ years ").unwrap());
 }
