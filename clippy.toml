@@ -1,0 +1,12 @@
+# A test that changes these and then panics breaks every test after it (#110).
+[[disallowed-methods]]
+path = "std::env::set_var"
+reason = "use EnvGuard (src/test_support.rs) or CwdEnvGuard (tests/support/cwd_env.rs), which restore it"
+
+[[disallowed-methods]]
+path = "std::env::remove_var"
+reason = "use EnvGuard (src/test_support.rs) or CwdEnvGuard (tests/support/cwd_env.rs), which restore it"
+
+[[disallowed-methods]]
+path = "std::env::set_current_dir"
+reason = "use EnvGuard (src/test_support.rs) or CwdEnvGuard (tests/support/cwd_env.rs), which restore it"
