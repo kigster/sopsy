@@ -10,7 +10,7 @@ Decided 2026-12-20, for release 2.3.0.
 
 ## Post-quantum is the default; `--pq` / `--no-pq` choose
 
-- Every command that generates a `keychain`, `file`, break-glass or CI key takes `--pq` / `--no-pq` (`cli::PostQuantumArgs`, flattened into `StoreArgs` and the ceremony arguments). The last one given wins.
+- Every command that generates a `keychain`, break-glass or CI key takes `--pq` / `--no-pq` (`cli::PostQuantumArgs`, flattened into `StoreArgs` and the ceremony arguments). The last one given wins.
 - Neither flag (`age::KeyType::PreferPostQuantum`): post-quantum when sops reads it and age makes it, classic otherwise.
 - `--pq` (`KeyType::PostQuantum`): post-quantum or an error naming what to upgrade (sops or age), never a silent downgrade. Refused together with `--store enclave`, which makes its own key type, and with `--store yubikey` on a plugin older than 0.6.0. When sopsy picks such a store itself, `--pq` is a note for that key and still governs the portable ones, so `sopsy init --pq` on a Secure Enclave Mac makes a post-quantum break-glass key.
 - `--no-pq` (`KeyType::Classic`): classic X25519 for a team that cannot upgrade sops yet.

@@ -15,8 +15,8 @@ Decided 2026-11-03, PR #25.
 
 1. `--store <STORE>` on the command line (still checked against the allow list).
 2. `SOPSY_PRIVATE_KEY_STORE_PRIORITY`, a per-developer override. It is filtered by the allow list, so it can reorder or narrow it, never widen it.
-3. The repository's `key_policy.allowed`, in the order given to `init` **within each tier**: hardware stores always come before software, software before plaintext. Added after the security review: a committed list must not steer members onto a weaker store while a stronger one is allowed.
-4. Without a restriction: `enclave, yubikey, keychain, file`.
+3. The repository's `key_policy.allowed`, in the order given to `init` **within each tier**: hardware stores always come before software. Added after the security review: a committed list must not steer members onto a weaker store while a stronger one is allowed.
+4. Without a restriction: `enclave, yubikey, keychain`.
 
 Stores the machine cannot support (no Enclave on Linux, no YubiKey plugged in) are skipped at run time; the committed list is never rewritten per machine.
 
@@ -24,6 +24,22 @@ Stores the machine cannot support (no Enclave on Linux, no YubiKey plugged in) a
 - A Mac without the plugin stops and asks for it only where Homebrew can install it. Intel Macs, and Apple Silicon before macOS 26, move on to the next store.
 
 Rejected: a special rule that a plugged-in YubiKey always wins. It would silently override the order the admin chose; listing `yubikey` first expresses the same intent explicitly.
+
+## No plaintext member keys
+
+Decided 2026-12-23, issue #109. The owner's rule: "The only plaintext keys ever created should be the 'break-glass' keys."
+
+- There is no `file` store. A member's key lives in a store that keeps it off the disk in plaintext; the `software` group is `keychain`.
+- `keystore::store_identity` writes only `AGE-PLUGIN-…` handles and refuses secret key material, so no later change can bring plaintext member keys back by accident.
+- Asking for `file` is an error that names the other stores, not an unknown value.
+- **Nobody is locked out.** A secret an older sopsy left in `keys.txt` keeps decrypting. `sopsy doctor` warns about it by path and line, never printing it.
+- **`.sopsy.yml` files that name `file` keep loading**, with a warning from the commands that manage members and from `doctor`:
+  - In a list with other stores, `file` is ignored. The others are neither widened nor narrowed.
+  - A list of only `file` allows no store. It is not an empty list, which would mean no restriction: join, add, approve, keygen and rotate refuse until the owner names another store. Decrypting, editing and break-glass keys are unaffected.
+  - A member's `store: file` is kept as recorded, so it stays visible who has a plaintext key.
+  - A pending request with `store: file` is not approved. It grants nothing yet, so the member joins again.
+- **Migration is `sopsy recipient rotate`**, not a new command. It never edits or deletes the old secret, because other repositories and unmerged branches may need it. It says where the secret is and when removing it is safe.
+- **A machine where no store works gets an error before a key is made**, with each store's reason. Headless Linux has no member key store until the 1Password store (#108).
 
 ## `init` flag help
 
