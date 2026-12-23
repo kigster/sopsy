@@ -7,7 +7,8 @@ implementation_suggestions:
   - "Cache the unwrapped sops data key, not the decrypted file: key the cache by SHA-256 of the file's encrypted age stanza (`sops.age[].enc`). Every worktree of a repo holds the same `.env.encrypted`, so one touch covers all of them"
   - "sopsy itself serves the sops keyservice gRPC protocol to the one sops process it starts, on a private socket, so sops asks sopsy to unwrap the data key and no sops decryption is reimplemented. sops reads the key service settings only from the current subcommand's flags, so pass `SOPS_ENABLE_LOCAL_KEYSERVICE=false` and `SOPS_KEYSERVICE=unix://…` in its environment, which work for every subcommand"
   - "On a cache miss, sopsy runs `age -d` on the wrapped data key in the user's own terminal, and age starts the plugin as it does today, so PIN questions and touch reminders appear where the user is. The plugins stay separate, unmodified executables. unlockd never starts a plugin and never sees an identity"
-  - "Hold the daily session key only in agent memory (mlock where available, zeroize on drop); persist nothing by default"
+  - "Encrypt each cached data key with XChaCha20-Poly1305 under its own key: HKDF-SHA-256 over a random 32-byte session key and the file's wrapped data key. Find entries by a separate hash of the wrapped data key, with a different HKDF label, so the lookup value never helps to decrypt. Use a maintained crate, not our own cryptography"
+  - "Hold the session key only in unlockd's memory, locked against swapping where the system allows it and wiped on drop; persist nothing"
   - "Derive the key that protects any persisted state from the user's agent password with Argon2id; generate the session key itself from the OS CSPRNG"
   - "Use YAML for every config layer, with the same schema at every layer"
   - "Nice to have: a basic status page showing the session, its expiry and the cached entries, with actions to clear one entry, clear all, restart the agent, or shut it down. Access follows 'Opening the status page' below"
@@ -17,6 +18,8 @@ implementation_suggestions:
 implementation_requirements:
   - "The agent is opt-in. With no agent running, or with `SOPSY_AGENT=off`, every command behaves exactly as it does today"
   - "unlockd is only a cache: it stores, returns and forgets data keys. It never receives a private key, an identity, a PIN or a decrypted value, and it starts no other program"
+  - "unlockd keeps every cached data key encrypted in its memory, with software encryption that has nothing to do with the Secure Enclave, the YubiKey or age. A copy of its memory alone must not be enough to recover a data key: decrypting an entry also needs the wrapped data key, which the caller sends with each request and unlockd never stores"
+  - "A data key exists unencrypted in unlockd only while it answers a request, and is wiped right after. Core dumps are disabled and other processes may not attach to it, as far as the system allows"
   - "sopsy leaves the agent out, and runs sops as today, when the user has set SOPS_AGE_KEY, SOPS_AGE_KEY_FILE, SOPS_AGE_KEY_CMD or SOPSY_KEYS_FILE, or when the file has a recipient that is not an age key. A break-glass recovery must never depend on the agent"
   - "A command never hangs on the agent: sopsy contacts it with a short timeout and carries on without it when it does not answer. sops itself sets no deadline for a key service"
   - "No plaintext secret, sops data key, private key or session key is ever written to disk unencrypted, logged, placed in argv, or put in an environment variable of any process other than the one the user asked to run"
@@ -104,7 +107,7 @@ sequenceDiagram
 - The plugin still starts, decrypts once and exits, and no plugin has to change. `age-plugin-se` has no cache and starts fresh each time. macOS's Touch ID reuse window (`touchIDAuthenticationAllowableReuseDuration`, five minutes at most) covers a recent unlock of the Mac, not a touch given to another process, so it does not replace the agent.
 - Each encrypted file has its own data key, so each needs its own first touch. Worktrees that hold the same encrypted file share one entry, found by the SHA-256 of the wrapped data key.
 - Editing a file or changing a value keeps its entry. `updatekeys` (a member joins or leaves) and `rotate-data-key` wrap the key again for everyone, so the next decrypt would ask again. sopsy serves that `Encrypt` too, so it can store the new entry at once and save the touch.
-- Reading unlockd's memory yields the data keys of recently opened files, never a private key. That holds for keychain and 1Password keys too: sopsy uses the private key for the one unwrap, passes it only through stdin, and does not store it.
+- unlockd holds data keys of recently opened files, encrypted, and never a private key. That holds for keychain and 1Password keys too: sopsy uses the private key for the one unwrap, passes it only through stdin, and does not store it.
 
 | State | What the next decrypt does |
 | --- | --- |
@@ -114,6 +117,20 @@ sequenceDiagram
 | After `sopsy agent lock`, no agent password | asks for the hardware once, then stores the data key |
 | After `sopsy agent lock` or 24 hours, with an agent password (stage 3) | asks for the login, then the hardware |
 | The same, without a terminal | never waits for a login: asks for the hardware, and stores nothing |
+
+### Encrypted in memory too
+
+unlockd never keeps a data key in the clear. Each entry is encrypted with a key made from two halves:
+
+| Half | Where it is |
+| --- | --- |
+| a random session key, made when unlockd starts and replaced by `sopsy agent lock` | only in unlockd's memory |
+| the wrapped data key from the encrypted file | only in the file; sopsy sends it with each request, and unlockd uses it and forgets it |
+
+- None of this involves the Secure Enclave or a YubiKey, so using a cached entry never asks for a gesture.
+- Encrypting under the session key alone would add little, because the key would sit in the same memory as the entries. With the second half, a memory dump, a swapped page or a crash report is useless without the encrypted files it belongs to.
+- `sopsy agent lock` wipes the session key first. Every entry is unreadable from that moment, even one that was not yet erased.
+- It does not stop a program that runs as the user: that program can read the encrypted file and ask unlockd like sopsy does. It also does not stop someone who has both a memory dump and the repository. The threat model says so.
 
 ### The service has a neutral name
 
@@ -354,4 +371,5 @@ So every worktree without a `.env` triggers a hardware prompt on every `cd`. Two
 - A test shows that a fake `launchctl` or `systemctl` is never called on ENTER, `-y`, `SOPSY_ASSUME_YES`, without a terminal, or because of anything in a config file
 - An integration test installs the service with a fake `launchctl` or `systemctl`, and finds no `sopsy` in the generated plist, unit, socket path or process name
 - An integration test connects to the socket as a different peer (or with a forged peer check) and is refused
+- A test takes everything unlockd holds for a cached file, the session key included, and shows that the data key can be recovered only together with the wrapped data key
 - An integration test asserts that no file under `$HOME` or the repository contains the data key or the session key after a full decrypt → lock cycle
