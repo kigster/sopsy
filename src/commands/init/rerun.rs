@@ -49,7 +49,7 @@ pub(super) fn run(ui: &Ui, args: &InitArgs, root: &Path, existing: &Config) -> R
         emergency_key_type(ui, args)?
     };
     if emergency_key_type.is_some() {
-        super::require_key_to_register(root, &config, false)?;
+        super::require_key_to_register(root, &config, keeps_rules, false)?;
     }
 
     if keeps_rules {

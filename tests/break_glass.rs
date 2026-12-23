@@ -390,3 +390,51 @@ fn init_without_an_emergency_key_needs_no_private_key() {
     let mut terminal = Terminal::start(sopsy);
     assert!(terminal.finish().success(), "{}", terminal.output);
 }
+
+/// Rules that list a key no keys file holds are left to `sops`, as the re-key
+/// itself does.
+#[test]
+fn init_leaves_rules_with_another_kind_of_key_to_sops() {
+    // A first `init`, and one in a repository that has members.
+    for has_members in [false, true] {
+        let machine = if has_members {
+            repository()
+        } else {
+            uninitialized()
+        };
+        std::fs::write(
+            machine.path("repo/.sops.yaml"),
+            "creation_rules:\n  - path_regex: \\.encrypted$\n    age: age1qmine\n    pgp: ABCD\n",
+        )
+        .unwrap();
+        let _ = std::fs::remove_file(machine.path("repo/.env.encrypted"));
+        std::fs::remove_file(machine.path("keys.txt")).unwrap();
+        let mut sopsy = machine.at_a_terminal(&INIT);
+        sopsy.env("SOPSY_ASSUME_YES", "1");
+        let mut terminal = Terminal::start(sopsy);
+        assert!(terminal.finish().success(), "{}", terminal.output);
+        assert!(is_registered(&machine), "{has_members}");
+    }
+}
+
+/// The rules are kept, and encrypt to age keys alone.
+#[test]
+fn init_stops_before_writing_when_the_kept_rules_list_age_keys_only() {
+    for has_members in [false, true] {
+        let machine = if has_members {
+            repository()
+        } else {
+            uninitialized()
+        };
+        machine.repository_lists("age1qmine");
+        std::fs::remove_file(machine.path("repo/.env.encrypted")).unwrap();
+        std::fs::remove_file(machine.path("keys.txt")).unwrap();
+        let before = machine.repository_files();
+        let mut sopsy = machine.at_a_terminal(&INIT);
+        sopsy.env("SOPSY_ASSUME_YES", "1");
+        let mut terminal = Terminal::start(sopsy);
+        terminal.expect("which does not exist");
+        assert!(!terminal.finish().success());
+        assert_eq!(machine.repository_files(), before, "{has_members}");
+    }
+}

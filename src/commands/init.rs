@@ -21,7 +21,7 @@ use crate::config::KeyPolicy;
 use crate::config::{CHECKSUM_FILE_NAME, CONFIG_FILE_NAME, Config, Recipient};
 use crate::error::{Error, Result};
 use crate::hardware::{self, Availability, Store, StoreKind};
-use crate::sops::{self, FileType};
+use crate::sops::{self, CreationRules, FileType};
 use crate::ui::{Ui, printable};
 use crate::{git, keystore};
 
@@ -110,7 +110,7 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     key_tools::require_encrypting_tools(ui, &recipient.public_key)?;
     refuse_pending_member(&config, &recipient)?;
     if emergency_key_type.is_some() {
-        require_key_to_register(&root, &config, args.overwrite)?;
+        require_key_to_register(&root, &config, keeps_sops_yaml, args.overwrite)?;
     }
     if let Existing::Config(previous) = &existing {
         recipient = with_unknown_settings_of(&recipient, previous);
@@ -268,14 +268,27 @@ fn emergency_key_type(ui: &Ui, args: &InitArgs) -> Result<Option<KeyType>> {
 }
 
 /// The emergency key is registered by re-keying, which takes a private key. A
-/// `SOPSY_KEYS_FILE` that supplies none stops `init` here, before it writes.
-fn require_key_to_register(root: &Path, config: &Config, overwrite: bool) -> Result<()> {
-    if overwrite || !root.join(".env.encrypted").exists() {
-        // `init` will encrypt to age keys alone, which only a keys file opens.
+/// `SOPSY_KEYS_FILE` that supplies none stops `init` here, before it writes,
+/// unless `sops` can open every file without a keys file.
+fn require_key_to_register(
+    root: &Path,
+    config: &Config,
+    keeps_rules: bool,
+    overwrite: bool,
+) -> Result<()> {
+    let keeps_env = !overwrite && root.join(".env.encrypted").exists();
+    if !keeps_env && !(keeps_rules && opens_new_env_without_a_keys_file(root)?) {
         return keystore::ensure_named_keys();
     }
     let files = recipient::discover_encrypted_files(root, &config.encrypted_globs).files;
     keystore::ensure_named_keys_open(files.iter().map(PathBuf::as_path))
+}
+
+/// Whether the kept rules encrypt `.env.encrypted`, which `init` is about to
+/// make, to a key that no keys file holds.
+fn opens_new_env_without_a_keys_file(root: &Path) -> Result<bool> {
+    let rules = CreationRules::load(root)?;
+    Ok(rules.is_some_and(|rules| rules.opens_without_a_keys_file(".env.encrypted")))
 }
 
 /// Create `.env.example` unless there is one.
