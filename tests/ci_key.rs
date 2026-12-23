@@ -280,6 +280,22 @@ fn an_interrupted_run_clears_the_screen_and_registers_nothing() {
     assert!(files_with_the_key(&machine.path("")).is_empty());
 }
 
+/// A `git pull` in another window brings a member.
+#[test]
+fn members_that_arrive_during_the_wait_are_kept() {
+    let machine = repository();
+    let members = machine.path("repo/.sopsy.yml");
+    let mut terminal = showing(&machine, "ci");
+    let mut text = std::fs::read_to_string(&members).unwrap();
+    text.push_str("- name: grace\n  public_key: age1qgrace\n");
+    std::fs::write(&members, text).unwrap();
+    terminal.send("stored\r").expect("`ci` added");
+    assert!(terminal.finish().success(), "{}", terminal.output);
+    assert!(is_registered(&machine));
+    let text = std::fs::read_to_string(&members).unwrap();
+    assert!(text.contains("age1qgrace"), "{text}");
+}
+
 /// What was typed while sopsy was still making the key answers nothing.
 #[test]
 fn an_answer_typed_before_the_key_is_shown_does_not_count() {

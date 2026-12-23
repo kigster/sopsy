@@ -135,11 +135,7 @@ impl Registration {
         if name.is_empty() {
             return Err(Error::Validation("recipient name must not be empty".into()));
         }
-        if config.recipient(&name).is_some() {
-            return Err(Error::Validation(format!(
-                "a recipient named `{name}` already exists"
-            )));
-        }
+        refuse_taken(&config, &name)?;
 
         // Refuse a re-key through a symlink before any key is generated.
         if !no_updatekeys {
@@ -171,6 +167,11 @@ impl Registration {
                 unchanged: true,
             }
         })?;
+        // The operator took their time: a `git pull` may have brought a member.
+        self.config = self.reload().map_err(|error| NotRegistered {
+            error,
+            unchanged: true,
+        })?;
         let rekeyed = self.record(ui, public_key).and_then(|()| {
             run_updatekeys(ui, &self.repo, self.no_updatekeys, Fallback::Warn).map_err(|err| {
                 if Interrupts::seen() {
@@ -191,6 +192,13 @@ impl Registration {
         }
         ui.success(format!("{label} recipient `{}` added", self.name));
         Ok(())
+    }
+
+    /// The members as they are now, with the name still free.
+    fn reload(&self) -> Result<Config> {
+        let config = load_config(&self.repo)?;
+        refuse_taken(&config, &self.name)?;
+        Ok(config)
     }
 
     /// The repository it is for.
@@ -222,6 +230,15 @@ impl Registration {
         }
         Ok(())
     }
+}
+
+fn refuse_taken(config: &Config, name: &str) -> Result<()> {
+    if config.recipient(name).is_some() {
+        return Err(Error::Validation(format!(
+            "a recipient named `{name}` already exists"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(all(test, unix))]
