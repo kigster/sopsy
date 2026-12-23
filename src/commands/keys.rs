@@ -55,6 +55,8 @@ pub(crate) fn generate(
         yubikey::check_forwarded_key_type(key_type, extra_args)?;
     }
     warn_if_weak(ui, store, key.store.store().is_none(), allowed);
+    // Before a key is made, or it would exist with nowhere to save its handle.
+    crate::real_home_guard::refuse_write(&crate::keystore::keys_file())?;
 
     let mut yubikey_opts = yubikey::GenerateOptions::new(format!("sopsy-{label}"));
     yubikey_opts.serial = key.yubikey_serial;
@@ -966,7 +968,9 @@ esac"
             ),
             None => dir.join("no-ykman").to_string_lossy().into_owned(),
         };
+        let keys_file = dir.join("keys.txt").to_string_lossy().into_owned();
         Env::set(&[
+            (crate::keystore::KEYS_FILE_ENV, &keys_file),
             (yubikey::USB_LIST_BIN_ENV, &usb),
             ("SOPSY_AGE_PLUGIN_YUBIKEY_BIN", &plugin),
             (yubikey::YKMAN_BIN_ENV, &ykman),
