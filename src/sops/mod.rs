@@ -40,6 +40,7 @@ pub use pq::{
     lists_post_quantum_recipient, outdated_for_post_quantum, post_quantum_support, read_repo_file,
     version_supports_post_quantum,
 };
+pub(crate) use pq::{ask_again_for_key, reads_new_key};
 pub use probe::{Ciphertext, probe_ciphertext};
 pub use status::ensure_encrypted;
 

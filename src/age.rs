@@ -112,7 +112,7 @@ pub fn generate_keypair() -> Result<AgeKeypair> {
 /// Generate a `key_type` pair the installed sops can use.
 ///
 /// `sops_reads_post_quantum` is whether sops reads post-quantum keys
-/// (3.12.0+, see `sops::installed_supports_post_quantum`):
+/// (3.12.0+, see `sops::reads_new_key`):
 ///
 /// - [`KeyType::Classic`], or [`KeyType::PreferPostQuantum`] with an older
 ///   sops: a classic X25519 pair.

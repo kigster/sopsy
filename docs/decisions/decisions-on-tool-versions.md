@@ -99,7 +99,9 @@ sops on this machine would fail half way, so these stop first, and name the miss
 - The prompt names the tool, its version, the version needed, why, and the exact command. For Cargo it adds that compiling can take minutes.
 - Notices and the package manager's output go to stderr, so the stdout of `sopsy decrypt` stays clean.
 - A version that cannot be read is a warning and never leads to an upgrade.
-- Every `--version` run goes through `tool_version::printed`, which turns off the online check of `sops --version` and waits at most 10 seconds. A tool that does not answer has an unreadable version, and is not asked again in the same run, unless an upgrade replaced it.
+- Every `--version` run goes through `tool_version::printed`, which turns off the online check of `sops --version` and waits at most 10 seconds. A tool that does not answer has an unreadable version, and is not asked again in the same run, unless an upgrade replaced it or a key depends on it.
+- After 2 seconds of waiting, one line on stderr says which tool sopsy waits for, only at a terminal.
+- **Silence never picks the type of a key.** Before a new `keychain`, break-glass, CI or YubiKey key, a `sops` or `age-plugin-yubikey` that did not answer is asked once more, since macOS can take long to check a new executable the first time. If it is still silent, no key is made and the error says to try again (`tool_version::ask_again_for_key`). `--no-pq` skips the question to sops, since any sops reads a classic key.
 
 ## Tests never reach a real installer, nor wait 10 seconds
 

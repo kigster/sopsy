@@ -39,7 +39,7 @@ Decided 2026-12-20, for release 2.3.0.
 - `preflight::run` compares `sops --version` (with `SOPS_DISABLE_VERSION_CHECK=1`: about 10 ms, no network) with 3.12.0 before dispatch (`sops::post_quantum_support`).
 - Skipped for `doctor` and `deps` (they report it) and `completion` (its stdout is a script to source).
 - A missing sops is not reported there; the command that needs it fails as before. New keys stay post-quantum, since `sopsy deps` installs a current sops.
-- A sops whose version cannot be read gets a warning, and new keys are classic: sopsy cannot tell whether it reads post-quantum keys.
+- A sops whose version cannot be read gets a warning, and new keys are classic: sopsy cannot tell whether it reads post-quantum keys. One that does not answer in time is asked again, and then no key is made: see [decisions on outdated tools](decisions-on-tool-versions.md#consent).
 
 ## An outdated sops is upgraded with consent
 

@@ -11,7 +11,8 @@
 use std::path::Path;
 
 use super::{SOPS_CONFIG_FILE, version};
-use crate::error::Result;
+use crate::age::KeyType;
+use crate::error::{Error, Result};
 
 /// The first sops release that reads post-quantum age recipients.
 pub const POST_QUANTUM_SINCE: (u32, u32, u32) = (3, 12, 0);
@@ -35,7 +36,8 @@ pub enum Support {
     /// No sops on `PATH`. `sopsy deps` installs a current one, so new keys
     /// stay post-quantum; the command that needs sops reports it missing.
     Missing,
-    /// sops is there, but `sops --version` failed or printed no version.
+    /// sops is there, but `sops --version` failed, printed no version or did
+    /// not answer in time.
     Unreadable(String),
 }
 
@@ -70,6 +72,36 @@ pub fn outdated_for_post_quantum() -> Option<(u32, u32, u32)> {
 /// Whether new keys may be post-quantum (see [`Support::allows_post_quantum`]).
 pub fn installed_supports_post_quantum() -> bool {
     post_quantum_support().allows_post_quantum()
+}
+
+/// Before a portable key that may be post-quantum is made: ask a sops that did
+/// not answer in time once more (see [`crate::tool_version::ask_again_for_key`]).
+pub(crate) fn ask_again_for_key() -> Result<bool> {
+    crate::tool_version::ask_again_for_key(
+        super::SOPS_BIN,
+        &super::sops_bin(),
+        "try again, or pass --no-pq for a classic key",
+    )
+}
+
+/// Whether sops reads a new portable key of the type `wanted`, asked when the key
+/// is made: a sops that falls silent only now is an error too. A classic key does
+/// not depend on it.
+pub(crate) fn reads_new_key(wanted: KeyType) -> Result<bool> {
+    if wanted == KeyType::Classic {
+        return Ok(false);
+    }
+    ask_again_for_key()?;
+    if super::resolved_path().is_none() {
+        return Ok(Support::Missing.allows_post_quantum());
+    }
+    match version() {
+        Ok(found) => Ok(version_supports_post_quantum(found)),
+        Err(silence @ Error::NoAnswer { .. }) => Err(Error::Validation(format!(
+            "{silence}. No key was made; try again"
+        ))),
+        Err(_) => Ok(false),
+    }
 }
 
 /// Whether `<repo>/.sops.yaml` lists a post-quantum recipient (a plain text

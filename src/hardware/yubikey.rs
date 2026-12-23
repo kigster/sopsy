@@ -268,8 +268,10 @@ pub fn version() -> Result<(u32, u32, u32)> {
 }
 
 /// Whether the installed plugin makes tag recipients, post-quantum ones
-/// included ([`TAG_RECIPIENTS_SINCE`]).
+/// included ([`TAG_RECIPIENTS_SINCE`]). It decides the type of a new key, so a
+/// plugin that did not answer in time is asked once more.
 pub fn makes_tag_recipients() -> Result<bool> {
+    crate::tool_version::ask_again_for_key(PLUGIN_BIN, &plugin_bin(), "try again")?;
     Ok(version()? >= TAG_RECIPIENTS_SINCE)
 }
 

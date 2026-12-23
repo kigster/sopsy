@@ -522,7 +522,7 @@ pub fn generate(
             age::ensure_available()?;
             let pair = age::generate_keypair_for(
                 options.key_type,
-                crate::sops::installed_supports_post_quantum(),
+                crate::sops::reads_new_key(options.key_type)?,
             )?;
             let secret = pair
                 .identity

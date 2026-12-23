@@ -17,7 +17,14 @@ use crate::ui::{Ui, stderr};
 /// The key type to ask `age-keygen` for. Offers to upgrade an age that makes
 /// no post-quantum keys; without the upgrade, a key that need not be
 /// post-quantum is classic. `--pq` stays as asked, and generation refuses it.
+///
+/// A sops that is silent even when asked again is an error, not a reason for a
+/// classic key.
 pub(crate) fn portable_key_type(ui: &Ui, wanted: KeyType) -> Result<KeyType> {
+    if wanted != KeyType::Classic && sops::ask_again_for_key()? {
+        // The startup check could not tell that it is too old.
+        crate::preflight::check_sops(ui)?;
+    }
     if wanted == KeyType::Classic
         || crate::age::resolved_path().is_none()
         || !sops::installed_supports_post_quantum()
@@ -81,8 +88,11 @@ pub(crate) fn check_yubikey_key(
             }
             Ok(())
         }
-        // Generation itself refuses a plugin that is missing or tells no
-        // version, before it uses a slot.
+        // It may answer now, and then its keys need the helper too.
+        Status::Unreadable(_) if yubikey::makes_tag_recipients()? => {
+            require_helper(ui, &needed, next)
+        }
+        // Generation itself refuses a missing plugin, before it uses a slot.
         _ => Ok(()),
     }
 }

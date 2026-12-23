@@ -34,6 +34,16 @@ pub enum Error {
         message: String,
     },
 
+    /// A tool did not tell its version in time. That says nothing about the
+    /// version, and the next try may work.
+    #[error("`{tool} --version` did not answer within {seconds} seconds")]
+    NoAnswer {
+        /// The tool that was asked.
+        tool: String,
+        /// How long sopsy waited.
+        seconds: u64,
+    },
+
     /// An interactive prompt was requested while running in non-interactive
     /// mode. The caller should supply the corresponding command-line flag.
     #[error(
