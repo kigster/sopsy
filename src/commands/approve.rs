@@ -104,6 +104,12 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
         ));
     }
 
+    // Refuse a re-key sops would fail, before any file changes.
+    if !args.no_updatekeys {
+        let added: Vec<&str> = approved.iter().map(|m| m.public_key.as_str()).collect();
+        crate::commands::key_tools::require_rekeying_tools(ui, &repo, &added, None)?;
+    }
+
     // Snapshot once, mark every approved member active, add their keys, re-key once.
     let snapshot = ConfigSnapshot::capture(&repo, &sops_config)?;
     let approved_names: Vec<String> = approved.iter().map(|m| m.name.clone()).collect();

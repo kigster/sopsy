@@ -170,6 +170,7 @@ fn portable_key_ceremony(
     // Refuse a re-key through a symlink before any key is generated.
     if !no_updatekeys {
         preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::Warn)?;
+        require_rekeying_tools(ui, &repo, &[], None)?;
     }
 
     // This flow blocks on an interactive confirmation. Fail fast — before any

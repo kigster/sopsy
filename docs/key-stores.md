@@ -331,7 +331,7 @@ sopsy keeps working with older tools. It checks a version only when the key at h
 | --- | --- | --- | --- |
 | `sops` | `age1pq1…` keys | 3.12.0 | new keys are classic X25519 |
 | `age` | making `age1pq1…` keys | 1.3.0 | new keys are classic X25519 |
-| `age-plugin-tag`, `age-plugin-tagpq` | encrypting to `age1tag1…` and `age1tagpq1…` keys | on `PATH`; age 1.4.0 ships both | `age-plugin-yubikey` 0.6.0 makes no other key, so sopsy stops before using a slot |
+| `age-plugin-tag`, `age-plugin-tagpq` | encrypting to `age1tag1…` and `age1tagpq1…` keys | on `PATH`; age 1.4.0 ships both | `init`, `approve`, `recipient add` and other re-keying commands stop before using a YubiKey slot or changing a file; `join` and `recipient keygen` only warn |
 | `age-plugin-yubikey` | making and using `age1tag1…` and `age1tagpq1…` keys | 0.6.0 | 0.5.x makes an `age1yubikey1…` key |
 
 - **It upgrades the copy on `PATH` the way it was installed:** `brew upgrade` for Homebrew's, `cargo install --locked` for one Cargo built, which compiles from source and can take minutes. For any other copy it names the path and the version you need.

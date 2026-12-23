@@ -18,6 +18,7 @@ use owo_colors::OwoColorize;
 use serde_yaml_ng::Value;
 
 use crate::cli::{RecipientAddArgs, RecipientCommand, RecipientKeygenArgs, RecipientRemoveArgs};
+use crate::commands::key_tools::require_rekeying_tools;
 use crate::commands::{file_key, keys};
 use crate::config::{CONFIG_FILE_NAME, Config, MemberState, Recipient};
 use crate::error::{Error, Result};
@@ -206,6 +207,7 @@ fn add(ui: &Ui, args: &RecipientAddArgs) -> Result<()> {
     // Refuse a re-key through a symlink before changing anything.
     if !args.no_updatekeys {
         preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::Warn)?;
+        require_rekeying_tools(ui, &repo, &[&public_key], None)?;
     }
 
     // Snapshot the config files so a failed re-encryption rolls back cleanly,
@@ -292,6 +294,7 @@ fn remove(ui: &Ui, args: &RecipientRemoveArgs) -> Result<()> {
     // before changing anything.
     if !args.no_updatekeys {
         preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::RequireYes)?;
+        require_rekeying_tools(ui, &repo, &[], Some(&recipient.public_key))?;
     }
 
     // Snapshot for rollback if re-encryption fails (see `add`).
@@ -583,7 +586,7 @@ fn keygen(ui: &Ui, args: &RecipientKeygenArgs) -> Result<()> {
         allowed.as_deref(),
         args.presence.without_touch_id,
         &args.age_args,
-        false,
+        keys::NextStep::Print,
     )?;
 
     ui.header("Public key (share this; register with `sopsy recipient add`)");

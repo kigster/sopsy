@@ -39,7 +39,7 @@ pub fn run(ui: &Ui, command: &Command) -> Result<()> {
         check_sops(ui);
     }
     if encrypts_to_recipients(command) && !AGE_TAG_HELPERS.helpers_on_path() {
-        check_encrypting(ui, command);
+        check_encrypting(ui);
     }
     if uses_private_key(command) && !tools::own_yubikey_tag_keys().is_empty() {
         check_own_yubikey(ui);
@@ -56,18 +56,18 @@ fn checks_before(command: &Command) -> bool {
     )
 }
 
-/// Whether `command` wraps a data key for the repository's recipients.
-/// `edit`, `set` and `unset` keep the data key and its wrapped copies, so they
-/// work without the tools encrypting needs.
+/// Whether `command` wraps a data key for the repository's recipients and
+/// leaves the check to this module. A command that changes the recipients
+/// refuses by itself, before it changes a file (see
+/// [`crate::commands::key_tools::require_rekeying_tools`]). `edit`, `set` and
+/// `unset` keep the data key and its wrapped copies, so they need no helper.
 fn encrypts_to_recipients(command: &Command) -> bool {
-    match command {
+    matches!(
+        command,
         Command::Encrypt(_)
-        | Command::Secrets(SecretsCommand::Encrypt(_))
-        | Command::Approve(_)
-        | Command::RotateDataKey(_) => true,
-        Command::Recipient(recipient) => rekeys(recipient),
-        _ => false,
-    }
+            | Command::Secrets(SecretsCommand::Encrypt(_))
+            | Command::RotateDataKey(_)
+    )
 }
 
 /// Whether `command` decrypts with the user's own key.
@@ -136,18 +136,11 @@ fn warn_about_fallback(problem: &str) {
     }
 }
 
-/// Check the helpers for the tag recipients `command` encrypts to: those in
-/// `.sops.yaml`, a pending member being approved, and a key being added.
-fn check_encrypting(ui: &Ui, command: &Command) {
-    let added = match command {
-        Command::Recipient(RecipientCommand::Add(args)) => args.public_key.as_deref(),
-        _ => None,
-    }
-    .unwrap_or_default();
-    let approving = matches!(command, Command::Approve(_));
+/// Check the helpers for the tag recipients in `.sops.yaml`.
+fn check_encrypting(ui: &Ui) {
     warn_unless_met(
         ui,
-        |repo| tools::encrypting_needs(repo, approving, added),
+        tools::encrypting_needs,
         "until then, encrypting and re-keying fail for the `age1tag1…` and `age1tagpq1…` \
          recipients",
     );

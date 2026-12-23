@@ -8,7 +8,7 @@ Which versions of `sops`, `age` and `age-plugin-yubikey` sopsy needs, when it ch
 | --- | --- | --- | --- |
 | `sops` | `age1pq1…` keys | version 3.12.0 | classic X25519 key |
 | `age` | making `age1pq1…` keys | version 1.3.0 | classic X25519 key |
-| `age` | encrypting to `age1tag1…` / `age1tagpq1…` | `age-plugin-tag` / `age-plugin-tagpq` on `PATH` | no other key type with plugin 0.6.0: stop before making the key |
+| `age` | encrypting to `age1tag1…` / `age1tagpq1…` | `age-plugin-tag` / `age-plugin-tagpq` on `PATH` | no other key type with plugin 0.6.0: see below |
 | `age-plugin-yubikey` | making or using `age1tag1…` / `age1tagpq1…` keys | version 0.6.0 | 0.5.x makes an `age1yubikey1…` key |
 
 - **The helper on `PATH` decides, not the age version.** sops never runs `age`; it looks up the helper binary. The version does not tell whether it is there: age has the helpers in its source since [1.3.0](https://github.com/FiloSottile/age/tree/v1.3.0/extra) and in its release archives since [1.3.2](https://github.com/FiloSottile/age/releases/tag/v1.3.2), and Homebrew added them in a later rebuild of 1.3.2. An older age with its helpers on `PATH` is left alone.
@@ -18,15 +18,26 @@ Which versions of `sops`, `age` and `age-plugin-yubikey` sopsy needs, when it ch
 ## An older tool never stops a command that can work with it
 
 - `decrypt`, `edit`, `set`, `unset` and `run` work without the helpers, checked with sops 3.13.3; only commands that wrap a data key for the recipients need them.
-- Before such a command, or before one that decrypts with the user's own tag key, a tool that is too old is a warning. The command still runs.
-- The only refusal is a new YubiKey key that sops could not encrypt to. It comes before the PIN, the PUK or a slot is touched.
-- `deps --check` fails on an old tool only when `.sops.yaml` lists a recipient this machine cannot serve.
+- Before `encrypt` and `rotate-data-key`, and before a command that decrypts with the user's own tag key, a tool that is too old is a warning. The command still runs.
+
+## Without the helper, a re-key is refused before anything changes
+
+sops on this machine would fail half way, so these stop first, and name the missing binary and the age version that ships it:
+
+- `init` and `recipient rotate` with a tag key: before the PIN, the PUK or a slot is touched, and before any file is written.
+- `approve`, `recipient add`, `remove`, `rotate`, `break-glass` and `ci`, and `init` with a kept `.sops.yaml`, when a recipient left in or joining the repository has a tag key. `--no-updatekeys` skips the check, since nothing is encrypted.
+
+`join` and `recipient keygen` only warn. The machine of the member who approves the key does the encrypting, not this one, so the key may well work.
+
+## `deps --check`
+
+- It fails on an old tool only when `.sops.yaml` lists a recipient this machine cannot serve.
 
 ## Checks run only when they matter
 
 - sops: before every command but `doctor`, `deps` and `completion` (one `sops --version`).
 - age: before a post-quantum `keychain`, `file`, break-glass or CI key is made.
-- The helpers: before encrypting or re-keying, when `.sops.yaml` lists a tag recipient, a pending member being approved has one, or one is being added. Looking on `PATH` comes first and starts no process.
+- The helpers: before encrypting or re-keying, when `.sops.yaml` lists a tag recipient or one is being approved or added. Looking on `PATH` comes first and starts no process.
 - `age-plugin-yubikey`: before a new YubiKey key, and before decrypting when `.sops.yaml` lists a tag key whose YubiKey identity is in the user's keys file. A teammate's tag key does not count: encrypting to it does not run the plugin.
 - `sopsy decrypt` in any other repository starts no extra process.
 
@@ -69,7 +80,7 @@ flowchart TD
   consent -- yes --> up[brew upgrade / cargo install --locked<br/>output to stderr]
   up -- works now --> run
   up -- failed --> warn
-  warn --> other{another key type,<br/>or no new key?}
+  warn --> other{can the command work<br/>without it?}
   other -- yes --> run
-  other -- no --> stop([stop before a slot is used])
+  other -- no --> stop([stop before a slot or a file is used])
 ```

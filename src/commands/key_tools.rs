@@ -1,7 +1,10 @@
 //! The tool checks before a key is generated: upgrade what is too old, or
 //! settle for a key type the installed tools can use, before anything is made.
 
+use std::path::Path;
+
 use crate::age::KeyType;
+use crate::commands::keys::NextStep;
 use crate::error::{Error, Result};
 use crate::hardware::{tag, yubikey};
 use crate::sops;
@@ -44,8 +47,8 @@ pub(crate) fn portable_key_type(ui: &Ui, wanted: KeyType) -> KeyType {
 /// be able to encrypt to it.
 ///
 /// Plugin 0.6.0 and newer make only tag keys, which need a helper plugin from
-/// age. Without it there is no other key type, so this fails before the PIN,
-/// the PUK or a slot is touched. An older plugin makes an `age1yubikey1…` key,
+/// age. Without it there is no other key type, so a key this machine encrypts
+/// to `next` is refused before the PIN, the PUK or a slot is touched. An older plugin makes an `age1yubikey1…` key,
 /// which needs no helper: it is offered an upgrade only once the helper is
 /// there, and is used as it is otherwise.
 pub(crate) fn check_yubikey_key(
@@ -53,6 +56,7 @@ pub(crate) fn check_yubikey_key(
     options: &yubikey::GenerateOptions,
     new_slot: bool,
     extra_args: &[String],
+    next: NextStep,
 ) -> Result<()> {
     let plugin = YUBIKEY_TAG.status();
     let needed = helper_for_new_key(options.key_type, extra_args);
@@ -60,16 +64,13 @@ pub(crate) fn check_yubikey_key(
         return Ok(());
     }
     if !new_slot && let Some(existing) = yubikey::find_reusable(&yubikey::list(false)?, options) {
-        check_reused_key(ui, existing.preferred_recipient());
-        return Ok(());
+        return match tools::tag_helpers_for(existing.preferred_recipient()) {
+            Some(needed) => require_helper(ui, &needed, next),
+            None => Ok(()),
+        };
     }
     match plugin {
-        Status::Met => match tools::ensure(ui, &needed) {
-            Outcome::Met => Ok(()),
-            Outcome::Unmet(problem) | Outcome::Unknown(problem) => Err(Error::Validation(format!(
-                "{problem}. No key was made: sops could not encrypt to it with these tools"
-            ))),
-        },
+        Status::Met => require_helper(ui, &needed, next),
         Status::Outdated(_) => {
             if let Some(problem) = offer_newer_plugin(ui, &needed) {
                 stderr::warn(format!(
@@ -99,8 +100,10 @@ pub(crate) fn offer_post_quantum_plugin(ui: &Ui) {
 /// The helper a new YubiKey key needs: the one for the type `extra_args` name
 /// (`-- --type=tag`), or for `key_type`.
 fn helper_for_new_key(key_type: KeyType, extra_args: &[String]) -> Requirement {
-    let forwarded = |suffix: &str| extra_args.iter().any(|arg| arg.ends_with(suffix));
-    let classic = !forwarded("tagpq") && (forwarded("tag") || key_type == KeyType::Classic);
+    let classic = match yubikey::forwarded_key_type(extra_args) {
+        Some(forwarded) => forwarded == "tag",
+        None => key_type == KeyType::Classic,
+    };
     tools::tag_helpers_for(if classic {
         tag::CLASSIC_PREFIX
     } else {
@@ -109,16 +112,52 @@ fn helper_for_new_key(key_type: KeyType, extra_args: &[String]) -> Requirement {
     .unwrap_or(AGE_TAG_HELPERS)
 }
 
-/// A key already on the YubiKey takes no slot, so tools too old for it are
-/// only a warning.
-fn check_reused_key(ui: &Ui, recipient: &str) {
-    let Some(needed) = tools::tag_helpers_for(recipient) else {
-        return;
+/// Offer to upgrade age for the helper `needed`. Without it, a key this machine
+/// encrypts to next is refused. For any other key it is a warning: the member
+/// who approves it does the encrypting, on their own machine.
+fn require_helper(ui: &Ui, needed: &Requirement, next: NextStep) -> Result<()> {
+    let (Outcome::Unmet(problem) | Outcome::Unknown(problem)) = tools::ensure(ui, needed) else {
+        return Ok(());
     };
-    if let Outcome::Unmet(problem) | Outcome::Unknown(problem) = tools::ensure(ui, &needed) {
-        stderr::warn(format!(
-            "{problem}; until then, encrypting to this YubiKey key fails"
-        ));
+    if next == NextStep::EncryptHere {
+        return Err(Error::Validation(format!(
+            "{problem}. No key was made: sops on this machine could not encrypt to it"
+        )));
+    }
+    stderr::warn(format!(
+        "{problem}. This machine cannot encrypt to the key; the member who approves it needs \
+         the same helper"
+    ));
+    Ok(())
+}
+
+/// Before changing the recipients of `repo`, check that sops can re-key for
+/// them: the keys `added`, and those in `.sops.yaml` but `removed`. Offers to
+/// upgrade age, and fails without the helper, before any file changes.
+pub(crate) fn require_rekeying_tools(
+    ui: &Ui,
+    repo: &Path,
+    added: &[&str],
+    removed: Option<&str>,
+) -> Result<()> {
+    require(ui, tools::rekeying_needs(repo, added, removed)?)
+}
+
+/// Before writing files that sops encrypts to `public_key`, check that it can.
+pub(crate) fn require_encrypting_tools(ui: &Ui, public_key: &str) -> Result<()> {
+    require(ui, tools::tag_helpers_for(public_key))
+}
+
+/// Meet `needed`, offering to upgrade age, or fail.
+fn require(ui: &Ui, needed: Option<Requirement>) -> Result<()> {
+    let Some(needed) = needed else {
+        return Ok(());
+    };
+    match tools::ensure(ui, &needed) {
+        Outcome::Met => Ok(()),
+        Outcome::Unmet(problem) | Outcome::Unknown(problem) => {
+            Err(Error::Validation(format!("{problem}. No file was changed")))
+        }
     }
 }
 
@@ -188,6 +227,7 @@ mod tests {
                 &yubikey::GenerateOptions::new("me"),
                 true,
                 &[],
+                NextStep::EncryptHere,
             )
         };
         check(false).unwrap();
@@ -203,7 +243,14 @@ mod tests {
         let post_quantum = tools::tag_helpers_for("age1tagpq1").unwrap();
         assert_eq!(needs(KeyType::PreferPostQuantum, "--force"), post_quantum);
         assert_eq!(needs(KeyType::Classic, "--force"), classic);
-        assert_eq!(needs(KeyType::PostQuantum, "--type=tag"), classic);
-        assert_eq!(needs(KeyType::Classic, "tagpq"), post_quantum);
+        assert_eq!(needs(KeyType::PreferPostQuantum, "--type=tag"), classic);
+        assert_eq!(
+            needs(KeyType::PreferPostQuantum, "--type=tagpq"),
+            post_quantum
+        );
+        assert_eq!(
+            needs(KeyType::PreferPostQuantum, "--name=tag"),
+            post_quantum
+        );
     }
 }

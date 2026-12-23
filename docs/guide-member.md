@@ -198,7 +198,7 @@ flowchart TD
 | `not inside a git repository`              | Run commands from within the cloned repo (or `git init`).                   |
 | `.sopsy.yml not found — run sopsy init`    | The repo wasn't bootstrapped with sopsy; the owner should run `sopsy init`. |
 | *sops X is older than 3.12.0, which post-quantum age keys need* | Your sops cannot read post-quantum (`age1pq1…`) keys, so your new keys are classic. If `.sops.yaml` already lists an `age1pq1…` recipient, encrypting, editing and re-keying fail until you upgrade. Run `sopsy deps` (or `brew upgrade sops`). |
-| *`age-plugin-tag` (or `age-plugin-tagpq`) is not on PATH* | sops runs it to encrypt to a hardware `age1tag…` key. Run `sopsy deps`; age 1.4.0 ships both. Decrypting works without them. |
+| *`age-plugin-tag` (or `age-plugin-tagpq`) is not on PATH* | sops runs it to encrypt to a hardware `age1tag…` key. Run `sopsy deps`; age 1.4.0 ships both. If you are joining, this is only a warning: whoever approves you needs it. Decrypting works without them. |
 
 ## FAQ
 

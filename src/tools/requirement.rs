@@ -155,21 +155,33 @@ impl Requirement {
     pub fn problem(&self, status: &Status) -> Option<String> {
         let tool = self.tool.name();
         let minimum = display_version(self.minimum);
-        match status {
-            Status::Met => None,
-            Status::Missing => Some(format!(
+        let missing_helper = self.missing_helper().or(self.helpers.first().copied());
+        match (status, missing_helper) {
+            (Status::Met, _) => None,
+            (Status::Missing, Some(helper)) => Some(format!(
+                "`{helper}` is not on PATH, and {} it; install {tool} {minimum} or newer, which \
+                 ships it (`sopsy deps`)",
+                self.needed_by
+            )),
+            (Status::Unreadable(reason), Some(helper)) => Some(format!(
+                "`{helper}` is not on PATH, and {} it; {tool} {minimum} and newer ship it, but \
+                 the version of {} could not be read ({reason})",
+                self.needed_by,
+                self.location()
+            )),
+            (Status::Missing, None) => Some(format!(
                 "{tool} is not installed, and {} {tool} {minimum} or newer (`sopsy deps`)",
                 self.needed_by
             )),
-            Status::Outdated(found) => Some(self.outdated_message(*found)),
-            Status::HelperMissing(helper, found) => Some(format!(
+            (Status::Outdated(found), _) => Some(self.outdated_message(*found)),
+            (Status::HelperMissing(helper, found), _) => Some(format!(
                 "`{helper}`, which {tool} {minimum} and newer ship, is not on PATH, and {} it \
                  ({tool} {} is at {})",
                 self.needed_by,
                 display_version(*found),
                 self.location()
             )),
-            Status::Unreadable(reason) => Some(format!(
+            (Status::Unreadable(reason), None) => Some(format!(
                 "could not read the {tool} version of {} ({reason}); {} {tool} {minimum} or newer",
                 self.location(),
                 self.needed_by
@@ -206,7 +218,10 @@ mod tests {
     fn every_unmet_status_is_explained() {
         assert_eq!(SOPS_POST_QUANTUM.problem(&Status::Met), None);
         let explain = |status| AGE_TAG_HELPERS.problem(&status).unwrap();
-        assert!(explain(Status::Missing).starts_with("age is not installed"));
+        assert!(explain(Status::Missing).contains("install age 1.4.0 or newer, which ships it"));
+        let sops = |status| SOPS_POST_QUANTUM.problem(&status).unwrap();
+        assert!(sops(Status::Missing).starts_with("sops is not installed"));
+        assert!(sops(Status::Unreadable("garbled".into())).contains("could not read the sops"));
         assert!(
             explain(Status::Outdated((1, 3, 2)))
                 .contains("age 1.3.2 is installed, and 1.4.0 ships it")

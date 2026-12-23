@@ -148,7 +148,7 @@ fn acquire_public_key(
         allowed,
         args.presence.without_touch_id,
         &args.age_args,
-        true,
+        keys::NextStep::AwaitApproval,
     )?;
 
     ui.header("Your public key");

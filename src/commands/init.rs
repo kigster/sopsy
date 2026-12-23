@@ -15,8 +15,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use crate::cli::{InitArgs, RecipientBreakGlassArgs, RecipientCommand};
-use crate::commands::keys;
 use crate::commands::recipient::{self, system_username};
+use crate::commands::{key_tools, keys};
 use crate::config::KeyPolicy;
 use crate::config::{CHECKSUM_FILE_NAME, CONFIG_FILE_NAME, Config, Recipient};
 use crate::error::{Error, Result};
@@ -76,7 +76,14 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     } else {
         Some(hardware::expand_selectors(&required)?)
     };
+    //    sops must be able to encrypt to it, and to whoever a kept `.sops.yaml`
+    //    already lists, before any file is written.
+    let keeps_sops_yaml = sops_yaml.exists() && !args.overwrite;
+    if keeps_sops_yaml {
+        key_tools::require_rekeying_tools(ui, &root, &[], None)?;
+    }
     let recipient = acquire_recipient(ui, args, allowed.as_deref())?;
+    key_tools::require_encrypting_tools(ui, &recipient.public_key)?;
 
     // 4. Print the public recipient prominently.
     ui.header("Your repository recipient");
@@ -491,7 +498,15 @@ fn acquire_recipient(ui: &Ui, args: &InitArgs, allowed: Option<&[Store]>) -> Res
     // Generate the identity and persist its local half so `sops` can find it
     // to decrypt/re-key; without it `sops updatekeys` fails with "identity did
     // not match any of the recipients", which breaks the break-glass step below.
-    let identity = keys::generate(ui, &args.key, &name, allowed, false, &[], true)?;
+    let identity = keys::generate(
+        ui,
+        &args.key,
+        &name,
+        allowed,
+        false,
+        &[],
+        keys::NextStep::EncryptHere,
+    )?;
 
     // Make it obvious a key was generated: show the public key, then pause so
     // the user can take it in before the bootstrap output scrolls on.

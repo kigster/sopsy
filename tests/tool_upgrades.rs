@@ -221,6 +221,10 @@ impl Machine {
 
     /// sopsy in the repository, as in a pipe: no terminal and no `--yes`.
     fn piped(&self, arguments: &[&str]) -> assert_cmd::assert::Assert {
+        self.command(arguments).assert()
+    }
+
+    fn command(&self, arguments: &[&str]) -> Command {
         let mut command = Command::cargo_bin("sopsy").unwrap();
         let root = self.dir.path().display();
         command
@@ -248,7 +252,27 @@ impl Machine {
         ] {
             command.env_remove(name);
         }
-        command.args(arguments).assert()
+        command.args(arguments);
+        command
+    }
+
+    /// Everything in the repository but git's own files, with its contents.
+    fn repository_files(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut files: Vec<_> = std::fs::read_dir(self.path("repo"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_file())
+            .map(|path| (path.clone(), std::fs::read(path).unwrap()))
+            .collect();
+        files.sort();
+        files
+    }
+
+    /// As [`Self::with_yes`], confirming the vouch and the portable-key prompts.
+    fn with_consent(&self, arguments: &[&str]) -> assert_cmd::assert::Assert {
+        self.command(arguments)
+            .env("SOPSY_ASSUME_YES", "1")
+            .assert()
     }
 
     fn with_yes(&self, arguments: &[&str]) -> assert_cmd::assert::Assert {
@@ -458,6 +482,28 @@ fn doctor_reports_old_tools_and_what_the_repository_needs() {
     assert!(machine.upgrades().is_empty(), "doctor changes nothing");
 }
 
+#[test]
+fn doctor_and_deps_name_a_missing_helper() {
+    let machine = Machine::new();
+    machine.without_helpers();
+    machine.repository_lists("age1tagpq1qteammate");
+    machine
+        .with_yes(&["doctor"])
+        .success()
+        .stdout(contains(
+            "✗ .sops.yaml lists a recipient this machine cannot serve",
+        ))
+        .stdout(contains("`age-plugin-tagpq`"));
+    machine
+        .piped(&["deps"])
+        .success()
+        .stdout(contains("⚠ `age-plugin-tag`"));
+    machine
+        .piped(&["deps", "--check"])
+        .failure()
+        .stderr(contains("`age-plugin-tagpq`"));
+}
+
 // ----- Before a command that uses the repository ----------------------------
 
 #[test]
@@ -491,25 +537,139 @@ fn a_new_age_without_its_helpers_on_path_is_explained() {
     assert!(machine.upgrades().is_empty());
 }
 
-#[test]
-fn a_tag_key_being_added_or_approved_counts() {
+/// A repository of "me" (a YubiKey key), with "carol" waiting for approval, on
+/// a machine whose age is too old, is nobody's to upgrade and has no helpers.
+fn team_without_helpers(my_key: &str, carols_key: &str) -> Machine {
     let machine = Machine::new();
     machine.by_hand("age-keygen", "1.3.1");
     machine.without_helpers();
-    machine.repository_lists("age1qclassic");
-    let warned = contains("encrypting and re-keying fail");
-    machine
-        .piped(&["recipient", "add", "carol", "-p", "age1tag1qcarol"])
-        .stderr(warned.clone());
-    machine
-        .piped(&["recipient", "add", "carol", "-p", "age1qcarol"])
-        .stderr(warned.clone().not());
+    machine.repository_lists(my_key);
+    let me = std::env::var("USER").unwrap_or_else(|_| "tester".into());
     std::fs::write(
         machine.path("repo/.sopsy.yml"),
-        "recipients:\n  - name: carol\n    public_key: age1tag1qcarol\n",
+        format!(
+            "recipients:\n\
+             - name: me\n  username: {me}\n  public_key: {my_key}\n  state: active\n\
+             - name: other\n  public_key: age1qother\n  state: active\n\
+             - name: carol\n  public_key: {carols_key}\n  store: yubikey\n  state: pending\n"
+        ),
     )
     .unwrap();
-    machine.piped(&["approve", "carol"]).stderr(warned);
+    machine
+}
+
+/// Run a command that must fail for the missing helper and change no file.
+fn refused_without_changes(machine: &Machine, arguments: &[&str]) {
+    let before = machine.repository_files();
+    machine
+        .with_consent(arguments)
+        .failure()
+        .stderr(contains("`age-plugin-tag"))
+        .stderr(contains("1.4.0 ships it"))
+        .stderr(contains("make your age key available").not());
+    assert_eq!(machine.repository_files(), before, "{arguments:?}");
+    let plugin = machine.log("age-plugin-yubikey");
+    assert!(!plugin.contains("--generate"), "a slot was used: {plugin}");
+}
+
+#[test]
+fn approving_and_adding_a_tag_key_are_refused_before_any_change() {
+    let machine = team_without_helpers("age1qmine", "age1tagpq1qcarol");
+    refused_without_changes(&machine, &["approve", "carol"]);
+    let add = ["recipient", "add", "dave", "--store", "yubikey", "-p"];
+    refused_without_changes(&machine, &[&add[..], &["age1tag1qdave"]].concat());
+
+    // Without re-keying nothing is encrypted, and a classic key needs no helper.
+    machine
+        .with_consent(&["approve", "carol", "--no-updatekeys"])
+        .success();
+    let machine = team_without_helpers("age1qmine", "age1yubikey1qcarol");
+    machine
+        .with_consent(&["approve", "carol"])
+        .stderr(contains("age-plugin-tag").not());
+}
+
+#[test]
+fn every_rekeying_command_is_refused_while_a_teammate_has_a_tag_key() {
+    let machine = team_without_helpers("age1tag1qmine", "age1yubikey1qcarol");
+    refused_without_changes(&machine, &["recipient", "remove", "other"]);
+    refused_without_changes(&machine, &["recipient", "ci"]);
+    refused_without_changes(&machine, &["approve", "carol", "--allow-expired"]);
+}
+
+#[test]
+fn rotating_to_a_tag_key_is_refused_before_a_slot_is_used() {
+    let machine = team_without_helpers("age1yubikey1qmine", "age1qcarol");
+    let rotate = [
+        "recipient",
+        "rotate",
+        "me",
+        "--skip-owner-check",
+        "--always-new-slot",
+        "--store",
+        "yubikey",
+    ];
+    refused_without_changes(&machine, &rotate);
+    // The key being replaced does not count.
+    let machine = team_without_helpers("age1tag1qmine", "age1qcarol");
+    let to_a_file = [
+        "recipient",
+        "rotate",
+        "me",
+        "--skip-owner-check",
+        "--store",
+        "file",
+    ];
+    machine
+        .with_consent(&to_a_file)
+        .stderr(contains("age-plugin-tag").not());
+}
+
+#[test]
+fn init_is_refused_before_a_slot_or_a_file_is_used() {
+    let init = [
+        "init",
+        "--store",
+        "yubikey",
+        "--skip-deps",
+        "--no-emergency-keys",
+    ];
+    let machine = Machine::new();
+    machine.by_hand("age-keygen", "1.3.1");
+    machine.without_helpers();
+    refused_without_changes(&machine, &init);
+    assert!(machine.repository_files().is_empty());
+
+    machine.yubikey_holds("age1tag1qold");
+    refused_without_changes(&machine, &init);
+    refused_without_changes(
+        &machine,
+        &[
+            "init",
+            "--skip-deps",
+            "--age-public-key",
+            "age1tag1qmine",
+            "--store",
+            "yubikey",
+        ],
+    );
+    // A kept `.sops.yaml` may list a teammate's tag key.
+    machine.repository_lists(TAG_REPOSITORY);
+    refused_without_changes(&machine, &init);
+}
+
+#[test]
+fn a_key_someone_else_encrypts_to_gets_a_warning_only() {
+    let warning = contains("the member who approves it needs the same helper");
+    let machine = team_without_helpers("age1qmine", "age1qcarol");
+    machine
+        .with_consent(&NEW_YUBIKEY_KEY)
+        .success()
+        .stderr(warning.clone());
+    machine
+        .with_consent(&["join", "dave", "--store", "yubikey"])
+        .success()
+        .stderr(warning);
 }
 
 #[test]
@@ -588,18 +748,10 @@ fn a_new_yubikey_key_upgrades_the_plugin_with_consent() {
 }
 
 #[test]
-fn no_slot_is_used_for_a_key_sops_cannot_encrypt_to() {
+fn the_old_plugin_stays_while_its_successors_keys_could_not_be_used() {
     let machine = Machine::new();
     machine.by_hand("age-keygen", "1.3.1");
     machine.without_helpers();
-    machine
-        .with_yes(&NEW_YUBIKEY_KEY)
-        .failure()
-        .stderr(contains("`age-plugin-tagpq` is not on PATH"))
-        .stderr(contains("No key was made"));
-    assert!(!machine.log("age-plugin-yubikey").contains("--generate"));
-
-    // The old plugin's keys need no helper, so it is not upgraded.
     machine.cargo_plugin();
     machine
         .with_yes(&NEW_YUBIKEY_KEY)
@@ -612,13 +764,17 @@ fn no_slot_is_used_for_a_key_sops_cannot_encrypt_to() {
 fn only_the_helper_for_the_key_type_is_needed() {
     let machine = Machine::new();
     std::fs::remove_file(machine.path("bin/age-plugin-tagpq")).unwrap();
-    machine.with_yes(&NEW_YUBIKEY_KEY).failure();
+    machine
+        .with_yes(&NEW_YUBIKEY_KEY)
+        .stderr(contains("`age-plugin-tagpq`"));
     machine
         .with_yes(&[&NEW_YUBIKEY_KEY[..], &["--no-pq"]].concat())
-        .success();
+        .success()
+        .stderr(contains("age-plugin-tag").not());
     machine
         .piped(&[&NEW_YUBIKEY_KEY[..], &["--yes", "--", "--type=tag"]].concat())
-        .success();
+        .success()
+        .stderr(contains("age-plugin-tag").not());
 }
 
 #[test]
@@ -651,7 +807,7 @@ fn a_reused_yubikey_key_needs_no_upgrade() {
     machine
         .with_yes(&NEW_YUBIKEY_KEY)
         .success()
-        .stderr(contains("encrypting to this YubiKey key fails"));
+        .stderr(contains("This machine cannot encrypt to the key"));
 }
 
 #[test]

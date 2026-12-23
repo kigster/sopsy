@@ -3,7 +3,6 @@
 use std::path::Path;
 
 use super::requirement::{Requirement, SOPS_POST_QUANTUM, YUBIKEY_TAG, tag_helpers_for};
-use crate::config::CONFIG_FILE_NAME;
 use crate::error::Result;
 use crate::sops::{SOPS_CONFIG_FILE, lists_post_quantum_recipient, read_repo_file};
 use crate::{hardware::yubikey, keystore};
@@ -19,25 +18,30 @@ pub fn requirements(repo: &Path) -> Result<Vec<Requirement>> {
     if lists_post_quantum_recipient(repo)? {
         needed.push(SOPS_POST_QUANTUM);
     }
-    needed.extend(encrypting_needs(repo, false, "")?);
+    needed.extend(encrypting_needs(repo)?);
     needed.extend(own_yubikey_needs(repo)?);
     Ok(needed)
 }
 
 /// What encrypting to the tag recipients of `<repo>/.sops.yaml` needs.
-/// `with_pending` counts `.sopsy.yml` too, for approving a new member, and
-/// `added` is a public key about to be added.
-pub fn encrypting_needs(
+pub fn encrypting_needs(repo: &Path) -> Result<Option<Requirement>> {
+    Ok(tag_helpers_for(
+        &read_repo_file(repo, SOPS_CONFIG_FILE)?.unwrap_or_default(),
+    ))
+}
+
+/// What re-keying `<repo>` needs once the public keys `added` are in its
+/// `.sops.yaml` and `removed` is not.
+pub fn rekeying_needs(
     repo: &Path,
-    with_pending: bool,
-    added: &str,
+    added: &[&str],
+    removed: Option<&str>,
 ) -> Result<Option<Requirement>> {
     let mut listed = read_repo_file(repo, SOPS_CONFIG_FILE)?.unwrap_or_default();
-    if with_pending {
-        listed.push_str(&read_repo_file(repo, CONFIG_FILE_NAME)?.unwrap_or_default());
+    if let Some(removed) = removed {
+        listed = listed.replace(removed, "");
     }
-    listed.push_str(added);
-    Ok(tag_helpers_for(&listed))
+    Ok(tag_helpers_for(&format!("{listed} {}", added.join(" "))))
 }
 
 /// What decrypting `<repo>`'s files with the user's own YubiKey needs: nothing

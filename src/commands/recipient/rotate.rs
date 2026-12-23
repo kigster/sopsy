@@ -40,6 +40,7 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
     // Refuse a re-key through a symlink, or one that would miss files,
     // before a new key is generated.
     preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::RequireYes)?;
+    require_rekeying_tools(ui, &repo, &[], Some(&old.public_key))?;
 
     let allowed = config.allowed_stores()?;
     let identity = keys::generate(
@@ -49,7 +50,7 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
         allowed.as_deref(),
         args.presence.without_touch_id,
         &args.age_args,
-        true,
+        keys::NextStep::EncryptHere,
     )?;
     if identity.public_key == old.public_key {
         ui.info(format!("that is already `{name}`'s key; nothing to rotate"));
