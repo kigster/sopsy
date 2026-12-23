@@ -430,6 +430,7 @@ fn repo_checks(ui: &Ui) {
                 checksum_check(ui, &sopsy_yml, &config, &raw);
                 file_key::warn_about_config(ui, &config);
                 empty_policy_check(ui, &config);
+                unknown_settings_check(ui, &config);
                 recipient_checks(ui, &config);
             }
             Err(err) => {
@@ -450,6 +451,20 @@ fn empty_policy_check(ui: &Ui, config: &Config) {
         ui.warn(format!(
             "key_policy.allowed in {CONFIG_FILE_NAME} is empty, which allows every key store. List \
              the stores members may use, or remove key_policy if every store is meant."
+        ));
+    }
+}
+
+/// Name the settings this version of sopsy does not know. sopsy keeps them, so
+/// nothing else would ever tell a misspelt one from a newer sopsy's.
+fn unknown_settings_check(ui: &Ui, config: &Config) {
+    let names = config.unknown_setting_names();
+    if !names.is_empty() {
+        ui.info(format!(
+            "{CONFIG_FILE_NAME} has settings this version of sopsy does not know: {}. It keeps \
+             them, but they do nothing here. Check the spelling, or upgrade sopsy if a newer \
+             version added them.",
+            names.join(", ")
         ));
     }
 }

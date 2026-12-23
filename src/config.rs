@@ -10,16 +10,24 @@
 //! which is consumed by `sops` itself (its `creation_rules`). Keeping them
 //! separate lets sopsy store richer information (human-readable names, the
 //! break-glass marker) than `sops` understands.
+//!
+//! Settings this version does not know are kept when the file is saved (see
+//! `unknown`), because a newer sopsy may have written them.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use serde_yaml_ng::{Mapping, Value};
 
 use crate::env_policy::EnvironmentLists;
 use crate::error::{Error, Result};
 use crate::hardware::retired::{self, RecordedStore};
 use crate::hardware::{self, Store, tag};
+
+mod unknown;
+
+pub use unknown::UnknownSettings;
 
 /// Default file name for sopsy's internal configuration.
 pub const CONFIG_FILE_NAME: &str = ".sopsy.yml";
@@ -89,6 +97,9 @@ pub struct Recipient {
     /// have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<RecordedStore>,
+    /// This member's settings that this version of sopsy does not know.
+    #[serde(skip)]
+    pub unknown: Mapping,
 }
 
 impl Recipient {
@@ -104,6 +115,7 @@ impl Recipient {
             approved_by: None,
             break_glass: false,
             store: None,
+            unknown: Mapping::new(),
         }
     }
 
@@ -229,6 +241,10 @@ pub struct Config {
     /// existed, which get [`DotenvPolicy::default`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dotenv: Option<DotenvPolicy>,
+
+    /// Settings outside `recipients` that this version of sopsy does not know.
+    #[serde(skip)]
+    pub unknown: UnknownSettings,
 }
 
 impl Default for Config {
@@ -240,6 +256,7 @@ impl Default for Config {
             join_request_ttl: default_request_ttl(),
             key_policy: None,
             dotenv: Some(DotenvPolicy::default()),
+            unknown: UnknownSettings::default(),
         }
     }
 }
@@ -417,6 +434,39 @@ impl Config {
         config_path.with_file_name(CHECKSUM_FILE_NAME)
     }
 
+    /// Parse the contents of a `.sopsy.yml`, unknown settings included.
+    fn from_yaml(raw: &str) -> std::result::Result<Self, serde_yaml_ng::Error> {
+        // Straight from the text first, so that an error names its line.
+        let mut config: Self = serde_yaml_ng::from_str(raw)?;
+        let document: Value = serde_yaml_ng::from_str(raw)?;
+        config.unknown = UnknownSettings::of_document(&document);
+        let members = document.get("recipients").and_then(Value::as_sequence);
+        for (recipient, member) in config
+            .recipients
+            .iter_mut()
+            .zip(members.into_iter().flatten())
+        {
+            recipient.unknown = unknown::of_member(member);
+        }
+        Ok(config)
+    }
+
+    /// The contents to write to `.sopsy.yml`, unknown settings included.
+    fn to_yaml(&self) -> std::result::Result<String, serde_yaml_ng::Error> {
+        let mut document = serde_yaml_ng::to_value(self)?;
+        self.unknown.restore_to(&mut document);
+        for (index, recipient) in self.recipients.iter().enumerate() {
+            unknown::restore(&recipient.unknown, &mut document["recipients"][index]);
+        }
+        serde_yaml_ng::to_string(&document)
+    }
+
+    /// The name of every setting this version of sopsy does not know, with the
+    /// section it is in and without its value.
+    pub fn unknown_setting_names(&self) -> Vec<String> {
+        unknown::names(self)
+    }
+
     /// Load configuration from `path`, verifying it against the `.sopsy.sha`
     /// sidecar when one exists.
     ///
@@ -462,7 +512,7 @@ impl Config {
             return Err(Error::FileNotFound(path.to_path_buf()));
         }
         let raw = std::fs::read_to_string(path)?;
-        let config = serde_yaml_ng::from_str(&raw).map_err(|source| Error::Parse {
+        let config = Self::from_yaml(&raw).map_err(|source| Error::Parse {
             path: path.to_path_buf(),
             source,
         })?;
@@ -484,7 +534,7 @@ impl Config {
         let checksum_path = Self::checksum_path(path);
         crate::fs_guard::require_real_repo_file(path)?;
         crate::fs_guard::require_real_repo_file(&checksum_path)?;
-        let yaml = serde_yaml_ng::to_string(self)?;
+        let yaml = self.to_yaml()?;
         crate::fs_guard::write_real_repo_file(path, &yaml)?;
         crate::fs_guard::write_real_repo_file(
             &checksum_path,
@@ -500,6 +550,9 @@ impl Config {
         Ok(path)
     }
 }
+
+#[cfg(test)]
+mod unknown_settings_tests;
 
 #[cfg(test)]
 mod tests {

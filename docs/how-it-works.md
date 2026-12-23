@@ -168,6 +168,14 @@ sequenceDiagram
 | `.gitignore`     | ✅ yes     | Updated to ignore plaintext secrets and un-ignore the safe files.                                                                                                                                                    |
 | `.env`           | 🚫 never   | Your real plaintext secrets - gitignored, never committed.                                                                                                                                                           |
 
+### Settings from a newer sopsy
+
+`.sopsy.yml` may hold settings your sopsy does not know, because a teammate with a newer version added them. sopsy keeps them, with their values, whenever it rewrites the file: at the top level, in `key_policy`, in `dotenv` and in each member. They are written after the settings it knows. Removing a member removes that member's own.
+
+A misspelt setting is kept the same way and does nothing, so `sopsy doctor` lists the settings it does not know, by name.
+
+Comments are not kept: every command that changes `.sopsy.yml` writes it anew.
+
 The `.gitignore` rules `sopsy init` ensures are present:
 
 ```gitignore

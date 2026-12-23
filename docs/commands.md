@@ -72,7 +72,7 @@ Before anything else, `init` installs missing supporting tools (the `sopsy deps`
 
 | Flag | Description |
 | --- | --- |
-| `--overwrite` | Replace an existing `.sops.yaml`, recreate `.env.encrypted`, and reset `encrypted_globs` in `.sopsy.yml`. |
+| `--overwrite` | Replace an existing `.sops.yaml`, recreate `.env.encrypted`, and reset `encrypted_globs` in `.sopsy.yml`. [Settings this sopsy does not know](how-it-works.md#settings-from-a-newer-sopsy) are kept. |
 | `--allow-ancestor-repo` | Proceed when the nearest git repository is a parent directory (for example `$HOME`) rather than the current one. |
 | `--skip-deps` | Do not install missing supporting tools. Useful on shared or managed machines where `brew install` must not run. |
 
@@ -109,7 +109,7 @@ It reports six groups:
 - **Key stores** - which stores this machine can use (Secure Enclave, YubiKey, keychain), the `auto` order, and the store `auto` would pick. It warns about a [plaintext private key](key-stores.md#moving-off-the-file-store) in the keys file sopsy uses, by path and line.
 - **Keys file** - malformed lines (with the reason), keys listed twice, permissions that let other users in, the number and age of the [backups](key-stores.md#backups-of-your-keys-file), and temporary files a killed sopsy left behind, which may hold a copy of your keys. It never prints an identity.
 - **Tools** - where `sops`, `age`, and `git` resolve on `PATH`, and whether sops reads post-quantum keys (3.12.0 or newer; ✗ with the upgrade command otherwise).
-- **Repository** - git presence, `.sops.yaml` (and whether it lists post-quantum recipients your sops cannot read), `.sopsy.yml` presence and parsing (and whether it still names the removed `file` store), and the `.sopsy.sha` integrity checksum. A missing or stale checksum is **repaired** here - the doctor's one write - so after a legitimate manual edit of `.sopsy.yml`, run `sopsy doctor` and commit both files.
+- **Repository** - git presence, `.sops.yaml` (and whether it lists post-quantum recipients your sops cannot read), `.sopsy.yml` presence and parsing (and whether it still names the removed `file` store), [settings this sopsy does not know](how-it-works.md#settings-from-a-newer-sopsy) by name, and the `.sopsy.sha` integrity checksum. A missing or stale checksum is **repaired** here - the doctor's one write - so after a legitimate manual edit of `.sopsy.yml`, run `sopsy doctor` and commit both files.
 - **Recipients** - a loud reminder if no break-glass recipient is configured.
 
 ```bash

@@ -185,19 +185,32 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     // 9. Record sopsy's own state in `.sopsy.yml`. A re-run without --overwrite
     //    keeps the globs an existing file selects (a legacy file without the
     //    key gets the legacy layout's), so files it managed stay managed.
+    //    Settings this sopsy does not know are kept even with --overwrite, and
+    //    from a file edited by hand too: a newer sopsy may rely on them.
     let encrypted_globs = match Config::load_from_dir(&root) {
         Ok(existing) if !args.overwrite => existing.encrypted_globs,
         _ => Config::default().encrypted_globs,
     };
+    let previous = Config::load_unverified(root.join(CONFIG_FILE_NAME))
+        .map(|(previous, _)| previous)
+        .unwrap_or_default();
     let config = Config {
-        recipients: vec![recipient.clone()],
+        recipients: vec![with_unknown_settings_of(&recipient, &previous)],
         sops_version: sops::version_text(),
         key_policy: (!required.is_empty()).then_some(KeyPolicy { allowed: required }),
         encrypted_globs,
+        unknown: previous.unknown,
         ..Config::default()
     };
     let config_path = config.save_to_dir(&root)?;
     ui.success(format!("Wrote {}.", config_path.display()));
+    let kept = config.unknown_setting_names();
+    if !kept.is_empty() {
+        ui.info(format!(
+            "Kept settings this version of sopsy does not know: {}.",
+            kept.join(", ")
+        ));
+    }
 
     // 10. Create the break-glass emergency key while we're here — this is the
     //     moment the owner is most likely to actually do it. Run with
@@ -518,6 +531,20 @@ fn acquire_recipient(ui: &Ui, args: &InitArgs, allowed: Option<&[Store]>) -> Res
     // Record who generated this key (default to the system user at the prompt).
     let username = resolve_username(ui, args)?;
     Ok(make_recipient(name, identity.public_key, username).with_store(Some(identity.store)))
+}
+
+/// `recipient` with the unknown settings its entry has in `previous`, found by
+/// key, or by name when the member has a new key.
+fn with_unknown_settings_of(recipient: &Recipient, previous: &Config) -> Recipient {
+    let entry = previous
+        .recipients
+        .iter()
+        .find(|entry| entry.public_key == recipient.public_key)
+        .or_else(|| previous.recipient(&recipient.name));
+    Recipient {
+        unknown: entry.map(|entry| entry.unknown.clone()).unwrap_or_default(),
+        ..recipient.clone()
+    }
 }
 
 /// Build a [`Recipient`], attaching `username` only when it is `Some`.
