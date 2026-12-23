@@ -3,6 +3,9 @@
 
 use std::process::Command;
 use std::sync::OnceLock;
+use std::time::Duration;
+
+use crate::time_limit;
 
 /// Absolute, so a stripped `PATH` cannot hide the macOS version.
 const SW_VERS: &str = "/usr/bin/sw_vers";
@@ -37,6 +40,9 @@ impl Platform {
 const SYSCTL: &str = "/usr/sbin/sysctl";
 const SYSTEM_PROFILER: &str = "/usr/sbin/system_profiler";
 
+/// How long either may take to answer. Both take a second at most.
+const ANSWER_LIMIT: Duration = Duration::from_secs(10);
+
 /// Whether this Mac has Apple Silicon, asked of the hardware: an Intel build of
 /// sopsy also runs there, under Rosetta. Read once per process.
 pub(crate) fn is_apple_silicon() -> bool {
@@ -65,11 +71,10 @@ pub(crate) fn is_virtual_mac() -> bool {
     })
 }
 
-/// The standard output of `tool`, empty when it cannot be run.
+/// The standard output of `tool`, empty when it cannot be run or does not end.
 fn printed_by(tool: &str, args: &[&str]) -> String {
-    Command::new(tool)
-        .args(args)
-        .output()
+    let limit = time_limit::unless_a_test_shortens(ANSWER_LIMIT);
+    time_limit::output(Command::new(tool).args(args), limit)
         .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
         .unwrap_or_default()
 }
@@ -149,5 +154,22 @@ mod tests {
         let version = product_version(fake.to_str().unwrap());
         assert_eq!(version.as_deref(), Some("15.7.1\n"));
         assert_eq!(product_version("/nonexistent/sw_vers"), None);
+    }
+
+    /// `system_profiler` can stick, and nothing else would end it.
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial]
+    fn a_tool_that_never_ends_says_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let stuck = crate::test_support::write_sh_script(
+            dir.path(),
+            "system_profiler",
+            "echo partial\nexec sleep 30",
+        );
+        let _env = crate::test_support::EnvGuard::new().set("SOPSY_TOOL_ANSWER_SECONDS", "1");
+        let started = std::time::Instant::now();
+        assert_eq!(printed_by(stuck.to_str().unwrap(), &[]), "");
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 }
