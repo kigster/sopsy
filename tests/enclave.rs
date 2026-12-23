@@ -12,6 +12,7 @@ use std::path::Path;
 use assert_fs::TempDir;
 use serial_test::serial;
 use sopsy::hardware::enclave;
+use support::cwd_env::CwdEnvGuard;
 
 /// Write an executable fake `age-plugin-se` to `dir` that emits `body` (verbatim
 /// shell after the shebang) and return its path.
@@ -25,6 +26,7 @@ fn write_fake_plugin(dir: &Path, body: &str) -> std::path::PathBuf {
 #[serial]
 fn generate_identity_parses_fake_keygen_output() {
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
     // Mimics the real `age-plugin-se keygen` identity file printed to stdout,
     // with the `Public key:` summary on stderr.
     let body = r#"
@@ -38,10 +40,7 @@ echo "Public key: age1se1qg8vwwqhztnh3vpt2nf2xwn7famktxlmp0nmkfltp8lkvzp8nafkqle
 "#;
     let script = write_fake_plugin(dir.path(), body);
 
-    // SAFETY: serialized via `#[serial]`.
-    unsafe {
-        std::env::set_var(enclave::PLUGIN_BIN_ENV, &script);
-    }
+    guard.set_var(enclave::PLUGIN_BIN_ENV, &script);
 
     enclave::ensure_available().unwrap();
     let id = enclave::generate_identity(Some("any-biometry-or-passcode")).unwrap();
@@ -51,23 +50,16 @@ echo "Public key: age1se1qg8vwwqhztnh3vpt2nf2xwn7famktxlmp0nmkfltp8lkvzp8nafkqle
         "age1se1qg8vwwqhztnh3vpt2nf2xwn7famktxlmp0nmkfltp8lkvzp8nafkqleh258"
     );
     assert_eq!(id.identity, "AGE-PLUGIN-SE-1QFAKEIDENTITYDATA");
-
-    // SAFETY: see above.
-    unsafe {
-        std::env::remove_var(enclave::PLUGIN_BIN_ENV);
-    }
 }
 
 #[test]
 #[serial]
 fn generate_identity_surfaces_nonzero_exit() {
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
     let script = write_fake_plugin(dir.path(), "echo 'boom' 1>&2\nexit 3\n");
 
-    // SAFETY: serialized via `#[serial]`.
-    unsafe {
-        std::env::set_var(enclave::PLUGIN_BIN_ENV, &script);
-    }
+    guard.set_var(enclave::PLUGIN_BIN_ENV, &script);
 
     let err = enclave::generate_identity(None).unwrap_err();
     match err {
@@ -77,24 +69,13 @@ fn generate_identity_surfaces_nonzero_exit() {
         }
         other => panic!("expected ProcessFailed, got {other:?}"),
     }
-
-    // SAFETY: see above.
-    unsafe {
-        std::env::remove_var(enclave::PLUGIN_BIN_ENV);
-    }
 }
 
 #[test]
 #[serial]
 fn ensure_available_errors_when_missing() {
-    // SAFETY: serialized via `#[serial]`.
-    unsafe {
-        std::env::set_var(enclave::PLUGIN_BIN_ENV, "/nonexistent/age-plugin-se-xyz");
-    }
+    let mut guard = CwdEnvGuard::new();
+    guard.set_var(enclave::PLUGIN_BIN_ENV, "/nonexistent/age-plugin-se-xyz");
     let err = enclave::ensure_available().unwrap_err();
     assert!(matches!(err, sopsy::error::Error::ToolNotFound(_)));
-    // SAFETY: see above.
-    unsafe {
-        std::env::remove_var(enclave::PLUGIN_BIN_ENV);
-    }
 }

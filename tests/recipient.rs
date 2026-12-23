@@ -27,6 +27,7 @@ use sopsy::config::{Config, MemberState};
 use sopsy::error::Error;
 use sopsy::sops::{self, FileType};
 use sopsy::ui::Ui;
+use support::cwd_env::CwdEnvGuard;
 
 /// A non-interactive, color-free UI for driving commands in tests.
 fn test_ui() -> Ui {
@@ -91,24 +92,11 @@ fn write_sopsy_yml(dir: &Path, public_key: &str) {
     std::fs::write(dir.join(".sopsy.yml"), config).unwrap();
 }
 
-/// Set or clear `SOPS_AGE_KEY_FILE`.
-///
-/// # Safety
-/// Callers must be serialized (`#[serial]`) so no other thread races on env.
-fn set_age_key_file(path: Option<&Path>) {
-    unsafe {
-        match path {
-            Some(p) => std::env::set_var("SOPS_AGE_KEY_FILE", p),
-            None => std::env::remove_var("SOPS_AGE_KEY_FILE"),
-        }
-    }
-}
-
 /// Build the full real-file fixture and return `(repo, key_a, key_b)`.
 ///
 /// The current directory is changed to the repo root (required so `sops` finds
-/// `.sops.yaml`); callers restore it via [`restore_cwd`].
-fn setup_repo(dir: &Path) -> (PathBuf, KeyPair, KeyPair) {
+/// `.sops.yaml`) through the caller's `guard`, which restores it.
+fn setup_repo(guard: &mut CwdEnvGuard, dir: &Path) -> (PathBuf, KeyPair, KeyPair) {
     let (a_pub, a_file) = generate_age_key(dir, "keyA.txt");
     let (b_pub, b_file) = generate_age_key(dir, "keyB.txt");
 
@@ -116,7 +104,7 @@ fn setup_repo(dir: &Path) -> (PathBuf, KeyPair, KeyPair) {
     write_sops_yaml(dir, &a_pub);
     write_sopsy_yml(dir, &a_pub);
 
-    std::env::set_current_dir(dir).unwrap();
+    guard.set_current_dir(dir);
 
     // Encrypt FOO=bar to key A (encryption needs no secret key, only `.sops.yaml`).
     let encrypted = dir.join(".env.encrypted");
@@ -139,11 +127,6 @@ fn setup_repo(dir: &Path) -> (PathBuf, KeyPair, KeyPair) {
 struct KeyPair {
     public: String,
     file: PathBuf,
-}
-
-/// Restore the process working directory to `original`.
-fn restore_cwd(original: &Path) {
-    std::env::set_current_dir(original).unwrap();
 }
 
 fn add_command(
@@ -175,16 +158,6 @@ fn write_script(path: &Path, body: &str) {
     support::write_executable(path, format!("#!/bin/sh\n{body}"));
 }
 
-/// Set or clear an arbitrary environment variable (callers must be `#[serial]`).
-fn set_env(key: &str, value: Option<&Path>) {
-    unsafe {
-        match value {
-            Some(v) => std::env::set_var(key, v),
-            None => std::env::remove_var(key),
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // `recipient keygen` — Secure Enclave identity generation (fake age-plugin-se).
 // ---------------------------------------------------------------------------
@@ -192,7 +165,6 @@ fn set_env(key: &str, value: Option<&Path>) {
 #[test]
 #[serial]
 fn keygen_generates_and_prints_enclave_identity() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
 
     let fake_pubkey = "age1se1qg8vwwqhztnh3vpt2nf2xwn7famktxlmp0nmkfltp8lkvzp8nafkqleh258";
@@ -241,8 +213,6 @@ fn keygen_generates_and_prints_enclave_identity() {
         logged.contains("keygen") && logged.contains("--access-control=any-biometry-or-passcode"),
         "keygen should forward age flags to age-plugin-se; got:\n{logged}"
     );
-
-    restore_cwd(&original);
 }
 
 // ---------------------------------------------------------------------------
@@ -252,14 +222,14 @@ fn keygen_generates_and_prints_enclave_identity() {
 #[test]
 #[serial]
 fn break_glass_generates_registers_and_deletes_local_files() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, _key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, _key_b) = setup_repo(&mut guard, dir.path());
 
     // updatekeys must decrypt the existing secret with the primary key A.
-    set_age_key_file(Some(&key_a.file));
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
     // Non-interactively confirm the (simulated) offline copy.
-    set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+    guard.set_var("SOPSY_ASSUME_YES", "1");
 
     let out_prefix = repo.join("break-glass-key");
     recipient::run(
@@ -304,10 +274,6 @@ fn break_glass_generates_registers_and_deletes_local_files() {
     );
     let decrypted = sops::decrypt(&repo.join(".env.encrypted"), FileType::Dotenv).unwrap();
     assert!(decrypted.contains("FOO=bar"), "key A should still decrypt");
-
-    set_env("SOPSY_ASSUME_YES", None);
-    set_age_key_file(None);
-    restore_cwd(&original);
 }
 
 /// Review of #102: the public half is a destination too. A symlink there is
@@ -317,11 +283,11 @@ fn break_glass_generates_registers_and_deletes_local_files() {
 #[test]
 #[serial]
 fn ci_ceremony_refuses_a_symlinked_public_half() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, _key_b) = setup_repo(dir.path());
-    set_age_key_file(Some(&key_a.file));
-    set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, _key_b) = setup_repo(&mut guard, dir.path());
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
+    guard.set_var("SOPSY_ASSUME_YES", "1");
 
     let out_prefix = repo.join("ci");
     let victim = repo.join("victim.txt");
@@ -340,9 +306,7 @@ fn ci_ceremony_refuses_a_symlinked_public_half() {
         }),
     );
 
-    set_env("SOPSY_ASSUME_YES", None);
-    set_age_key_file(None);
-    restore_cwd(&original);
+    drop(guard);
 
     assert!(
         matches!(result, Err(Error::Symlink(_))),
@@ -364,11 +328,11 @@ fn ci_ceremony_refuses_a_symlinked_public_half() {
 #[test]
 #[serial]
 fn break_glass_leaves_no_private_key_when_the_public_half_cannot_be_written() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, _key_b) = setup_repo(dir.path());
-    set_age_key_file(Some(&key_a.file));
-    set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, _key_b) = setup_repo(&mut guard, dir.path());
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
+    guard.set_var("SOPSY_ASSUME_YES", "1");
 
     // A directory where the public half belongs makes that write fail.
     let out_prefix = repo.join("bg");
@@ -385,9 +349,7 @@ fn break_glass_leaves_no_private_key_when_the_public_half_cannot_be_written() {
         }),
     );
 
-    set_env("SOPSY_ASSUME_YES", None);
-    set_age_key_file(None);
-    restore_cwd(&original);
+    drop(guard);
 
     assert!(result.is_err(), "the ceremony must fail, got {result:?}");
     let private = with_suffix_test(&out_prefix, "private");
@@ -403,9 +365,9 @@ fn break_glass_leaves_no_private_key_when_the_public_half_cannot_be_written() {
 #[test]
 #[serial]
 fn break_glass_non_interactive_without_optin_fails_before_writing() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, _key_a, _key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, _key_a, _key_b) = setup_repo(&mut guard, dir.path());
 
     // No SOPSY_ASSUME_YES and a non-interactive UI: must fail fast.
     let out_prefix = repo.join("bg");
@@ -427,18 +389,16 @@ fn break_glass_non_interactive_without_optin_fails_before_writing() {
     assert!(!with_suffix_test(&out_prefix, "public").exists());
     let config = Config::load_from_dir(&repo).unwrap();
     assert!(config.recipient("break-glass").is_none());
-
-    restore_cwd(&original);
 }
 
 #[test]
 #[serial]
 fn existing_output_file_error_names_that_file_and_the_flag() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, _key_b) = setup_repo(dir.path());
-    set_age_key_file(Some(&key_a.file));
-    set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, _key_b) = setup_repo(&mut guard, dir.path());
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
+    guard.set_var("SOPSY_ASSUME_YES", "1");
 
     let out_prefix = repo.join("bg");
     let private = with_suffix_test(&out_prefix, "private");
@@ -464,9 +424,6 @@ fn existing_output_file_error_names_that_file_and_the_flag() {
         "got: {message}"
     );
     assert_eq!(std::fs::read_to_string(&private).unwrap(), "KEEP\n");
-
-    set_env("SOPSY_ASSUME_YES", None);
-    restore_cwd(&original);
 }
 
 // ---------------------------------------------------------------------------
@@ -550,14 +507,14 @@ fn break_glass_treats_stdin_eof_as_cancel_not_confirmation() {
 #[test]
 #[serial]
 fn ci_ceremony_generates_registers_and_deletes_local_files() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, _key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, _key_b) = setup_repo(&mut guard, dir.path());
 
     // updatekeys must decrypt the existing secret with the admin key A.
-    set_age_key_file(Some(&key_a.file));
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
     // Non-interactively confirm the (simulated) CI-secret upload.
-    set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+    guard.set_var("SOPSY_ASSUME_YES", "1");
 
     let out_prefix = repo.join("ci");
     recipient::run(
@@ -603,18 +560,14 @@ fn ci_ceremony_generates_registers_and_deletes_local_files() {
     );
     let decrypted = sops::decrypt(&repo.join(".env.encrypted"), FileType::Dotenv).unwrap();
     assert!(decrypted.contains("FOO=bar"), "key A should still decrypt");
-
-    set_env("SOPSY_ASSUME_YES", None);
-    set_age_key_file(None);
-    restore_cwd(&original);
 }
 
 #[test]
 #[serial]
 fn ci_non_interactive_without_optin_fails_before_writing() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, _key_a, _key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, _key_a, _key_b) = setup_repo(&mut guard, dir.path());
 
     // No SOPSY_ASSUME_YES and a non-interactive UI: must fail fast.
     let out_prefix = repo.join("ci");
@@ -636,8 +589,6 @@ fn ci_non_interactive_without_optin_fails_before_writing() {
     assert!(!with_suffix_test(&out_prefix, "public").exists());
     let config = Config::load_from_dir(&repo).unwrap();
     assert!(config.recipient("ci").is_none());
-
-    restore_cwd(&original);
 }
 
 /// A `.sopsy.yml` with alice (active) and bob (pending), with an optional extra
@@ -752,6 +703,7 @@ fn join_with_sopsy_file_targets_custom_path() {
 }
 
 #[test]
+#[serial]
 fn join_with_missing_sopsy_file_errors() {
     let err = join::run(
         &test_ui(),
@@ -772,8 +724,8 @@ fn join_with_missing_sopsy_file_errors() {
 #[test]
 #[serial]
 fn join_generates_enclave_identity_with_fake_plugin() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
     git_init(dir.path());
     std::fs::write(
         dir.path().join(".sopsy.yml"),
@@ -787,7 +739,7 @@ fn join_generates_enclave_identity_with_fake_plugin() {
         &plugin,
         &format!("cat <<'EOF'\n# public key: {fake_pub}\nAGE-PLUGIN-SE-1QFAKE\nEOF\n"),
     );
-    std::env::set_current_dir(dir.path()).unwrap();
+    guard.set_current_dir(dir.path());
 
     let output = assert_cmd::Command::cargo_bin("sopsy")
         .unwrap()
@@ -809,8 +761,6 @@ fn join_generates_enclave_identity_with_fake_plugin() {
     let m = cfg.recipient("newbie").expect("newbie recorded");
     assert!(m.is_pending());
     assert_eq!(m.public_key, fake_pub);
-
-    restore_cwd(&original);
 }
 
 #[test]
@@ -991,7 +941,8 @@ fn approve_with_git_flag_stages_the_membership_files() {
 #[serial]
 fn approve_proceeds_without_timestamp_and_warns_on_no_age_rule() {
     with_repo(|dir| {
-        set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+        let mut guard = CwdEnvGuard::new();
+        guard.set_var("SOPSY_ASSUME_YES", "1");
         // bob is pending without a timestamp; the .sops.yaml rule has no `age:`,
         // exercising both the missing-timestamp and zero-modified warn branches.
         flow_repo(
@@ -1010,7 +961,6 @@ fn approve_proceeds_without_timestamp_and_warns_on_no_age_rule() {
         .expect("approve should succeed");
         let cfg = Config::load_from_dir(dir).unwrap();
         assert_eq!(cfg.recipient("bob").unwrap().state, MemberState::Active);
-        set_env("SOPSY_ASSUME_YES", None);
     });
 }
 
@@ -1019,7 +969,8 @@ fn approve_proceeds_without_timestamp_and_warns_on_no_age_rule() {
 fn approve_handles_unparseable_and_future_timestamps() {
     // Unparseable timestamp: warns, proceeds.
     with_repo(|dir| {
-        set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+        let mut guard = CwdEnvGuard::new();
+        guard.set_var("SOPSY_ASSUME_YES", "1");
         flow_repo(
             dir,
             Some(&sopsy_with_pending_bob("    requested_at: not-a-date\n")),
@@ -1042,11 +993,11 @@ fn approve_handles_unparseable_and_future_timestamps() {
                 .state,
             MemberState::Active
         );
-        set_env("SOPSY_ASSUME_YES", None);
     });
     // Future timestamp: treated as fresh.
     with_repo(|dir| {
-        set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+        let mut guard = CwdEnvGuard::new();
+        guard.set_var("SOPSY_ASSUME_YES", "1");
         flow_repo(
             dir,
             Some(&sopsy_with_pending_bob(
@@ -1063,7 +1014,6 @@ fn approve_handles_unparseable_and_future_timestamps() {
             },
         )
         .expect("a future-dated request is fresh");
-        set_env("SOPSY_ASSUME_YES", None);
     });
 }
 
@@ -1071,7 +1021,8 @@ fn approve_handles_unparseable_and_future_timestamps() {
 #[serial]
 fn approve_stale_request_with_allow_expired_proceeds() {
     with_repo(|dir| {
-        set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+        let mut guard = CwdEnvGuard::new();
+        guard.set_var("SOPSY_ASSUME_YES", "1");
         flow_repo(
             dir,
             Some(&sopsy_with_pending_bob(
@@ -1096,7 +1047,6 @@ fn approve_stale_request_with_allow_expired_proceeds() {
                 .state,
             MemberState::Active
         );
-        set_env("SOPSY_ASSUME_YES", None);
     });
 }
 
@@ -1104,7 +1054,8 @@ fn approve_stale_request_with_allow_expired_proceeds() {
 #[serial]
 fn approve_non_interactive_without_optin_errors_at_vouch() {
     with_repo(|dir| {
-        set_env("SOPSY_ASSUME_YES", None); // ensure no automation opt-in
+        let mut guard = CwdEnvGuard::new();
+        guard.remove_var("SOPSY_ASSUME_YES"); // ensure no automation opt-in
         flow_repo(
             dir,
             Some(&sopsy_with_pending_bob("")),
@@ -1217,21 +1168,20 @@ fn ceremonies_with_yes_flag_but_no_optin_still_fail() {
 #[test]
 #[serial]
 fn approve_rolls_back_when_reencryption_fails() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
     flow_repo(
         dir.path(),
         Some(&sopsy_with_pending_bob("")),
         Some(SOPS_ALICE_ONLY),
     );
+    guard.set_current_dir(dir.path());
     std::fs::write(dir.path().join("secret.encrypted"), "FOO=ENC[x]\n").unwrap();
-    set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+    guard.set_var("SOPSY_ASSUME_YES", "1");
 
     let fake = dir.path().join("fake-sops.sh");
     write_script(&fake, "echo 'cannot get data key' >&2\nexit 1\n");
-    unsafe {
-        std::env::set_var("SOPSY_SOPS_BIN", &fake);
-    }
+    guard.set_var("SOPSY_SOPS_BIN", &fake);
 
     let err = approve::run(
         &test_ui(),
@@ -1252,12 +1202,6 @@ fn approve_rolls_back_when_reencryption_fails() {
             .state,
         MemberState::Pending
     );
-
-    unsafe {
-        std::env::remove_var("SOPSY_SOPS_BIN");
-    }
-    set_env("SOPSY_ASSUME_YES", None);
-    restore_cwd(&original);
 }
 
 /// Local mirror of the production `with_suffix` helper for assertions.
@@ -1275,9 +1219,9 @@ fn with_suffix_test(path: &Path, suffix: &str) -> PathBuf {
 #[test]
 #[serial]
 fn join_records_pending_member_without_granting_access() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, _key_a, key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, _key_a, key_b) = setup_repo(&mut guard, dir.path());
 
     join::run(
         &test_ui(),
@@ -1311,8 +1255,6 @@ fn join_records_pending_member_without_granting_access() {
         !sops_yaml.contains(&key_b.public),
         "pending key must not appear in .sops.yaml"
     );
-
-    restore_cwd(&original);
 }
 
 #[test]
@@ -1340,9 +1282,9 @@ fn join_rejects_existing_member() {
 #[test]
 #[serial]
 fn approve_activates_pending_member_and_rekeys() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, key_b) = setup_repo(&mut guard, dir.path());
 
     // bob requests access.
     join::run(
@@ -1360,8 +1302,8 @@ fn approve_activates_pending_member_and_rekeys() {
     .expect("join should succeed");
 
     // An existing member (key A) approves; auto-vouch for the test.
-    set_age_key_file(Some(&key_a.file));
-    set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
+    guard.set_var("SOPSY_ASSUME_YES", "1");
     approve::run(
         &test_ui(),
         &ApproveArgs {
@@ -1392,16 +1334,12 @@ fn approve_activates_pending_member_and_rekeys() {
     );
 
     // bob (key B) can now decrypt the existing secret.
-    set_age_key_file(Some(&key_b.file));
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_b.file);
     let plain = sops::decrypt(&repo.join(".env.encrypted"), FileType::Dotenv).unwrap();
     assert!(
         plain.contains("FOO=bar"),
         "newly approved member should decrypt"
     );
-
-    set_env("SOPSY_ASSUME_YES", None);
-    set_age_key_file(None);
-    restore_cwd(&original);
 }
 
 /// Run `git <args>` in `dir` with a throwaway identity, asserting success.
@@ -1461,9 +1399,9 @@ fn approve_bob() -> sopsy::error::Result<()> {
 #[test]
 #[serial]
 fn approve_refuses_a_join_branch_that_changes_an_encrypted_file() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, key_b) = setup_repo(&mut guard, dir.path());
     git_in(&repo, &["checkout", "-q", "-b", "main"]);
     git_in(&repo, &["add", "-A"]);
     git_in(&repo, &["commit", "-q", "-m", "initial"]);
@@ -1480,12 +1418,10 @@ fn approve_refuses_a_join_branch_that_changes_an_encrypted_file() {
     let planted = std::fs::read(&secret).unwrap();
     let sops_yaml_before = std::fs::read(repo.join(".sops.yaml")).unwrap();
 
-    set_age_key_file(Some(&key_a.file));
-    set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
+    guard.set_var("SOPSY_ASSUME_YES", "1");
     let result = approve_bob();
-    set_env("SOPSY_ASSUME_YES", None);
-    set_age_key_file(None);
-    restore_cwd(&original);
+    drop(guard);
 
     let err = result.expect_err("approve must refuse a branch that changed a secret");
     assert!(
@@ -1510,9 +1446,9 @@ fn approve_refuses_a_join_branch_that_changes_an_encrypted_file() {
 #[test]
 #[serial]
 fn approve_accepts_a_join_branch_that_changes_only_membership_files() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, key_b) = setup_repo(&mut guard, dir.path());
     git_in(&repo, &["checkout", "-q", "-b", "main"]);
     git_in(&repo, &["add", "-A"]);
     git_in(&repo, &["commit", "-q", "-m", "initial"]);
@@ -1522,12 +1458,10 @@ fn approve_accepts_a_join_branch_that_changes_only_membership_files() {
     git_in(&repo, &["add", "-A"]);
     git_in(&repo, &["commit", "-q", "-m", "join bob"]);
 
-    set_age_key_file(Some(&key_a.file));
-    set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
+    guard.set_var("SOPSY_ASSUME_YES", "1");
     let result = approve_bob();
-    set_env("SOPSY_ASSUME_YES", None);
-    set_age_key_file(None);
-    restore_cwd(&original);
+    drop(guard);
 
     result.expect("a join-only branch should be approved");
     let config = Config::load_from_dir(&repo).unwrap();
@@ -1598,7 +1532,8 @@ fn approve_unknown_and_already_active_error() {
 #[serial]
 fn approve_batch_marks_all_named_members_active() {
     with_repo(|dir| {
-        set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+        let mut guard = CwdEnvGuard::new();
+        guard.set_var("SOPSY_ASSUME_YES", "1");
         // alice active; bob and colin both pending (two onboarding PRs merged).
         let sopsy = "recipients:\n  - name: alice\n    public_key: age1alice\n  \
             - name: bob\n    public_key: age1bob\n    state: pending\n  \
@@ -1616,7 +1551,6 @@ fn approve_batch_marks_all_named_members_active() {
         let cfg = Config::load_from_dir(dir).unwrap();
         assert_eq!(cfg.recipient("bob").unwrap().state, MemberState::Active);
         assert_eq!(cfg.recipient("colin").unwrap().state, MemberState::Active);
-        set_env("SOPSY_ASSUME_YES", None);
     });
 }
 
@@ -1624,7 +1558,8 @@ fn approve_batch_marks_all_named_members_active() {
 #[serial]
 fn approve_interactive_approves_every_pending_member() {
     with_repo(|dir| {
-        set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+        let mut guard = CwdEnvGuard::new();
+        guard.set_var("SOPSY_ASSUME_YES", "1");
         let sopsy = "recipients:\n  - name: alice\n    public_key: age1alice\n  \
             - name: bob\n    public_key: age1bob\n    state: pending\n  \
             - name: colin\n    public_key: age1colin\n    state: pending\n";
@@ -1642,7 +1577,6 @@ fn approve_interactive_approves_every_pending_member() {
         let cfg = Config::load_from_dir(dir).unwrap();
         assert_eq!(cfg.recipient("bob").unwrap().state, MemberState::Active);
         assert_eq!(cfg.recipient("colin").unwrap().state, MemberState::Active);
-        set_env("SOPSY_ASSUME_YES", None);
     });
 }
 
@@ -1676,7 +1610,8 @@ fn approve_interactive_skips_stale_and_errors_when_nothing_approved() {
 #[serial]
 fn approve_deduplicates_repeated_names() {
     with_repo(|dir| {
-        set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+        let mut guard = CwdEnvGuard::new();
+        guard.set_var("SOPSY_ASSUME_YES", "1");
         flow_repo(
             dir,
             Some(&sopsy_with_pending_bob("")),
@@ -1694,7 +1629,6 @@ fn approve_deduplicates_repeated_names() {
         .expect("repeated names should dedupe and succeed");
         let cfg = Config::load_from_dir(dir).unwrap();
         assert_eq!(cfg.recipient("bob").unwrap().state, MemberState::Active);
-        set_env("SOPSY_ASSUME_YES", None);
     });
 }
 
@@ -1702,7 +1636,8 @@ fn approve_deduplicates_repeated_names() {
 #[serial]
 fn join_then_batch_approve_handles_multiword_names() {
     with_repo(|dir| {
-        set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+        let mut guard = CwdEnvGuard::new();
+        guard.set_var("SOPSY_ASSUME_YES", "1");
         // Start from a repo where alice is already an active member.
         flow_repo(dir, Some(SOPSY_TWO), Some(SOPS_ALICE_ONLY));
 
@@ -1749,7 +1684,6 @@ fn join_then_batch_approve_handles_multiword_names() {
             cfg.recipient("Colin Powell").unwrap().state,
             MemberState::Active
         );
-        set_env("SOPSY_ASSUME_YES", None);
     });
 }
 
@@ -1757,9 +1691,9 @@ fn join_then_batch_approve_handles_multiword_names() {
 #[serial]
 fn join_defaults_username_to_system_user() {
     with_repo(|dir| {
+        let mut guard = CwdEnvGuard::new();
         flow_repo(dir, Some(SOPSY_TWO), Some(SOPS_ALICE_ONLY));
-        let saved_user = std::env::var("USER").ok();
-        set_env("USER", Some(Path::new("kig")));
+        guard.set_var("USER", "kig");
 
         join::run(
             &test_ui(),
@@ -1784,11 +1718,6 @@ fn join_defaults_username_to_system_user() {
             Some("kig"),
             "with no --username, join records $USER"
         );
-
-        match &saved_user {
-            Some(u) => set_env("USER", Some(Path::new(u))),
-            None => set_env("USER", None),
-        }
     });
 }
 
@@ -1796,15 +1725,15 @@ fn join_defaults_username_to_system_user() {
 #[serial]
 fn approve_records_approver_provenance() {
     with_repo(|dir| {
+        let mut guard = CwdEnvGuard::new();
         // The approver's $USER matches an active member's `username`, so the
         // provenance reads "Full Name (username)".
         let sopsy = "recipients:\n  \
             - name: Konstantin Gredeskoul\n    public_key: age1kig\n    username: kig\n  \
             - name: bob\n    public_key: age1bob\n    state: pending\n";
         flow_repo(dir, Some(sopsy), Some(SOPS_ALICE_ONLY));
-        set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
-        let saved_user = std::env::var("USER").ok();
-        set_env("USER", Some(Path::new("kig")));
+        guard.set_var("SOPSY_ASSUME_YES", "1");
+        guard.set_var("USER", "kig");
 
         approve::run(
             &test_ui(),
@@ -1824,12 +1753,6 @@ fn approve_records_approver_provenance() {
             "approver resolves to `Full Name (username)`"
         );
         assert!(bob.approved_at.is_some(), "approval date must be recorded");
-
-        match &saved_user {
-            Some(u) => set_env("USER", Some(Path::new(u))),
-            None => set_env("USER", None),
-        }
-        set_env("SOPSY_ASSUME_YES", None);
     });
 }
 
@@ -1915,12 +1838,12 @@ fn approve_with_no_pending_members_errors() {
 #[test]
 #[serial]
 fn add_registers_recipient_and_rewraps_secrets() {
-    let original_cwd = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, key_b) = setup_repo(&mut guard, dir.path());
 
     // `updatekeys` must be able to decrypt the existing file with key A.
-    set_age_key_file(Some(&key_a.file));
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
 
     recipient::run(
         &test_ui(),
@@ -1945,7 +1868,7 @@ fn add_registers_recipient_and_rewraps_secrets() {
 
     // After the implicit `updatekeys`, the secret decrypts with key B...
     let encrypted = repo.join(".env.encrypted");
-    set_age_key_file(Some(&key_b.file));
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_b.file);
     let with_b = sops::decrypt(&encrypted, FileType::Dotenv).unwrap();
     assert!(
         with_b.contains("FOO=bar"),
@@ -1953,15 +1876,12 @@ fn add_registers_recipient_and_rewraps_secrets() {
     );
 
     // ...and still decrypts with key A.
-    set_age_key_file(Some(&key_a.file));
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
     let with_a = sops::decrypt(&encrypted, FileType::Dotenv).unwrap();
     assert!(
         with_a.contains("FOO=bar"),
         "key A should still decrypt; got {with_a}"
     );
-
-    set_age_key_file(None);
-    restore_cwd(&original_cwd);
 }
 
 /// The files `git add`ed into the index of `repo`, as relative path strings.
@@ -1986,14 +1906,14 @@ fn staged_files(repo: &Path) -> Vec<String> {
 #[test]
 #[serial]
 fn add_refuses_a_symlink_to_ciphertext_outside_the_repo() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
     let repo_dir = dir.path().join("repo");
     let outside = dir.path().join("outside");
     std::fs::create_dir_all(&repo_dir).unwrap();
     std::fs::create_dir_all(&outside).unwrap();
-    let (repo, key_a, key_b) = setup_repo(&repo_dir);
-    set_age_key_file(Some(&key_a.file));
+    let (repo, key_a, key_b) = setup_repo(&mut guard, &repo_dir);
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
 
     // Another project's secret, encrypted for A only, living outside the repo.
     let staging = repo.join("victim.env.encrypted");
@@ -2011,8 +1931,7 @@ fn add_refuses_a_symlink_to_ciphertext_outside_the_repo() {
         &add_command("extra", &key_b.public, false, false),
     );
 
-    set_age_key_file(None);
-    restore_cwd(&original);
+    drop(guard);
 
     let err = result.expect_err("a planted symlink must make `recipient add` refuse");
     assert!(
@@ -2044,10 +1963,10 @@ fn snapshot(repo: &Path, extra: &[&Path]) -> Vec<Option<Vec<u8>>> {
 #[test]
 #[serial]
 fn membership_and_rotation_reach_a_nested_file_the_creation_rule_covers() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, key_b) = setup_repo(dir.path());
-    set_age_key_file(Some(&key_a.file));
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, key_b) = setup_repo(&mut guard, dir.path());
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
 
     let encrypt_at = |rel: &str| {
         let path = repo.join(rel);
@@ -2080,8 +1999,7 @@ fn membership_and_rotation_reach_a_nested_file_the_creation_rule_covers() {
     let removed = recipient::run(&test_ui(), &remove_command("extra", false));
     let after_remove = std::fs::read_to_string(&nested).unwrap();
 
-    set_age_key_file(None);
-    restore_cwd(&original);
+    drop(guard);
 
     added.expect("adding a recipient should succeed");
     assert!(
@@ -2127,12 +2045,12 @@ fn write_unfollowable_sops_yaml(repo: &Path, public_key: &str) {
 #[test]
 #[serial]
 fn remove_refuses_a_glob_only_rekey_without_yes_but_add_and_approve_proceed() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, key_b) = setup_repo(&mut guard, dir.path());
     write_unfollowable_sops_yaml(&repo, &key_a.public);
-    set_age_key_file(Some(&key_a.file));
-    set_env("SOPSY_ASSUME_YES", None);
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
+    guard.remove_var("SOPSY_ASSUME_YES");
 
     let added = recipient::run(
         &test_ui(),
@@ -2153,12 +2071,9 @@ fn remove_refuses_a_glob_only_rekey_without_yes_but_add_and_approve_proceed() {
         .is_none();
 
     bob_joins(&key_b);
-    set_env("SOPSY_ASSUME_YES", Some(Path::new("1")));
+    guard.set_var("SOPSY_ASSUME_YES", "1");
     let approved = approve_bob();
-    set_env("SOPSY_ASSUME_YES", None);
-
-    set_age_key_file(None);
-    restore_cwd(&original);
+    drop(guard);
 
     added.expect("recipient add warns and proceeds");
     let err = removed.expect_err("recipient remove must refuse a glob-only re-key");
@@ -2178,11 +2093,11 @@ fn remove_refuses_a_glob_only_rekey_without_yes_but_add_and_approve_proceed() {
 #[test]
 #[serial]
 fn rotate_data_key_refuses_a_glob_only_rotation_without_yes() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, _key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, _key_b) = setup_repo(&mut guard, dir.path());
     write_unfollowable_sops_yaml(&repo, &key_a.public);
-    restore_cwd(&original);
+    drop(guard);
 
     let rotate = |yes: bool| {
         let mut cmd = assert_cmd::Command::cargo_bin("sopsy").unwrap();
@@ -2224,10 +2139,10 @@ fn rotate_data_key_refuses_a_glob_only_rotation_without_yes() {
 #[test]
 #[serial]
 fn a_tracked_symlinked_encrypted_file_makes_recipient_add_refuse_and_check_fail() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, key_b) = setup_repo(dir.path());
-    set_age_key_file(Some(&key_a.file));
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, key_b) = setup_repo(&mut guard, dir.path());
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
 
     // No glob selects the target, and its name lacks `.encrypted`, so
     // discovery meets it only through the link. The second rule lets sops
@@ -2269,8 +2184,7 @@ fn a_tracked_symlinked_encrypted_file_makes_recipient_add_refuse_and_check_fail(
     let removed = recipient::run(&test_ui(), &remove_command("second", false));
     let checked = sopsy::commands::check::run(&test_ui());
 
-    set_age_key_file(None);
-    restore_cwd(&original);
+    drop(guard);
 
     let refusal = "`alias.env.encrypted` is a symlink to `shared/app.env`";
     for (what, result) in [("add", added), ("remove", removed)] {
@@ -2296,10 +2210,10 @@ fn a_tracked_symlinked_encrypted_file_makes_recipient_add_refuse_and_check_fail(
 #[test]
 #[serial]
 fn add_with_git_flag_stages_the_membership_files() {
-    let original_cwd = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, key_b) = setup_repo(dir.path());
-    set_age_key_file(Some(&key_a.file));
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, key_b) = setup_repo(&mut guard, dir.path());
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
 
     // Same as a plain `add`, but with the global `--git` flag resolved onto the
     // Ui: afterwards every file the command touched must sit in the git index.
@@ -2316,18 +2230,15 @@ fn add_with_git_flag_stages_the_membership_files() {
             "`{expected}` should be staged after --git; staged: {staged:?}"
         );
     }
-
-    set_age_key_file(None);
-    restore_cwd(&original_cwd);
 }
 
 #[test]
 #[serial]
 fn remove_with_git_flag_stages_the_membership_files() {
-    let original_cwd = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, key_b) = setup_repo(dir.path());
-    set_age_key_file(Some(&key_a.file));
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, key_b) = setup_repo(&mut guard, dir.path());
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
 
     // Register a second recipient first (plain add), then revoke it with `--git`:
     // the revocation touches all three config files plus the re-wrapped secret,
@@ -2348,19 +2259,16 @@ fn remove_with_git_flag_stages_the_membership_files() {
             "`{expected}` should be staged after remove --git; staged: {staged:?}"
         );
     }
-
-    set_age_key_file(None);
-    restore_cwd(&original_cwd);
 }
 
 #[test]
 #[serial]
 fn remove_revokes_recipient_and_rewraps_secrets() {
-    let original_cwd = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, key_b) = setup_repo(&mut guard, dir.path());
 
-    set_age_key_file(Some(&key_a.file));
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
     recipient::run(
         &test_ui(),
         &add_command("second", &key_b.public, false, false),
@@ -2368,7 +2276,7 @@ fn remove_revokes_recipient_and_rewraps_secrets() {
     .expect("recipient add should succeed");
 
     // Removing only needs an existing key (A) to re-wrap the file.
-    set_age_key_file(Some(&key_a.file));
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
     recipient::run(&test_ui(), &remove_command("second", false))
         .expect("recipient remove should succeed");
 
@@ -2386,37 +2294,33 @@ fn remove_revokes_recipient_and_rewraps_secrets() {
 
     // Key B can no longer decrypt; key A still can.
     let encrypted = repo.join(".env.encrypted");
-    set_age_key_file(Some(&key_b.file));
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_b.file);
     assert!(
         sops::decrypt(&encrypted, FileType::Dotenv).is_err(),
         "key B must no longer decrypt the secret"
     );
-    set_age_key_file(Some(&key_a.file));
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
     let with_a = sops::decrypt(&encrypted, FileType::Dotenv).unwrap();
     assert!(
         with_a.contains("FOO=bar"),
         "key A should still decrypt; got {with_a}"
     );
-
-    set_age_key_file(None);
-    restore_cwd(&original_cwd);
 }
 
 #[test]
 #[serial]
 fn list_prints_recipient_names() {
-    let original_cwd = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, key_b) = setup_repo(&mut guard, dir.path());
 
-    set_age_key_file(Some(&key_a.file));
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
     recipient::run(
         &test_ui(),
         &add_command("second", &key_b.public, false, false),
     )
     .expect("recipient add should succeed");
-    set_age_key_file(None);
-    restore_cwd(&original_cwd);
+    drop(guard);
 
     // Drive `list` as the real binary so we can capture stdout.
     let output = assert_cmd::Command::cargo_bin("sopsy")
@@ -2441,8 +2345,8 @@ fn list_prints_recipient_names() {
 #[test]
 #[serial]
 fn no_updatekeys_skips_reencryption() {
-    let original_cwd = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
 
     // A minimal repo; no real encryption needed since `sops` is faked here.
     let (a_pub, _a_file) = generate_age_key(dir.path(), "keyA.txt");
@@ -2452,7 +2356,7 @@ fn no_updatekeys_skips_reencryption() {
     // A stand-in encrypted file so the re-key walk has something to act on; the
     // fake `sops` below never inspects it.
     std::fs::write(dir.path().join(".env.encrypted"), "FOO=ENC[fake]\n").unwrap();
-    std::env::set_current_dir(dir.path()).unwrap();
+    guard.set_current_dir(dir.path());
 
     // Fake `sops` that records each invocation by appending to a marker file.
     let marker = dir.path().join("sops-invoked.log");
@@ -2461,9 +2365,7 @@ fn no_updatekeys_skips_reencryption() {
         &fake,
         format!("#!/bin/sh\necho \"$@\" >> {:?}\n", marker.to_string_lossy()),
     );
-    unsafe {
-        std::env::set_var("SOPSY_SOPS_BIN", &fake);
-    }
+    guard.set_var("SOPSY_SOPS_BIN", &fake);
 
     let fake_key = "age1fakekeyfortestingxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
 
@@ -2502,18 +2404,13 @@ fn no_updatekeys_skips_reencryption() {
         marker.exists(),
         "`sops updatekeys` should run without --no-updatekeys"
     );
-
-    unsafe {
-        std::env::remove_var("SOPSY_SOPS_BIN");
-    }
-    restore_cwd(&original_cwd);
 }
 
 #[test]
 #[serial]
 fn add_rolls_back_when_reencryption_fails() {
-    let original_cwd = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
 
     let (a_pub, _a_file) = generate_age_key(dir.path(), "keyA.txt");
     git_init(dir.path());
@@ -2521,15 +2418,13 @@ fn add_rolls_back_when_reencryption_fails() {
     write_sopsy_yml(dir.path(), &a_pub);
     // A stand-in encrypted file so the re-key walk has something to act on.
     std::fs::write(dir.path().join(".env.encrypted"), "FOO=ENC[fake]\n").unwrap();
-    std::env::set_current_dir(dir.path()).unwrap();
+    guard.set_current_dir(dir.path());
 
     // Fake `sops` that fails every invocation, simulating an operator who cannot
     // decrypt the existing secrets (no usable age key for `updatekeys`).
     let fake = dir.path().join("fake-sops.sh");
     support::write_executable(&fake, "#!/bin/sh\necho 'cannot get data key' >&2\nexit 1\n");
-    unsafe {
-        std::env::set_var("SOPSY_SOPS_BIN", &fake);
-    }
+    guard.set_var("SOPSY_SOPS_BIN", &fake);
 
     let new_key = "age1rollbackkeyxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
     let err = recipient::run(&test_ui(), &add_command("second", new_key, false, false))
@@ -2551,11 +2446,6 @@ fn add_rolls_back_when_reencryption_fails() {
         !sops_yaml.contains(new_key),
         ".sops.yaml must not list the new key after rollback"
     );
-
-    unsafe {
-        std::env::remove_var("SOPSY_SOPS_BIN");
-    }
-    restore_cwd(&original_cwd);
 }
 
 /// A fake `sops` that re-wraps every file *except* one ending in `b.encrypted`
@@ -2571,8 +2461,8 @@ const SELECTIVE_FAKE_SOPS: &str = "for f in \"$@\"; do target=\"$f\"; done\n\
 #[test]
 #[serial]
 fn add_rollback_restores_already_rewrapped_bodies() {
-    let original_cwd = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
 
     let (a_pub, _a_file) = generate_age_key(dir.path(), "keyA.txt");
     git_init(dir.path());
@@ -2584,13 +2474,11 @@ fn add_rollback_restores_already_rewrapped_bodies() {
     // is re-wrapped (by the fake `sops`) *before* `b.encrypted` fails.
     std::fs::write(dir.path().join("a.encrypted"), "A=ENC[a]\n").unwrap();
     std::fs::write(dir.path().join("b.encrypted"), "B=ENC[b]\n").unwrap();
-    std::env::set_current_dir(dir.path()).unwrap();
+    guard.set_current_dir(dir.path());
 
     let fake = dir.path().join("fake-sops.sh");
     write_script(&fake, SELECTIVE_FAKE_SOPS);
-    unsafe {
-        std::env::set_var("SOPSY_SOPS_BIN", &fake);
-    }
+    guard.set_var("SOPSY_SOPS_BIN", &fake);
 
     let new_key = "age1rollbackkeyxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
     let err = recipient::run(&test_ui(), &add_command("second", new_key, false, false))
@@ -2614,24 +2502,19 @@ fn add_rollback_restores_already_rewrapped_bodies() {
     assert!(config.recipient("second").is_none());
     let sops_yaml = std::fs::read_to_string(dir.path().join(".sops.yaml")).unwrap();
     assert!(!sops_yaml.contains(new_key));
-
-    unsafe {
-        std::env::remove_var("SOPSY_SOPS_BIN");
-    }
-    restore_cwd(&original_cwd);
 }
 
 #[test]
 #[serial]
 fn remove_rollback_restores_already_rewrapped_bodies() {
-    let original_cwd = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
 
     let (a_pub, _a_file) = generate_age_key(dir.path(), "keyA.txt");
     git_init(dir.path());
     write_sops_yaml(dir.path(), &a_pub);
     write_sopsy_yml(dir.path(), &a_pub);
-    std::env::set_current_dir(dir.path()).unwrap();
+    guard.set_current_dir(dir.path());
 
     // Register a second recipient (config-only, no re-key) so `remove` clears the
     // "last recipient" safety rail.
@@ -2644,9 +2527,7 @@ fn remove_rollback_restores_already_rewrapped_bodies() {
 
     let fake = dir.path().join("fake-sops.sh");
     write_script(&fake, SELECTIVE_FAKE_SOPS);
-    unsafe {
-        std::env::set_var("SOPSY_SOPS_BIN", &fake);
-    }
+    guard.set_var("SOPSY_SOPS_BIN", &fake);
 
     let err = recipient::run(&test_ui(), &remove_command("second", false))
         .expect_err("recipient remove must fail when re-encryption fails");
@@ -2672,11 +2553,6 @@ fn remove_rollback_restores_already_rewrapped_bodies() {
         sops_yaml.contains(second_key),
         ".sops.yaml must still list `second`'s key after rollback"
     );
-
-    unsafe {
-        std::env::remove_var("SOPSY_SOPS_BIN");
-    }
-    restore_cwd(&original_cwd);
 }
 
 // ---------------------------------------------------------------------------
@@ -2695,8 +2571,8 @@ const SOPSY_TWO: &str = "recipients:\n  \
 /// (canonical comma-separated string form).
 const SOPS_ALICE_ONLY: &str = "creation_rules:\n  - path_regex: \\.enc$\n    age: age1alice\n";
 
-/// Build a git repo in `dir`, optionally writing `.sopsy.yml`/`.sops.yaml`,
-/// and switch the process cwd into it.
+/// Build a git repo in `dir`, optionally writing `.sopsy.yml`/`.sops.yaml`.
+/// The caller switches the cwd into it, as [`with_repo`] does.
 fn flow_repo(dir: &Path, sopsy_yml: Option<&str>, sops_yaml: Option<&str>) {
     git_init(dir);
     if let Some(body) = sopsy_yml {
@@ -2705,7 +2581,6 @@ fn flow_repo(dir: &Path, sopsy_yml: Option<&str>, sops_yaml: Option<&str>) {
     if let Some(body) = sops_yaml {
         std::fs::write(dir.join(".sops.yaml"), body).unwrap();
     }
-    std::env::set_current_dir(dir).unwrap();
 }
 
 fn add_args(
@@ -2732,24 +2607,12 @@ fn remove_args(name: Option<&str>, no_updatekeys: bool) -> RecipientCommand {
     })
 }
 
-/// Restores the process cwd when dropped, so a panicking assertion inside a
-/// test body cannot strand later `#[serial]` tests in a deleted temp dir.
-struct CwdGuard(PathBuf);
-
-impl Drop for CwdGuard {
-    fn drop(&mut self) {
-        let _ = std::env::set_current_dir(&self.0);
-    }
-}
-
-/// Run a closure with the cwd restored afterwards regardless of the outcome.
-///
-/// The guard is declared before `dir` so that on unwind `dir` (the `TempDir`)
-/// drops first — deleting the temp directory — and the guard then restores the
-/// cwd to the original project directory.
+/// Run a closure inside a fresh temp dir, restoring the cwd afterwards
+/// regardless of the outcome.
 fn with_repo(f: impl FnOnce(&Path)) {
-    let _guard = CwdGuard(std::env::current_dir().unwrap());
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
+    guard.set_current_dir(dir.path());
     f(dir.path());
 }
 
@@ -3035,18 +2898,17 @@ fn add_without_encrypted_files_reports_nothing_to_rekey() {
 #[test]
 #[serial]
 fn updatekeys_failure_surfaces_process_error() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
     flow_repo(dir.path(), Some(SOPSY_TWO), Some(SOPS_ALICE_ONLY));
+    guard.set_current_dir(dir.path());
     // An encrypted file so `run_updatekeys` actually invokes (the fake) sops.
     std::fs::write(dir.path().join("secret.encrypted"), "FOO=ENC[x]\n").unwrap();
 
     // Fake `sops` that always fails.
     let fake = dir.path().join("fake-sops.sh");
     support::write_executable(&fake, "#!/bin/sh\necho 'boom' >&2\nexit 1\n");
-    unsafe {
-        std::env::set_var("SOPSY_SOPS_BIN", &fake);
-    }
+    guard.set_var("SOPSY_SOPS_BIN", &fake);
 
     let err = recipient::run(
         &test_ui(),
@@ -3070,11 +2932,6 @@ fn updatekeys_failure_surfaces_process_error() {
         config.recipient("carol").is_none(),
         "carol must be rolled back out of .sopsy.yml"
     );
-
-    unsafe {
-        std::env::remove_var("SOPSY_SOPS_BIN");
-    }
-    restore_cwd(&original);
 }
 
 // ---------------------------------------------------------------------------
@@ -3114,15 +2971,15 @@ fn ciphertext_of(file: &Path, key: &str) -> String {
 #[test]
 #[serial]
 fn rotate_swaps_the_key_and_rekeys_the_secrets() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, _key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, _key_b) = setup_repo(&mut guard, dir.path());
 
     // The member's keys file starts with only the old key.
     let keys = repo.join("member-keys.txt");
     std::fs::copy(&key_a.file, &keys).unwrap();
-    set_age_key_file(None);
-    set_env("SOPSY_KEYS_FILE", Some(&keys));
+    guard.remove_var("SOPS_AGE_KEY_FILE");
+    guard.set_var("SOPSY_KEYS_FILE", &keys);
 
     let before = ciphertext_of(&repo.join(".env.encrypted"), "FOO");
     let result = recipient::run(&test_ui(), &rotate_command("original"));
@@ -3132,10 +2989,9 @@ fn rotate_swaps_the_key_and_rekeys_the_secrets() {
     let member = config.recipient("original").unwrap().clone();
     let sops_yaml = std::fs::read_to_string(repo.join(".sops.yaml")).unwrap();
     let with_new = sops::decrypt(&repo.join(".env.encrypted"), FileType::Dotenv);
-    set_env("SOPSY_KEYS_FILE", Some(&key_a.file));
+    guard.set_var("SOPSY_KEYS_FILE", &key_a.file);
     let with_old = sops::decrypt(&repo.join(".env.encrypted"), FileType::Dotenv);
-    set_env("SOPSY_KEYS_FILE", None);
-    restore_cwd(&original);
+    drop(guard);
 
     result.unwrap();
     assert_ne!(member.public_key, key_a.public, "the key must change");
@@ -3152,21 +3008,20 @@ fn rotate_swaps_the_key_and_rekeys_the_secrets() {
 #[test]
 #[serial]
 fn rotate_refuses_a_glob_only_rekey_before_generating_a_key() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, _key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, _key_b) = setup_repo(&mut guard, dir.path());
     write_unfollowable_sops_yaml(&repo, &key_a.public);
     let keys = repo.join("member-keys.txt");
     std::fs::copy(&key_a.file, &keys).unwrap();
     let keys_before = std::fs::read(&keys).unwrap();
-    set_age_key_file(None);
-    set_env("SOPSY_KEYS_FILE", Some(&keys));
-    set_env("SOPSY_ASSUME_YES", None);
+    guard.remove_var("SOPS_AGE_KEY_FILE");
+    guard.set_var("SOPSY_KEYS_FILE", &keys);
+    guard.remove_var("SOPSY_ASSUME_YES");
 
     let result = recipient::run(&test_ui(), &rotate_command("original"));
     let keys_after = std::fs::read(&keys).unwrap();
-    set_env("SOPSY_KEYS_FILE", None);
-    restore_cwd(&original);
+    drop(guard);
 
     let err = result.expect_err("rotate must refuse a glob-only re-key");
     assert!(err.to_string().contains("--yes"), "{err}");
@@ -3180,13 +3035,13 @@ fn rotate_refuses_a_glob_only_rekey_before_generating_a_key() {
 #[test]
 #[serial]
 fn rotate_with_new_data_key_reencrypts_the_values() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, key_a, _key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, key_a, _key_b) = setup_repo(&mut guard, dir.path());
     let keys = repo.join("member-keys.txt");
     std::fs::copy(&key_a.file, &keys).unwrap();
-    set_age_key_file(None);
-    set_env("SOPSY_KEYS_FILE", Some(&keys));
+    guard.remove_var("SOPS_AGE_KEY_FILE");
+    guard.set_var("SOPSY_KEYS_FILE", &keys);
 
     let before = ciphertext_of(&repo.join(".env.encrypted"), "FOO");
     let args = RecipientRotateArgs {
@@ -3196,8 +3051,7 @@ fn rotate_with_new_data_key_reencrypts_the_values() {
     let result = recipient::run(&test_ui(), &RecipientCommand::Rotate(args));
     let after = ciphertext_of(&repo.join(".env.encrypted"), "FOO");
     let decrypted = sops::decrypt(&repo.join(".env.encrypted"), FileType::Dotenv);
-    set_env("SOPSY_KEYS_FILE", None);
-    restore_cwd(&original);
+    drop(guard);
 
     result.unwrap();
     assert_ne!(before, after, "a new data key re-encrypts every value");
@@ -3207,9 +3061,9 @@ fn rotate_with_new_data_key_reencrypts_the_values() {
 #[test]
 #[serial]
 fn rotate_refuses_a_key_with_no_recorded_owner() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, _key_a, _key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, _key_a, _key_b) = setup_repo(&mut guard, dir.path());
     let before = Config::load_from_dir(&repo).unwrap();
     let args = RecipientRotateArgs {
         skip_owner_check: false,
@@ -3217,7 +3071,7 @@ fn rotate_refuses_a_key_with_no_recorded_owner() {
     };
     let result = recipient::run(&test_ui(), &RecipientCommand::Rotate(args));
     let after = Config::load_from_dir(&repo).unwrap();
-    restore_cwd(&original);
+    drop(guard);
 
     let err = result.unwrap_err();
     assert!(err.to_string().contains("no recorded owner"), "{err}");
@@ -3230,13 +3084,13 @@ fn rotate_refuses_a_key_with_no_recorded_owner() {
 #[test]
 #[serial]
 fn rotate_refuses_the_break_glass_key() {
-    let original = std::env::current_dir().unwrap();
     let dir = TempDir::new().unwrap();
-    let (repo, _key_a, key_b) = setup_repo(dir.path());
+    let mut guard = CwdEnvGuard::new();
+    let (repo, _key_a, key_b) = setup_repo(&mut guard, dir.path());
     let add = recipient::run(&test_ui(), &add_command("vault", &key_b.public, true, true));
     let result = recipient::run(&test_ui(), &rotate_command("vault"));
     let config = Config::load_from_dir(&repo).unwrap();
-    restore_cwd(&original);
+    drop(guard);
 
     add.unwrap();
     let err = result.unwrap_err();
