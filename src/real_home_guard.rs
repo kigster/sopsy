@@ -44,8 +44,8 @@ pub(crate) fn assert_test_path(_path: &Path) {}
 pub(crate) fn refuse_write(path: &Path) -> Result<()> {
     if is_developers_own(path) {
         return Err(crate::error::Error::Validation(format!(
-            "a debug build of sopsy refuses to write to {}: set SOPSY_KEYS_FILE to another file, \
-             or use a release build",
+            "a debug build of sopsy refuses to write to {}: point \
+             SOPSY_KEYS_FILE and SOPSY_CONFIG_DIR elsewhere, or use a release build",
             path.display()
         )));
     }

@@ -130,7 +130,7 @@ fn yubikey_store_records_stub_and_recipient() {
              # Touch policy: Cached (x)\n\
              #    Recipient: age1tag1qfake\n\
              # Legacy recipient: age1yubikey1qfakelegacy\n\
-             AGE-PLUGIN-YUBIKEY-1QFAKESTUB\n\
+             AGE-PLUGIN-YUBIKEY-1VESKKEGQRTNPX\n\
              EOF\n",
             log = p.join("yk.log").display()
         ),
@@ -161,7 +161,7 @@ fn yubikey_store_records_stub_and_recipient() {
     assert!(config.contains("key_policy:") && config.contains("- exthardware"));
     assert!(
         sb.read("age-keys.txt")
-            .contains("AGE-PLUGIN-YUBIKEY-1QFAKESTUB")
+            .contains("AGE-PLUGIN-YUBIKEY-1VESKKEGQRTNPX")
     );
     let calls = sb.read("yk.log");
     assert!(
@@ -182,7 +182,7 @@ fn init_without_allow_stores_defaults_to_hardware_only() {
          printf '%s\\n' '#       Serial: 12345678, Slot: 1' \
          '#    Recipient: age1tag1qfake' \
          '# Legacy recipient: age1yubikey1qfakelegacy' \
-         'AGE-PLUGIN-YUBIKEY-1QFAKESTUB'\n",
+         'AGE-PLUGIN-YUBIKEY-1VESKKEGQRTNPX'\n",
     );
     write_script(
         &p.join("sops"),
@@ -572,7 +572,7 @@ fn allow_stores_order_is_the_default_auto_order() {
          #       Serial: 12345678, Slot: 1\n\
          #    Recipient: age1tag1qfake\n\
          # Legacy recipient: age1yubikey1qfakelegacy\n\
-         AGE-PLUGIN-YUBIKEY-1QFAKESTUB\n\
+         AGE-PLUGIN-YUBIKEY-1VESKKEGQRTNPX\n\
          EOF\n",
     );
     write_script(

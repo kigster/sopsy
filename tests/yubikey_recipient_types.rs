@@ -108,7 +108,7 @@ impl Sandbox {
                  #   PIN policy: Once   (A PIN is required once per session, if set)\n\
                  # Touch policy: Cached (A physical touch is required for decryption, and is cached for 15 seconds)\n\
                  #    Recipient: $recipient\n\
-                 AGE-PLUGIN-YUBIKEY-1QFAKESTUB\n\
+                 AGE-PLUGIN-YUBIKEY-1VESKKEGQRTNPX\n\
                  EOF",
                 log = self.path().join("plugin.log").display(),
             ),

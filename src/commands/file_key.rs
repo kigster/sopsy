@@ -114,9 +114,6 @@ pub(crate) fn explain_leftover_key(ui: &Ui, old_public_key: &str) {
     );
 }
 
-/// `line 3`, or `lines 3, 7`.
 fn lines(keys: &[PlaintextKey]) -> String {
-    let numbers: Vec<String> = keys.iter().map(|key| key.line.to_string()).collect();
-    let noun = if numbers.len() == 1 { "line" } else { "lines" };
-    format!("{noun} {}", numbers.join(", "))
+    keystore::line_numbers(&keys.iter().map(|key| key.line).collect::<Vec<_>>())
 }

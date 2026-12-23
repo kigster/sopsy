@@ -4,24 +4,27 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::keystore::{KEYS_FILE_ENV, SOPS_AGE_KEY_FILE_ENV};
+use crate::user_files::CONFIG_DIR_ENV;
 
-/// Points the keys file somewhere harmless, and restores the environment when
+/// Points the keys file, and sopsy's own directory with the backups of it,
+/// somewhere harmless, and restores the environment when
 /// dropped. Every test that reads or writes the keys file needs one, and is
 /// `#[serial]`: without it the path is the developer's own keys file.
-pub(crate) struct KeysFileEnv([(&'static str, Option<OsString>); 2]);
+pub(crate) struct KeysFileEnv([(&'static str, Option<OsString>); 3]);
 
 impl KeysFileEnv {
     /// Set `variable` to `path` and clear the other variable that names the
-    /// keys file.
+    /// keys file. The backups go beside it.
     pub(crate) fn set(variable: &'static str, path: &Path) -> Self {
-        let saved =
-            [KEYS_FILE_ENV, SOPS_AGE_KEY_FILE_ENV].map(|name| (name, std::env::var_os(name)));
+        let saved = [KEYS_FILE_ENV, SOPS_AGE_KEY_FILE_ENV, CONFIG_DIR_ENV]
+            .map(|name| (name, std::env::var_os(name)));
         // SAFETY: every test that uses this is `#[serial]`.
         unsafe {
             for (name, _) in &saved {
                 std::env::remove_var(name);
             }
             std::env::set_var(variable, path);
+            std::env::set_var(CONFIG_DIR_ENV, path.with_file_name("sopsy"));
         }
         Self(saved)
     }

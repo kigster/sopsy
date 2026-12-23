@@ -533,7 +533,7 @@ fn init_generates_enclave_identity_with_fakes() {
     let plugin = dir.path().join("age-plugin-se");
     write_script(
         &plugin,
-        &format!("cat <<'EOF'\n# public key: {fake_pubkey}\nAGE-PLUGIN-SE-1QFAKEIDENTITY\nEOF\n"),
+        &format!("cat <<'EOF'\n# public key: {fake_pubkey}\nAGE-PLUGIN-SE-1VESKKEGWFK8LM\nEOF\n"),
     );
 
     // Fake `sops`: answers --version, otherwise records the invocation and
@@ -565,7 +565,7 @@ fn init_generates_enclave_identity_with_fakes() {
     // The fake identity was stored in the redirected keystore, not the real one.
     let keys = std::fs::read_to_string(dir.path().join("age-keys.txt")).unwrap();
     assert!(
-        keys.contains("AGE-PLUGIN-SE-1QFAKEIDENTITY"),
+        keys.contains("AGE-PLUGIN-SE-1VESKKEGWFK8LM"),
         "identity should be persisted to the keystore so sops can decrypt"
     );
 

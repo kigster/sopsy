@@ -34,7 +34,7 @@ cat <<'EOF'
 # created: 2026-06-27T00:00:00Z
 # access control: any biometry or passcode
 # public key: age1se1qg8vwwqhztnh3vpt2nf2xwn7famktxlmp0nmkfltp8lkvzp8nafkqleh258
-AGE-PLUGIN-SE-1QFAKEIDENTITYDATA
+AGE-PLUGIN-SE-1VESKKEGWFK8LM
 EOF
 echo "Public key: age1se1qg8vwwqhztnh3vpt2nf2xwn7famktxlmp0nmkfltp8lkvzp8nafkqleh258" 1>&2
 "#;
@@ -49,7 +49,7 @@ echo "Public key: age1se1qg8vwwqhztnh3vpt2nf2xwn7famktxlmp0nmkfltp8lkvzp8nafkqle
         id.public_key,
         "age1se1qg8vwwqhztnh3vpt2nf2xwn7famktxlmp0nmkfltp8lkvzp8nafkqleh258"
     );
-    assert_eq!(id.identity, "AGE-PLUGIN-SE-1QFAKEIDENTITYDATA");
+    assert_eq!(id.identity, "AGE-PLUGIN-SE-1VESKKEGWFK8LM");
 }
 
 #[test]

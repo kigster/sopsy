@@ -324,8 +324,8 @@ fn rotate_moves_a_file_key_to_the_keychain() {
 #[test]
 fn rotate_moves_a_file_key_to_a_hardware_store() {
     for (store, handle) in [
-        ("yubikey", "AGE-PLUGIN-YUBIKEY-1QFAKE"),
-        ("enclave", "AGE-PLUGIN-SE-1QFAKE"),
+        ("yubikey", "AGE-PLUGIN-YUBIKEY-1VESKKEGQRTNPX"),
+        ("enclave", "AGE-PLUGIN-SE-1VESKKEGWFK8LM"),
     ] {
         let (sandbox, old) = repository_with_a_file_key(KeyType::Classic, &["file", store]);
         let keys = sandbox.read("age-keys.txt");
@@ -335,11 +335,11 @@ fn rotate_moves_a_file_key_to_a_hardware_store() {
             &dir.join("yubikey-plugin"),
             "case \"$*\" in --version) echo 'age-plugin-yubikey 0.5.1'; exit 0;; *--list*) exit 0;; esac\n\
              printf '%s\\n' '#       Serial: 12345678, Slot: 1' '#    Recipient: age1tag1qfake' \
-             '# Legacy recipient: age1yubikey1qfake' 'AGE-PLUGIN-YUBIKEY-1QFAKE'\n",
+             '# Legacy recipient: age1yubikey1qfake' 'AGE-PLUGIN-YUBIKEY-1VESKKEGQRTNPX'\n",
         );
         write_script(
             &dir.join("enclave-plugin"),
-            "printf '%s\\n' '# public key: age1se1qfake' 'AGE-PLUGIN-SE-1QFAKE'\n",
+            "printf '%s\\n' '# public key: age1se1qfake' 'AGE-PLUGIN-SE-1VESKKEGWFK8LM'\n",
         );
         write_script(
             &dir.join("sops"),
@@ -425,7 +425,7 @@ fn doctor_is_quiet_about_hardware_handles() {
     let sandbox = Sandbox::new();
     std::fs::write(
         sandbox.keys_file(),
-        "# public key: age1se1qfake\nAGE-PLUGIN-SE-1QFAKE\n",
+        "# public key: age1se1qfake\nAGE-PLUGIN-SE-1VESKKEGWFK8LM\n",
     )
     .unwrap();
     sandbox
