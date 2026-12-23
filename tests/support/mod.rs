@@ -5,6 +5,7 @@
 
 pub mod cwd_env;
 pub mod fake_keyring;
+pub mod fake_op;
 pub mod machine;
 pub mod private_home;
 pub mod sandbox;

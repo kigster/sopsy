@@ -26,8 +26,8 @@ pub use repository::{
     encrypting_needs, own_yubikey_needs, own_yubikey_tag_keys, rekeying_needs, requirements,
 };
 pub use requirement::{
-    AGE_POST_QUANTUM, AGE_TAG_HELPERS, Requirement, SOPS_POST_QUANTUM, Status, YUBIKEY_TAG,
-    tag_helpers_for,
+    AGE_POST_QUANTUM, AGE_TAG_HELPERS, ONE_PASSWORD_STORE, Requirement, SOPS_POST_QUANTUM, Status,
+    YUBIKEY_TAG, tag_helpers_for,
 };
 pub use tool::{Tool, Version, version_at, version_of};
 pub use upgrade::{Upgrade, confirm, upgrade_outdated};

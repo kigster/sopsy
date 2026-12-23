@@ -2,6 +2,7 @@
 //! them.
 
 use super::tool::{Tool, Version};
+use crate::hardware::vaults::one_password;
 use crate::hardware::{tag, yubikey};
 use crate::sops::{POST_QUANTUM_SINCE, display_version};
 
@@ -59,6 +60,14 @@ pub const YUBIKEY_TAG: Requirement = Requirement {
     tool: Tool::YubikeyPlugin,
     minimum: yubikey::TAG_RECIPIENTS_SINCE,
     needed_by: "`age1tag1…` and `age1tagpq1…` YubiKey keys need",
+    helpers: &[],
+};
+
+/// The key store in 1Password.
+pub const ONE_PASSWORD_STORE: Requirement = Requirement {
+    tool: Tool::OnePasswordCli,
+    minimum: one_password::MINIMUM_VERSION,
+    needed_by: "the 1Password key store needs",
     helpers: &[],
 };
 

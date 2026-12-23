@@ -35,6 +35,15 @@ impl EnvGuard {
         }
     }
 
+    /// Puts every per-user file, which need not exist, in `dir`: the keys file
+    /// and sopsy's own files.
+    #[track_caller]
+    pub(crate) fn with_user_files_in(dir: &Path) -> Self {
+        Self::new()
+            .set(KEYS_FILE_ENV, dir.join("keys.txt"))
+            .set(CONFIG_DIR_ENV, dir)
+    }
+
     pub(crate) fn set(self, name: &'static str, value: impl AsRef<OsStr>) -> Self {
         let original = std::env::var_os(name);
         // SAFETY: `new` checked that the test is `#[serial]`.
@@ -209,10 +218,9 @@ impl FakeTools {
             .status()
             .unwrap();
         assert!(git.success());
-        let env = EnvGuard::new()
+        let env = EnvGuard::with_user_files_in(dir.path())
             .set("PATH", format!("{root}:/usr/bin:/bin"))
-            .set(crate::keystore::KEYS_FILE_ENV, dir.path().join("keys.txt"))
-            .set("SOPSY_CONFIG_DIR", dir.path().join("config"))
+            .set(crate::user_files::CONFIG_DIR_ENV, dir.path().join("config"))
             .set(crate::sops::SOPS_BIN_ENV, sops)
             .set(crate::age::KEYGEN_BIN_ENV, keygen)
             .set(crate::hardware::yubikey::PLUGIN_BIN_ENV, plugin)

@@ -263,6 +263,7 @@ impl Machine {
             .env("SOPSY_BREW_BIN", self.path("brew"))
             .env("SOPSY_CARGO_BIN", self.path("cargo-fake"))
             .env("SOPSY_KEYS_FILE", self.path("keys.txt"))
+            .env("SOPSY_CONFIG_DIR", self.path("config"))
             .env("SOPSY_USB_LIST_BIN", self.path("usb"))
             .env("SOPSY_KEYCHAIN_BIN", self.path("fake-keyring"))
             .env("NO_COLOR", "1");

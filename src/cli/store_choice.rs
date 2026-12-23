@@ -3,10 +3,11 @@
 use clap::builder::{EnumValueParser, PossibleValue, TypedValueParser};
 use clap::error::ErrorKind;
 
+use crate::hardware::vaults::VaultKind;
 use crate::hardware::{Store, retired};
 
 /// `--store` values: a store, or `auto` to pick the most secure one available.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StoreChoice {
     /// The most secure store this machine supports (and the repo allows).
     #[default]
@@ -15,8 +16,39 @@ pub enum StoreChoice {
     Enclave,
     /// YubiKey PIV slot (`age-plugin-yubikey`).
     Yubikey,
-    /// macOS Keychain / Linux Secret Service (software, encrypted at rest).
-    Keychain,
+    /// A software vault.
+    Vault(VaultKind),
+}
+
+/// Written by hand so that a new [`VaultKind`] is a `--store` value at once.
+impl clap::ValueEnum for StoreChoice {
+    fn value_variants<'a>() -> &'a [Self] {
+        const VARIANTS: [StoreChoice; 3 + VaultKind::ALL.len()] = {
+            let mut variants = [StoreChoice::Auto; 3 + VaultKind::ALL.len()];
+            variants[1] = StoreChoice::Enclave;
+            variants[2] = StoreChoice::Yubikey;
+            let mut vault = 0;
+            while vault < VaultKind::ALL.len() {
+                variants[3 + vault] = StoreChoice::Vault(VaultKind::ALL[vault]);
+                vault += 1;
+            }
+            variants
+        };
+        &VARIANTS
+    }
+
+    fn to_possible_value(&self) -> Option<PossibleValue> {
+        let (name, help) = match self {
+            StoreChoice::Auto => (
+                "auto",
+                "The most secure store this machine supports (and the repo allows)",
+            ),
+            StoreChoice::Enclave => ("enclave", "Apple Secure Enclave (`age-plugin-se`)"),
+            StoreChoice::Yubikey => ("yubikey", "YubiKey PIV slot (`age-plugin-yubikey`)"),
+            StoreChoice::Vault(vault) => (vault.id(), vault.summary()),
+        };
+        Some(PossibleValue::new(name).help(help))
+    }
 }
 
 impl StoreChoice {
@@ -26,7 +58,7 @@ impl StoreChoice {
             StoreChoice::Auto => None,
             StoreChoice::Enclave => Some(Store::Enclave),
             StoreChoice::Yubikey => Some(Store::YubiKey),
-            StoreChoice::Keychain => Some(Store::Keychain),
+            StoreChoice::Vault(vault) => Some(Store::Vault(vault)),
         }
     }
 }

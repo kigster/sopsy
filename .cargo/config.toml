@@ -6,3 +6,10 @@
 [env]
 SOPSY_BREW_BIN = { value = "tests/support/refuse-installer.sh", relative = true }
 SOPSY_CARGO_BIN = { value = "tests/support/refuse-installer.sh", relative = true }
+
+# Nor may it reach the developer's own 1Password account: a real `op` could ask
+# for Touch ID or write to a vault. Debug builds refuse by themselves here too
+# (`src/installer_guard.rs`), so try a real account with a
+# release build as well.
+SOPSY_OP_BIN = { value = "tests/support/refuse-op.sh", relative = true }
+SOPSY_PROCESS_LIST_BIN = { value = "tests/support/no-programs.sh", relative = true }

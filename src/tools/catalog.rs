@@ -6,27 +6,29 @@ use std::path::PathBuf;
 
 use super::tool::{Tool, Version, version_at};
 use crate::hardware::enclave;
+use crate::hardware::vaults::one_password;
 use crate::platform::Platform;
 
 /// One tool and its packages.
 #[derive(Debug, Clone, Copy)]
 pub struct Package {
-    /// The executable on `PATH`, and the tool's name in `sopsy deps`.
+    /// The tool's name in `sopsy deps`, and its executable on `PATH` unless
+    /// [`Tool::path`](super::tool::Tool::path) knows another.
     pub name: &'static str,
-    /// Its Homebrew formula.
+    /// Its Homebrew formula or cask.
     pub formula: &'static str,
     /// The crates.io crate `cargo install` builds a missing copy from; `None`
     /// when Homebrew is the only choice.
     pub crate_name: Option<&'static str>,
     /// Where to download a release by hand.
     pub releases: &'static str,
-    /// Whether sopsy installs it on this platform.
+    /// Whether sopsy always installs it on this platform.
     installs_on: fn(&Platform) -> bool,
 }
 
 /// Every tool, in the order sopsy checks and installs them. age comes before
 /// the YubiKey plugin, whose newer keys need age's helpers.
-const PACKAGES: [Package; 5] = [
+const PACKAGES: [Package; 6] = [
     Package {
         name: "sops",
         formula: "sops",
@@ -67,10 +69,19 @@ const PACKAGES: [Package; 5] = [
         releases: "https://github.com/Yubico/yubikey-manager/releases",
         installs_on: |_| true,
     },
+    // `op`. Nobody needs it by default: `deps` asks for it while the 1Password
+    // app runs. Homebrew has it as a cask.
+    Package {
+        name: one_password::PACKAGE,
+        formula: one_password::PACKAGE,
+        crate_name: None,
+        releases: "https://www.1password.dev/cli/get-started/",
+        installs_on: |_| false,
+    },
 ];
 
 impl Package {
-    /// The tools sopsy installs on `platform`.
+    /// The tools sopsy always installs on `platform`.
     pub(crate) fn all_for(platform: &Platform) -> Vec<&'static Package> {
         PACKAGES
             .iter()

@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn a_recorded_store_round_trips_through_yaml() {
-        for name in ["enclave", "yubikey", "keychain", "file"] {
+        for name in ["enclave", "yubikey", "keychain", "1password", "file"] {
             let recorded: RecordedStore = serde_yaml_ng::from_str(name).unwrap();
             assert_eq!(serde_yaml_ng::to_string(&recorded).unwrap().trim(), name);
             assert_eq!(recorded.usable().is_none(), name == FILE);

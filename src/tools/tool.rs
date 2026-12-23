@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::catalog::Package;
 use crate::error::Result;
+use crate::hardware::vaults::one_password;
 use crate::hardware::yubikey;
 use crate::{age, sops};
 
@@ -19,18 +20,27 @@ pub enum Tool {
     Age,
     /// `age-plugin-yubikey`.
     YubikeyPlugin,
+    /// `op`, the 1Password CLI.
+    OnePasswordCli,
 }
 
 impl Tool {
     /// Every checked tool.
-    pub const ALL: [Tool; 3] = [Tool::Sops, Tool::Age, Tool::YubikeyPlugin];
+    pub const ALL: [Tool; 4] = [
+        Tool::Sops,
+        Tool::Age,
+        Tool::YubikeyPlugin,
+        Tool::OnePasswordCli,
+    ];
 
-    /// The tool's name, as in `sopsy deps` and the catalog.
+    /// The tool's name, as in `sopsy deps` and the catalog. Its binary may be
+    /// called something else (`op`).
     pub fn name(self) -> &'static str {
         match self {
             Tool::Sops => sops::SOPS_BIN,
             Tool::Age => "age",
             Tool::YubikeyPlugin => yubikey::PLUGIN_BIN,
+            Tool::OnePasswordCli => one_password::PACKAGE,
         }
     }
 
@@ -45,6 +55,7 @@ impl Tool {
             Tool::Sops => sops::resolved_path(),
             Tool::Age => age::resolved_path(),
             Tool::YubikeyPlugin => yubikey::resolved_path(),
+            Tool::OnePasswordCli => one_password::resolved_path(),
         }
     }
 
@@ -54,6 +65,7 @@ impl Tool {
             Tool::Sops => sops::version(),
             Tool::Age => age::version(),
             Tool::YubikeyPlugin => yubikey::version(),
+            Tool::OnePasswordCli => one_password::version(),
         }
     }
 

@@ -711,11 +711,14 @@ mod tests {
             (config.allowed_stores(), config.allows_file_store())
         };
         let (allowed, lists_file) = stores(&["onchip", "File,keychain"]);
-        assert_eq!(allowed.unwrap().unwrap(), [Store::Enclave, Store::Keychain]);
+        assert_eq!(allowed.unwrap().unwrap(), [Store::Enclave, Store::KEYCHAIN]);
         assert!(lists_file);
         // The group never meant to name `file`, so there is nothing to clean up.
         let (allowed, lists_file) = stores(&["software"]);
-        assert_eq!(allowed.unwrap().unwrap(), [Store::Keychain]);
+        assert_eq!(
+            allowed.unwrap().unwrap(),
+            [Store::KEYCHAIN, Store::ONE_PASSWORD]
+        );
         assert!(!lists_file);
         let only_file = stores(&["file"]).0.unwrap_err().to_string();
         assert!(only_file.contains("Do not leave the list empty"));
@@ -741,8 +744,8 @@ mod tests {
             (false, Some(Store::Enclave))
         );
         assert_eq!(
-            recorded("age1qada", Store::Keychain.into()),
-            (false, Some(Store::Keychain))
+            recorded("age1qada", Store::KEYCHAIN.into()),
+            (false, Some(Store::KEYCHAIN))
         );
     }
 
@@ -961,7 +964,7 @@ mod tests {
             for store in [Store::Enclave, Store::YubiKey] {
                 assert_eq!(effective(key, Some(store)), Some(store));
             }
-            assert_eq!(effective(key, Some(Store::Keychain)), None);
+            assert_eq!(effective(key, Some(Store::KEYCHAIN)), None);
             assert_eq!(effective(key, None), None);
         }
     }

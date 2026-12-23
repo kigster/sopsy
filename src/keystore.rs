@@ -16,8 +16,8 @@
 //! 2. [`configure_sops_env`] points `sops` at that file via
 //!    `SOPS_AGE_KEY_FILE`, so discovery is deterministic across `sops`/`age`
 //!    versions and platforms. `SOPSY_KEYS_FILE` wins over an inherited
-//!    `SOPS_AGE_KEY_FILE`. Secrets listed in the [`keychain_index`] are read
-//!    from the OS keyring and passed via `SOPS_AGE_KEY`. A user-supplied
+//!    `SOPS_AGE_KEY_FILE`. Keys in a vault ([`crate::hardware::vaults`])
+//!    reach `sops` through `SOPS_AGE_KEY` or `SOPS_AGE_KEY_CMD`. A user-supplied
 //!    `SOPS_AGE_KEY` turns all of this off.
 //! 3. [`health`] and [`plaintext_keys`] tell `sopsy doctor` what is wrong with
 //!    the file.
@@ -33,8 +33,11 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Once;
 
 use crate::error::{Error, Result};
+use crate::hardware::vaults::{self, SopsIdentities};
+use crate::key_command::{self, KEY_COMMAND_ENV};
 
 mod backups;
 mod bech32;
@@ -50,6 +53,9 @@ pub use contents::Entry;
 pub use health::{Health, health};
 pub use identity::Flaw;
 pub use restore::{Malformed, Mode as RestoreMode, Plan as RestorePlan};
+
+/// For the vault index, which deserves the same care as the keys file.
+pub(crate) use files::{Replacement, read as read_regular_file, target as link_target};
 
 use backups::Backups;
 use identity::holds_secret_key;
@@ -300,44 +306,6 @@ fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
     found
 }
 
-/// The index of public keys whose secrets live in the OS keyring, kept beside
-/// the [`keys_file`].
-///
-/// It is a separate file because `sops` before 3.11 refuses any key file with
-/// no identity in it, and a keychain-only setup would leave exactly that.
-pub fn keychain_index() -> PathBuf {
-    keys_file().with_file_name("sopsy-keychain.txt")
-}
-
-/// Record in the [`keychain_index`] that `public_key`'s secret lives in the OS
-/// keyring, so [`configure_sops_env`] knows to fetch it. Only the public key
-/// is written. Idempotent.
-pub fn register_keychain_key(label: &str, public_key: &str) -> Result<PathBuf> {
-    let path = keychain_index();
-    prepare_directory_of(&path)?;
-    let mut contents = std::fs::read_to_string(&path).unwrap_or_default();
-    if keychain_keys_in(&contents).iter().any(|k| k == public_key) {
-        return Ok(path);
-    }
-    if !contents.is_empty() && !contents.ends_with('\n') {
-        contents.push('\n');
-    }
-    contents.push_str(&format!("# sopsy: {label}\n{public_key}\n"));
-    std::fs::write(&path, contents)?;
-    restrict(&path, 0o600);
-    Ok(path)
-}
-
-/// Public keys listed in a [`keychain_index`], skipping comments and blanks.
-fn keychain_keys_in(contents: &str) -> Vec<String> {
-    contents
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(String::from)
-        .collect()
-}
-
 /// Point `cmd` (a `sops` invocation) at the local identities, unless the user
 /// already supplied a literal key.
 ///
@@ -348,11 +316,14 @@ fn keychain_keys_in(contents: &str) -> Vec<String> {
 ///   `SOPS_AGE_KEY_FILE`.
 /// - A `SOPSY_KEYS_FILE` that does not exist is still handed to `sops`, so a
 ///   mistyped or vanished path fails loudly instead of falling back to another
-///   identity. The one exception is a keyring-only setup (keyring secrets were
-///   read, and there is no file): then the inherited variable is removed.
+///   identity. The one exception is a vault-only setup (some key comes from a
+///   vault, and there is no file): then the inherited variable is removed, with
+///   a warning.
 /// - Keys kept in the OS keyring are read and handed to this child process
 ///   only, via `SOPS_AGE_KEY`; `sops` merges them with the key file.
-///
+/// - Keys kept in 1Password are not read here: `sops` gets a command that
+///   prints them, in `SOPS_AGE_KEY_CMD` (see [`crate::key_command`]). A command
+///   the user has set there stays, and sopsy says so.
 /// - When the file has a malformed line, `sops` would reject all of it. The
 ///   valid identities then go in `SOPS_AGE_KEY` too, instead of the file, and
 ///   a warning names the bad lines.
@@ -360,14 +331,20 @@ fn keychain_keys_in(contents: &str) -> Vec<String> {
 /// A user-supplied `SOPS_AGE_KEY` (e.g. a restored break-glass key) is never
 /// touched.
 pub fn configure_sops_env(cmd: &mut Command) {
+    static MISSING_KEYS_FILE: Once = Once::new();
     if std::env::var_os(SOPS_AGE_KEY_ENV).is_some() {
         return;
     }
-    let mut secrets: Vec<String> =
-        keychain_keys_in(&std::fs::read_to_string(keychain_index()).unwrap_or_default())
-            .iter()
-            .filter_map(|pk| crate::hardware::keychain::read(pk).ok().flatten())
-            .collect();
+    let vault_keys = vaults::identities_for_sops().unwrap_or_else(|err| {
+        crate::ui::stderr::warn(format!("your vault keys are not used: {err}"));
+        SopsIdentities::default()
+    });
+    let key_command = key_command::for_sops(&vault_keys.command_vaults);
+    let mut secrets = vault_keys.secrets;
+    let has_vault_key = !secrets.is_empty() || key_command.is_some();
+    if let Some(key_command) = key_command {
+        cmd.env(KEY_COMMAND_ENV, key_command);
+    }
     let path = keys_file();
     let from_file = identities_of_damaged_file(&path);
     if !from_file.is_empty() {
@@ -377,14 +354,31 @@ pub fn configure_sops_env(cmd: &mut Command) {
         return;
     }
     let explicit = std::env::var_os(KEYS_FILE_ENV).is_some();
-    if path.exists() || (explicit && secrets.is_empty()) {
+    if path.exists() || (explicit && !has_vault_key) {
         cmd.env(SOPS_AGE_KEY_FILE_ENV, &path);
     } else if explicit {
+        // The vaults do not depend on the keys file, so this may be a typo.
+        MISSING_KEYS_FILE.call_once(|| {
+            crate::ui::stderr::warn(format!(
+                "{KEYS_FILE_ENV} names {}, which does not exist; sops gets only the keys in your \
+                 vaults",
+                path.display()
+            ));
+        });
         cmd.env_remove(SOPS_AGE_KEY_FILE_ENV);
     }
     if !secrets.is_empty() {
         cmd.env(SOPS_AGE_KEY_ENV, secrets.join("\n"));
     }
+}
+
+/// Why `sops` may have found no key, when some of the user's are in a vault.
+/// `None` when no vault key was offered to it.
+pub(crate) fn explain_failed_decryption() -> Option<String> {
+    if std::env::var_os(SOPS_AGE_KEY_ENV).is_some() || key_command::is_users_own() {
+        return None;
+    }
+    vaults::explain_failed_decryption()
 }
 
 /// The valid identities of the keys file at `path` when it also has a malformed
@@ -507,7 +501,6 @@ mod tests {
         let _env = KeysFileEnv::set(SOPS_AGE_KEY_FILE_ENV, Path::new("/unused"));
         let _exported = EnvGuard::new().set(KEYS_FILE_ENV, "/custom/exported/keys.txt");
         assert!(std::panic::catch_unwind(keys_file).is_err());
-        assert!(std::panic::catch_unwind(keychain_index).is_err());
     }
 
     #[serial_test::serial]
@@ -554,12 +547,6 @@ mod tests {
                 key(9, Some("age1qthree"))
             ]
         );
-    }
-
-    #[test]
-    fn keychain_index_skips_comments_and_blanks() {
-        let contents = "# sopsy: kig\nage1abc\n\n  age1def  \n# age1nope\n";
-        assert_eq!(keychain_keys_in(contents), ["age1abc", "age1def"]);
     }
 
     /// `store_identity` writes the handle and is idempotent.

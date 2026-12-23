@@ -379,7 +379,7 @@ fn hardware_only_default(probe: impl Fn(Store) -> Availability) -> Result<Vec<St
         "no hardware key store is usable on this machine ({}), \
          so sopsy will not record an unrestricted policy. \
          Make one of them work to use the hardware-only default, \
-         pass `--allow-stores software` to allow keychain keys, \
+         pass `--allow-stores software` to allow keys in the keychain or 1Password, \
          or `--allow-stores any` (or `--allow-stores all`) for no restriction",
         reasons.join("; ")
     )))
@@ -400,7 +400,7 @@ fn resolve_allow_stores(ui: &Ui, args: &InitArgs) -> Result<Vec<String>> {
         "No --allow-stores given; recording a hardware-only policy (Secure Enclave and YubiKey).",
     );
     ui.info(
-        "Pass `--allow-stores software` to allow keychain keys, or `--allow-stores any` for no restriction.",
+        "Pass `--allow-stores software` to allow keys in the keychain or 1Password, or `--allow-stores any` for no restriction.",
     );
     Ok(required)
 }
@@ -993,8 +993,8 @@ mod tests {
                 tools.repo().join("../secret").display()
             ),
         );
-        let _env =
-            crate::test_support::EnvGuard::new().set(crate::hardware::keychain::BIN_ENV, keyring);
+        let _env = crate::test_support::EnvGuard::new()
+            .set(crate::hardware::vaults::keychain::BIN_ENV, keyring);
         let args = init_args(&[
             "--recipient-name=me",
             "--username=me",

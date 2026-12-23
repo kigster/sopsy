@@ -150,6 +150,10 @@ pub enum Command {
     /// offers it, gets a row in `deps-manifest.csv` in `$XDG_CONFIG_HOME/sopsy`
     /// (or `~/.config/sopsy`). The file starts empty: tools installed earlier
     /// or by other means are not listed. sopsy never reads it.
+    ///
+    /// The 1Password CLI (`op`) is installed only while the 1Password app is
+    /// running. To find that out, sopsy looks at the names of your own running
+    /// programs.
     Deps(DepsArgs),
 
     /// Generate a shell completion script (bash, zsh, fish, …).
@@ -179,6 +183,11 @@ pub enum Command {
     /// Look after your keys file, which lists your own age identities.
     #[command(subcommand)]
     Keys(KeysCommand),
+
+    /// Print the vault key for `SOPS_AGE_RECIPIENT`: what sopsy gives sops as
+    /// `SOPS_AGE_KEY_CMD`. Not for people.
+    #[command(hide = true)]
+    VaultKey,
 
     /// Run `age-plugin-yubikey` with the given arguments, passed through
     /// unchanged: `sopsy yubikey --list`, `sopsy yubikey --identity`.
@@ -296,6 +305,9 @@ const KEY_HEADING: &str = "Key options";
 /// Heading for the YubiKey PIV tuning flags.
 const YUBIKEY_HEADING: &str = "YubiKey options";
 
+/// Heading for the options of `--store 1password`.
+const ONE_PASSWORD_HEADING: &str = "1Password options";
+
 /// `sopsy init` heading for flags recorded in the repository for every member.
 const INIT_REPO_HEADING: &str = "Repository options (affect everyone using this repository)";
 
@@ -316,7 +328,7 @@ Examples:
   # Your key on a YubiKey, and every member must use a YubiKey too
   sopsy init --store yubikey --allow-stores yubikey
 
-  # Allow software keys (keychain) as well as hardware
+  # Allow software keys (keychain, 1password) as well as hardware
   sopsy init --allow-stores onchip,exthardware,software
 
   # No store restriction at all
@@ -390,7 +402,7 @@ pub struct InitArgs {
 
     /// Key stores (or groups) members of this repository may use, in order of
     /// preference, recorded as `key_policy.allowed` in `.sopsy.yml`.
-    /// Comma-separated or repeated: `enclave`, `yubikey`, `keychain`,
+    /// Comma-separated or repeated: `enclave`, `yubikey`, `keychain`, `1password`,
     /// or the groups `onchip`, `exthardware`, `software`. The order is also the
     /// default order `--store auto` tries, within each tier (hardware stores
     /// always come first); each developer can override it with
@@ -484,8 +496,8 @@ pub struct JoinArgs {
     pub age_args: Vec<String>,
 }
 
-/// `--pq` / `--no-pq`: the type of age key generated for the `keychain`
-/// and `yubikey` stores and for portable (break-glass, CI) keys.
+/// `--pq` / `--no-pq`: the type of age key generated for every
+/// store but `enclave`, and for portable (break-glass, CI) keys.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Args)]
 pub struct PostQuantumArgs {
     /// Generate a post-quantum hybrid key (ML-KEM-768 + X25519), the default.
@@ -522,7 +534,7 @@ impl PostQuantumArgs {
 pub struct StoreArgs {
     /// Where the private key lives. `auto` picks the most secure store this
     /// machine supports, in the order of `SOPSY_PRIVATE_KEY_STORE_PRIORITY`
-    /// (default: enclave, yubikey, keychain).
+    /// (default: enclave, yubikey, keychain). It never picks `1password`.
     #[arg(long, short = 's', value_parser = StoreChoiceParser, default_value = "auto", help_heading = KEY_HEADING,
         display_order = 0)]
     pub store: StoreChoice,
@@ -567,7 +579,17 @@ pub struct StoreArgs {
         value_parser = clap::value_parser!(u8).range(1..=20))]
     pub yubikey_slot: Option<u8>,
 
-    /// Post-quantum or classic, for the `keychain` and `yubikey` stores.
+    /// The vault inside 1Password for a `--store 1password` key, by name or ID
+    /// [default: your own built-in vault: Personal, Private or Employee].
+    #[arg(long, value_name = "VAULT", help_heading = ONE_PASSWORD_HEADING, display_order = 30)]
+    pub op_vault: Option<String>,
+
+    /// Accept a 1Password vault that other people may open. Everyone in that
+    /// vault can then decrypt as you.
+    #[arg(long, help_heading = ONE_PASSWORD_HEADING, display_order = 31)]
+    pub allow_shared_vault: bool,
+
+    /// Post-quantum or classic, for every store but `enclave`.
     #[command(flatten)]
     pub post_quantum: PostQuantumArgs,
 }

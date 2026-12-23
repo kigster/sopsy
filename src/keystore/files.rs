@@ -16,7 +16,7 @@ const LINK_LIMIT: usize = 40;
 ///
 /// Anything but a regular file is refused before it is opened: even opening a
 /// pipe would take the keys in it from `sops`. The open file is checked again.
-pub(super) fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
     let not_regular = || io::Error::new(ErrorKind::InvalidInput, "not a regular file");
     let contents = match std::fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => regular_file::read(path, SIZE_LIMIT),
@@ -31,7 +31,7 @@ pub(super) fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
 }
 
 /// The file at the end of the symlinks at `path`, whether or not it exists.
-pub(super) fn target(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn target(path: &Path) -> io::Result<PathBuf> {
     let mut target = path.to_path_buf();
     for _ in 0..LINK_LIMIT {
         match std::fs::read_link(&target) {
@@ -79,7 +79,7 @@ pub(super) fn leftovers(directory: &Path) -> Vec<PathBuf> {
 }
 
 /// New contents for a file, on disk beside it but not yet in its place.
-pub(super) struct Replacement {
+pub(crate) struct Replacement {
     file: tempfile::NamedTempFile,
     target: PathBuf,
 }
@@ -87,7 +87,7 @@ pub(super) struct Replacement {
 impl Replacement {
     /// Write `contents`, readable by this user only, to a temporary file beside
     /// `target`, and wait until it is on the disk.
-    pub(super) fn write(target: &Path, contents: &[u8]) -> io::Result<Self> {
+    pub(crate) fn write(target: &Path, contents: &[u8]) -> io::Result<Self> {
         let mut file = tempfile::Builder::new()
             .prefix(TEMPORARY_PREFIX)
             .tempfile_in(directory_of(target))?;
@@ -100,7 +100,7 @@ impl Replacement {
     }
 
     /// Put it in place of the target.
-    pub(super) fn replace(self) -> io::Result<()> {
+    pub(crate) fn replace(self) -> io::Result<()> {
         self.file.persist(&self.target)?;
         sync_directory_of(&self.target);
         Ok(())

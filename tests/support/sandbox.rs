@@ -65,6 +65,7 @@ impl Sandbox {
         cmd.env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew"); // never run a real `brew` from tests
         cmd.current_dir(self.path())
             .env("SOPSY_KEYS_FILE", self.keys_file())
+            .env("SOPSY_CONFIG_DIR", self.path())
             .env("SOPSY_KEYCHAIN_BIN", self.path().join("fake-keyring"))
             .env("SOPSY_USB_LIST_BIN", self.path().join("no-usb"))
             .env(

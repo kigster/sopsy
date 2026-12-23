@@ -1,8 +1,9 @@
-//! Keeps debug and test builds away from the developer's own package managers.
+//! Keeps debug and test builds away from the developer's own package managers
+//! and 1Password account.
 //!
 //! sopsy upgrades outdated tools with Homebrew or Cargo. A test that runs it
 //! with `--yes` and forgets a fake would change the machine it runs on, so only
-//! a release build looks `brew` and `cargo` up on `PATH`. Any other build runs
+//! a release build looks `brew`, `cargo` and `op` up on `PATH`. Any other build runs
 //! just the binary its `SOPSY_*_BIN` override names.
 
 use std::ffi::OsString;

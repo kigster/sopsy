@@ -20,8 +20,10 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use super::Availability;
+use super::index::IndexEntry;
+use super::{NewKey, Placement, Retrieval, SecretVault};
 use crate::error::{Error, Result};
+use crate::hardware::Availability;
 use crate::time_limit;
 
 /// Environment variable that overrides the keyring binary.
@@ -44,18 +46,45 @@ pub const DISPLAY_NAME: &str = "Secret Service keyring";
 
 /// What makes the keyring usable where it is not.
 #[cfg(target_os = "macos")]
-pub(super) const REMEDY: &str = "put macOS's `security` tool back on PATH";
+const REMEDY: &str = "put macOS's `security` tool back on PATH";
 /// What makes the keyring usable where it is not.
 #[cfg(not(target_os = "macos"))]
-pub(super) const REMEDY: &str =
-    "log in to a desktop session that runs a keyring (GNOME Keyring or KWallet)";
+const REMEDY: &str = "log in to a desktop session that runs a keyring (GNOME Keyring or KWallet)";
+
+/// The OS keyring adapter.
+pub(super) struct Keychain;
+
+impl SecretVault for Keychain {
+    fn display_name(&self) -> &'static str {
+        DISPLAY_NAME
+    }
+
+    fn probe(&self) -> Availability {
+        probe()
+    }
+
+    fn remedy(&self) -> Option<&'static str> {
+        Some(REMEDY)
+    }
+
+    fn store(&self, key: &NewKey<'_>, _placement: &Placement) -> Result<Option<String>> {
+        store(key.public_key, key.secret).map(|()| None)
+    }
+
+    fn retrieve(&self, entry: &IndexEntry) -> Result<Retrieval> {
+        Ok(match read(&entry.public_key)? {
+            Some(secret) => Retrieval::Secret(secret),
+            None => Retrieval::Absent,
+        })
+    }
+}
 
 fn bin() -> OsString {
     std::env::var_os(BIN_ENV).unwrap_or_else(|| OsString::from(DEFAULT_BIN))
 }
 
 /// Whether the keyring can be used on this machine.
-pub fn probe() -> Availability {
+fn probe() -> Availability {
     let overridden = std::env::var_os(BIN_ENV).is_some();
     let probed = probe_with(
         MACOS,
@@ -142,7 +171,7 @@ fn probe_with(macos: bool, has_bin: bool, overridden: bool, dbus: bool) -> Avail
 }
 
 /// Store `secret` for `public_key`, replacing any existing item.
-pub fn store(public_key: &str, secret: &str) -> Result<()> {
+fn store(public_key: &str, secret: &str) -> Result<()> {
     check_token(public_key)?;
     check_token(secret)?;
     let (args, stdin) = store_command(MACOS, public_key, secret);
@@ -181,7 +210,7 @@ fn store_command(macos: bool, public_key: &str, secret: &str) -> (Vec<String>, S
 }
 
 /// Read the secret for `public_key`, or `None` when there is no such item.
-pub fn read(public_key: &str) -> Result<Option<String>> {
+fn read(public_key: &str) -> Result<Option<String>> {
     check_token(public_key)?;
     match run(&read_args(MACOS, public_key), None) {
         Ok(stdout) => {

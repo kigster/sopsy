@@ -181,11 +181,31 @@ fn check_status(output: &std::process::Output) -> Result<()> {
     if output.status.success() {
         return Ok(());
     }
-    Err(Error::ProcessFailed {
+    Err(failure(
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr).trim(),
+    ))
+}
+
+/// The exit code of a `sops` that could not get the data key: none of the
+/// identities it was given decrypts the file.
+/// <https://github.com/getsops/sops/blob/v3.13.3/cmd/sops/codes/codes.go>
+const COULD_NOT_RETRIEVE_KEY: i32 = 128;
+
+/// The error for a `sops` that exited with `code`, saying what to do when the
+/// reason may be a locked vault. `sops` hides what the vault itself said.
+pub(crate) fn failure(code: Option<i32>, message: &str) -> Error {
+    let explanation = (code == Some(COULD_NOT_RETRIEVE_KEY))
+        .then(crate::keystore::explain_failed_decryption)
+        .flatten();
+    Error::ProcessFailed {
         tool: SOPS_BIN.to_string(),
-        code: output.status.code().unwrap_or(-1),
-        message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-    })
+        code: code.unwrap_or(-1),
+        message: match explanation {
+            Some(explanation) => format!("{message}\n\n{explanation}"),
+            None => message.to_string(),
+        },
+    }
 }
 
 /// The `sops` binary sopsy runs (honoring [`SOPS_BIN_ENV`]), resolved on
@@ -224,14 +244,13 @@ pub fn edit(file: &Path, editor: Option<&str>, sops_args: &[String]) -> Result<(
     if status.success() {
         return Ok(());
     }
-    Err(Error::ProcessFailed {
-        tool: SOPS_BIN.to_string(),
-        code: status.code().unwrap_or(-1),
-        message: format!(
+    Err(failure(
+        status.code(),
+        &format!(
             "sops exited unsuccessfully while editing {}",
             file.display()
         ),
-    })
+    ))
 }
 
 /// Encrypt `file` in place with the given `file_type`.

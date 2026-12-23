@@ -84,8 +84,8 @@ fn keychain_store_keeps_the_secret_off_disk_and_out_of_argv() {
     // sops < 3.11 rejects a key file with no identity, so the keychain index
     // is a sidecar and no keys file is written at all.
     assert!(!sb.keys_file().exists(), "keychain store wrote a keys file");
-    let index = sb.read("sopsy-keychain.txt");
-    assert!(index.contains("\nage1"), "{index}");
+    let index = sb.read("vaults.txt");
+    assert!(index.contains("\nkeychain age1"), "{index}");
     assert!(!index.contains("AGE-SECRET-KEY"), "secret leaked to disk");
     assert!(starts_with_age_secret(&sb.read("keyring.secret")));
     assert!(!sb.read("keyring.log").contains("AGE-SECRET-KEY"));
@@ -623,11 +623,12 @@ fn a_classic_repository_accepts_a_post_quantum_member() {
     assert!(!sb.read(".sops.yaml").contains("age1pq1"));
     sb.assert_decrypts();
 
-    // The newcomer generates a post-quantum key (the default) in their own
-    // keyring, indexed beside their own keys file.
+    // The newcomer generates a post-quantum key (the default) with
+    // their own list of vault keys.
     let grace_keys = sb.path().join("grace/keys.txt");
     sb.sopsy()
         .env("SOPSY_KEYS_FILE", &grace_keys)
+        .env("SOPSY_CONFIG_DIR", sb.path().join("grace"))
         .args(["join", "grace", "--store", "keychain"])
         .assert()
         .success();
@@ -647,6 +648,7 @@ fn a_classic_repository_accepts_a_post_quantum_member() {
     sb.assert_decrypts();
     sb.sopsy()
         .env("SOPSY_KEYS_FILE", &grace_keys)
+        .env("SOPSY_CONFIG_DIR", sb.path().join("grace"))
         .args(["secrets", "decrypt", ".env.encrypted"])
         .assert()
         .success()

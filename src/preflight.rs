@@ -52,10 +52,15 @@ pub fn run(ui: &Ui, command: &Command) -> Result<()> {
 /// Whether the check runs before `command`. `doctor` and `deps` report an
 /// outdated sops themselves, `completion` prints a script to be sourced, and
 /// `keys` runs no sops.
+/// `vault-key` is run by sops itself, for each recipient.
 fn checks_before(command: &Command) -> bool {
     !matches!(
         command,
-        Command::Completion(_) | Command::Deps(_) | Command::Doctor | Command::Keys(_)
+        Command::Completion(_)
+            | Command::Deps(_)
+            | Command::Doctor
+            | Command::Keys(_)
+            | Command::VaultKey
     )
 }
 
