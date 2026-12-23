@@ -445,6 +445,9 @@ pub fn candidates(
             }
         }
     }
+    if ready.is_empty() {
+        remedies.extend(by_name);
+    }
     if let Some((store, how)) = by_hand
         && ready
             .first()
@@ -453,7 +456,6 @@ pub fn candidates(
         return Err(manual_install_needed(store, &how, &remedies, &ready));
     }
     if ready.is_empty() {
-        remedies.extend(by_name);
         let note = policy_note();
         return Err(Error::Validation(format!(
             "no usable key store on this machine ({}){}{note}. No key was made{}",
@@ -920,14 +922,16 @@ mod tests {
         let any = stop(None, &[Store::KEYCHAIN]);
         assert!(any.contains("plug in a YubiKey"), "{any}");
         assert!(any.contains("--store keychain"), "{any}");
-        // No software store is allowed, or none works.
-        for err in [
-            stop(Some(&[Store::Enclave, Store::YubiKey]), &[Store::KEYCHAIN]),
-            stop(None, &[]),
-        ] {
-            assert!(err.contains("fetch it"), "{err}");
-            assert!(!err.contains("--store"), "{err}");
-        }
+        // Nothing else works: `auto` does not try 1Password, so it is named.
+        assert!(!any.contains("1password"), "{any}");
+        let none = stop(None, &[]);
+        assert!(none.contains("fetch it"), "{none}");
+        assert!(none.contains("pass --store 1password"), "{none}");
+        assert!(!none.contains("--store keychain"), "{none}");
+        // No software store is allowed.
+        let hardware = stop(Some(&[Store::Enclave, Store::YubiKey]), &[Store::KEYCHAIN]);
+        assert!(hardware.contains("fetch it"), "{hardware}");
+        assert!(!hardware.contains("--store"), "{hardware}");
         let only_enclave = stop(Some(&[Store::Enclave]), &[]);
         assert!(!only_enclave.contains("YubiKey"), "{only_enclave}");
     }
