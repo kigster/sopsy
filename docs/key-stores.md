@@ -244,7 +244,7 @@ On a YubiKey still at factory settings, `age-plugin-yubikey` makes you choose a 
 With no Secure Enclave and no YubiKey, the next choice is the OS keyring: the macOS login Keychain (through `security`) or the Linux Secret Service, i.e. GNOME Keyring or KWallet (through `secret-tool`). sopsy generates a regular age key with `age-keygen` and files it under the service `sopsy`, with the public key as the account name.
 
 - The secret goes in through stdin, so it never shows up in a process list, and it is never written to disk in plaintext. A list beside `keys.txt`, `sopsy-keychain.txt`, holds only the public keys.
-- To decrypt, sopsy reads the key from the keyring and hands it to `sops` in the `SOPS_AGE_KEY` environment variable of that one child process.
+- To decrypt, sopsy gives `sops` a command that prints the key from the keyring (`SOPS_AGE_KEY_CMD`), so neither sopsy nor your editor in `sopsy edit` gets it. With a sops older than 3.12.0, or a `SOPS_AGE_KEY_CMD` of your own, sopsy reads the key itself and passes it to `sops` in `SOPS_AGE_KEY`. The editor that `sops` starts then sees that variable too.
 - No PIN or touch is asked: the keyring is unlocked with your login session.
 
 ```text

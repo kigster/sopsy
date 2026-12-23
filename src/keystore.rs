@@ -33,9 +33,10 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Once;
 
 use crate::error::{Error, Result};
-use crate::hardware::vaults::{self, SopsIdentities};
+use crate::hardware::vaults;
 use crate::key_command::{self, KEY_COMMAND_ENV};
 
 mod backups;
@@ -323,11 +324,11 @@ fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
 ///   mistyped or vanished path fails loudly instead of falling back to another
 ///   identity. The one exception is a vault-only setup (a key listed beside that
 ///   path comes from a vault): then the inherited variable is removed.
-/// - Keys kept in the OS keyring are read and handed to this child process
-///   only, via `SOPS_AGE_KEY`; `sops` merges them with the key file.
-/// - Keys kept in 1Password are not read here: `sops` gets a command that
-///   prints them, in `SOPS_AGE_KEY_CMD` (see [`crate::key_command`]). A command
-///   the user has set there stays, and sopsy says so.
+/// - For keys in a vault `sops` gets a command that prints them, in
+///   `SOPS_AGE_KEY_CMD` (see [`crate::key_command`]). So neither sopsy nor what
+///   `sops` starts, such as the editor of `sopsy edit`, ever holds one.
+/// - A `sops` that cannot run that command gets the keys of the OS keyring in
+///   `SOPS_AGE_KEY`, as sopsy may read those.
 /// - When the file has a malformed line, `sops` would reject all of it. The
 ///   valid identities then go in `SOPS_AGE_KEY` too, instead of the file, and
 ///   a warning names the bad lines.
@@ -338,15 +339,19 @@ pub fn configure_sops_env(cmd: &mut Command) {
     if std::env::var_os(SOPS_AGE_KEY_ENV).is_some() {
         return;
     }
-    let vault_keys = vaults::identities_for_sops().unwrap_or_else(|err| {
-        crate::ui::stderr::warn(format!("your vault keys are not used: {err}"));
-        SopsIdentities::default()
-    });
-    let key_command = key_command::for_sops(&vault_keys.command_vaults);
-    let mut secrets = vault_keys.secrets;
-    let has_vault_key = !secrets.is_empty() || key_command.is_some();
-    if let Some(key_command) = key_command {
-        cmd.env(KEY_COMMAND_ENV, key_command);
+    let mut secrets = Vec::new();
+    let mut has_vault_key = false;
+    match vault_keys() {
+        Ok(VaultKeys::None) => {}
+        Ok(VaultKeys::FromCommand(key_command)) => {
+            has_vault_key = true;
+            cmd.env(KEY_COMMAND_ENV, key_command);
+        }
+        Ok(VaultKeys::Read(read)) => {
+            has_vault_key = !read.is_empty();
+            secrets = read;
+        }
+        Err(err) => crate::ui::stderr::warn(format!("your vault keys are not used: {err}")),
     }
     let path = keys_file();
     let from_file = identities_of_damaged_file(&path);
@@ -365,6 +370,37 @@ pub fn configure_sops_env(cmd: &mut Command) {
     if !secrets.is_empty() {
         cmd.env(SOPS_AGE_KEY_ENV, secrets.join("\n"));
     }
+}
+
+/// How the user's vault keys get to `sops`.
+enum VaultKeys {
+    /// There are none.
+    None,
+    /// `sops` runs this command.
+    FromCommand(String),
+    /// `sops` cannot run a command, so sopsy read these secrets.
+    Read(Vec<String>),
+}
+
+fn vault_keys() -> Result<VaultKeys> {
+    static EXPLAINED: Once = Once::new();
+    if !vaults::hold_a_key()? {
+        return Ok(VaultKeys::None);
+    }
+    let problem = match key_command::for_sops() {
+        Ok(key_command) => return Ok(VaultKeys::FromCommand(key_command)),
+        Err(problem) => problem,
+    };
+    let keys = vaults::read_keys()?;
+    if !keys.unread.is_empty() {
+        EXPLAINED.call_once(|| {
+            crate::ui::stderr::warn(format!(
+                "your key in {} is not used: {problem}",
+                keys.unread.join(", ")
+            ));
+        });
+    }
+    Ok(VaultKeys::Read(keys.secrets))
 }
 
 /// Why `sops` may have found no key, when some of the user's are in a vault.
@@ -400,7 +436,7 @@ fn identities_of_damaged_file(path: &Path) -> Vec<String> {
         .filter(|identity| identity.is_usable())
         .map(|identity| identity.text().to_string())
         .collect();
-    static WARNING: std::sync::Once = std::sync::Once::new();
+    static WARNING: Once = Once::new();
     WARNING.call_once(|| {
         crate::ui::stderr::warn(format!(
             "{} is damaged ({}), and sops rejects all of a damaged file. {} Run `sopsy doctor` \

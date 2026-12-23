@@ -2972,6 +2972,30 @@ fn ciphertext_of(file: &Path, key: &str) -> String {
         .to_string()
 }
 
+/// sopsy as a program of its own, with the fake keyring of [`setup_repo`]: `sops`
+/// runs sopsy again to get a keychain key, which this test program cannot stand
+/// in for.
+fn sopsy_with_keyring(repo: &Path, keys_file: &Path) -> assert_cmd::Command {
+    let mut sopsy = support::sopsy();
+    sopsy
+        .current_dir(repo)
+        .env("SOPSY_KEYS_FILE", keys_file)
+        .env(
+            "SOPSY_KEYCHAIN_BIN",
+            std::env::var_os("SOPSY_KEYCHAIN_BIN").unwrap(),
+        );
+    sopsy
+}
+
+/// What sopsy decrypts with the keychain key.
+fn decrypted_by_sopsy(repo: &Path, keys_file: &Path) -> String {
+    let result = sopsy_with_keyring(repo, keys_file)
+        .args(["decrypt", ".env.encrypted"])
+        .assert()
+        .success();
+    String::from_utf8(result.get_output().stdout.clone()).unwrap()
+}
+
 #[test]
 #[serial]
 fn rotate_swaps_the_key_and_rekeys_the_secrets() {
@@ -2991,9 +3015,8 @@ fn rotate_swaps_the_key_and_rekeys_the_secrets() {
     let config = Config::load_from_dir(&repo).unwrap();
     let member = config.recipient("original").unwrap().clone();
     let sops_yaml = std::fs::read_to_string(repo.join(".sops.yaml")).unwrap();
-    let with_new = sops::decrypt(&repo.join(".env.encrypted"), FileType::Dotenv);
+    let with_new = decrypted_by_sopsy(&repo, &keys);
     guard.set_var("SOPSY_KEYS_FILE", &key_a.file);
-    guard.set_var("SOPSY_CONFIG_DIR", repo.join("no-vault-keys"));
     let with_old = sops::decrypt(&repo.join(".env.encrypted"), FileType::Dotenv);
     drop(guard);
 
@@ -3002,7 +3025,7 @@ fn rotate_swaps_the_key_and_rekeys_the_secrets() {
     assert_eq!(config.recipients.len(), 1, "same member, no new entry");
     assert!(sops_yaml.contains(&member.public_key), "{sops_yaml}");
     assert!(!sops_yaml.contains(&key_a.public), "{sops_yaml}");
-    assert!(with_new.unwrap().contains("FOO=bar"));
+    assert!(with_new.contains("FOO=bar"));
     assert!(with_old.is_err(), "the old key must no longer decrypt");
     assert_eq!(before, after, "without --new-data-key the data key is kept");
 }
@@ -3047,18 +3070,22 @@ fn rotate_with_new_data_key_reencrypts_the_values() {
     guard.set_var("SOPSY_KEYS_FILE", &keys);
 
     let before = ciphertext_of(&repo.join(".env.encrypted"), "FOO");
-    let args = RecipientRotateArgs {
-        new_data_key: true,
-        ..rotate_args("original")
-    };
-    let result = recipient::run(&test_ui(), &RecipientCommand::Rotate(args));
+    sopsy_with_keyring(&repo, &keys)
+        .args(["--non-interactive", "recipient", "rotate", "original"])
+        .args([
+            "--store",
+            "keychain",
+            "--new-data-key",
+            "--skip-owner-check",
+        ])
+        .assert()
+        .success();
     let after = ciphertext_of(&repo.join(".env.encrypted"), "FOO");
-    let decrypted = sops::decrypt(&repo.join(".env.encrypted"), FileType::Dotenv);
+    let decrypted = decrypted_by_sopsy(&repo, &keys);
     drop(guard);
 
-    result.unwrap();
     assert_ne!(before, after, "a new data key re-encrypts every value");
-    assert!(decrypted.unwrap().contains("FOO=bar"));
+    assert!(decrypted.contains("FOO=bar"));
 }
 
 #[test]

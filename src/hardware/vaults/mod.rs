@@ -81,10 +81,10 @@ impl VaultKind {
         self.adapter().exposure()
     }
 
-    /// Whether `sops` fetches keys from it by command, which needs
-    /// [`crate::sops::KEY_COMMAND_SINCE`].
-    pub fn hands_sops_a_command(self) -> bool {
-        self.adapter().hands_sops_a_command()
+    /// Whether only a command can print its keys, so that it works with a `sops`
+    /// from [`crate::key_command::KEY_COMMAND_SINCE`] on alone.
+    pub fn needs_a_key_command(self) -> bool {
+        !self.adapter().can_be_read_by_sopsy()
     }
 
     /// Whether `--store auto` may pick this vault by itself.
@@ -187,16 +187,6 @@ pub enum Finding {
     Note(String),
 }
 
-/// How a stored key reaches `sops`.
-enum Retrieval {
-    /// sopsy reads the secret and passes it on.
-    Secret(String),
-    /// A command prints the secret straight to `sops`; sopsy never sees it.
-    Command(Command),
-    /// The vault no longer holds the key.
-    Absent,
-}
-
 /// A vault adapter.
 trait SecretVault: Sync {
     /// See [`VaultKind::display_name`].
@@ -231,16 +221,24 @@ trait SecretVault: Sync {
     }
 
     /// Save the key and read it back to prove it is there. Returns what
-    /// [`SecretVault::retrieve`] needs to find it, beside the public key.
+    /// [`SecretVault::print_command`] needs to find it, beside the public key.
     fn store(&self, key: &NewKey<'_>, placement: &Placement) -> Result<Option<String>>;
 
-    /// Whether [`SecretVault::retrieve`] answers with a [`Retrieval::Command`].
-    fn hands_sops_a_command(&self) -> bool {
+    /// The command that prints the secret to its stdout. `sops` gets it that
+    /// way, without sopsy seeing it.
+    fn print_command(&self, entry: &IndexEntry) -> Result<Command>;
+
+    /// Whether sopsy may also read the secret itself, for a `sops` that cannot
+    /// run a command (see [`crate::key_command`]).
+    fn can_be_read_by_sopsy(&self) -> bool {
         false
     }
 
-    /// How to get the key back.
-    fn retrieve(&self, entry: &IndexEntry) -> Result<Retrieval>;
+    /// The secret; `None` when the vault does not hold it, or does not let
+    /// sopsy read it.
+    fn read(&self, _entry: &IndexEntry) -> Result<Option<String>> {
+        Ok(None)
+    }
 
     /// Why `sops` may have got no key from this vault, for the user.
     fn explain_failure(&self) -> Option<String> {
@@ -248,34 +246,39 @@ trait SecretVault: Sync {
     }
 }
 
-/// What `sops` needs from the vaults for one run.
-#[derive(Default)]
-pub(crate) struct SopsIdentities {
-    /// Secrets sopsy read, to pass in `SOPS_AGE_KEY`.
-    pub secrets: Vec<String>,
-    /// The vaults whose keys come from a command (see [`secret_command_for`]).
-    pub command_vaults: Vec<VaultKind>,
+/// Whether a vault holds any key of the user's.
+pub(crate) fn hold_a_key() -> Result<bool> {
+    Ok(!index::entries()?.is_empty())
 }
 
-/// Collect the user's vault keys for one `sops` run. A key its vault cannot
-/// supply is left out: another identity may still decrypt.
-pub(crate) fn identities_for_sops() -> Result<SopsIdentities> {
-    let mut identities = SopsIdentities::default();
+/// The user's vault keys, for a `sops` that cannot run a command.
+#[derive(Default)]
+pub(crate) struct ReadKeys {
+    /// The secrets sopsy may read, to pass on in `SOPS_AGE_KEY`.
+    pub secrets: Vec<String>,
+    /// The names of the vaults whose keys only a command can print.
+    pub unread: Vec<&'static str>,
+}
+
+/// Read the user's keys. One its vault cannot supply is left out: another
+/// identity may still decrypt.
+pub(crate) fn read_keys() -> Result<ReadKeys> {
+    let mut keys = ReadKeys::default();
     for entry in index::entries()? {
         let vault = entry.vault.adapter();
-        if vault.hands_sops_a_command() {
-            if !identities.command_vaults.contains(&entry.vault) {
-                identities.command_vaults.push(entry.vault);
+        if !vault.can_be_read_by_sopsy() {
+            if !keys.unread.contains(&vault.display_name()) {
+                keys.unread.push(vault.display_name());
             }
-        } else if let Ok(Retrieval::Secret(secret)) = vault.retrieve(&entry) {
-            identities.secrets.push(secret);
+        } else if let Ok(Some(secret)) = vault.read(&entry) {
+            keys.secrets.push(secret);
         }
     }
-    Ok(identities)
+    Ok(keys)
 }
 
 /// Have the vault that holds the secret key for `recipient` print it to this
-/// process's stdout. Prints nothing when no vault that works by command does.
+/// process's stdout. Prints nothing when none does.
 pub(crate) fn print_secret_for(recipient: &str) -> Result<()> {
     let Some((vault, mut command)) = secret_command_for(recipient)? else {
         return Ok(());
@@ -293,16 +296,11 @@ pub(crate) fn print_secret_for(recipient: &str) -> Result<()> {
 
 /// The command that prints the secret key for `recipient`, and its vault.
 fn secret_command_for(recipient: &str) -> Result<Option<(VaultKind, Command)>> {
-    for entry in index::entries()? {
-        let vault = entry.vault.adapter();
-        if entry.public_key == recipient
-            && vault.hands_sops_a_command()
-            && let Retrieval::Command(command) = vault.retrieve(&entry)?
-        {
-            return Ok(Some((entry.vault, command)));
-        }
-    }
-    Ok(None)
+    index::entries()?
+        .into_iter()
+        .find(|entry| entry.public_key == recipient)
+        .map(|entry| Ok((entry.vault, entry.vault.adapter().print_command(&entry)?)))
+        .transpose()
 }
 
 /// Why the vaults that hold the user's keys may have given `sops` none.

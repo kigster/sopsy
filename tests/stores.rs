@@ -90,8 +90,76 @@ fn keychain_store_keeps_the_secret_off_disk_and_out_of_argv() {
     assert!(starts_with_age_secret(&sb.read("keyring.secret")));
     assert!(!sb.read("keyring.log").contains("AGE-SECRET-KEY"));
     assert!(sb.read(".sopsy.yml").contains("store: keychain"));
-    // sopsy hands the keyring secret to sops via SOPS_AGE_KEY.
     sb.assert_decrypts();
+}
+
+/// A sandbox with a key in the keyring, and a script that saves its own
+/// environment as `environment`.
+fn keychain_sandbox_with_a_spy() -> Sandbox {
+    let sb = Sandbox::new();
+    sb.sopsy()
+        .args(["init", "--allow-stores", "software", "--store", "keychain"])
+        .arg("--no-emergency-keys")
+        .assert()
+        .success();
+    let dir = sb.path().display();
+    write_script(
+        &sb.path().join("spy"),
+        &format!("printenv > '{dir}/environment'\n[ -z \"$1\" ] || echo ADDED=yes >> \"$1\"\n"),
+    );
+    sb
+}
+
+/// The programs `sops` and sopsy start inherit an environment. The key must not
+/// be in it.
+#[test]
+fn neither_the_editor_nor_a_command_gets_the_keychain_key() {
+    let sb = keychain_sandbox_with_a_spy();
+    let spy = sb.path().join("spy");
+    let edit = ["edit", ".env.encrypted"].map(String::from).to_vec();
+    let run = ["run", "--", &spy.to_string_lossy()]
+        .map(String::from)
+        .to_vec();
+    for arguments in [edit, run] {
+        sb.sopsy()
+            .env("EDITOR", &spy)
+            .args(&arguments)
+            .assert()
+            .success();
+        let environment = sb.read("environment");
+        assert!(environment.contains("PATH="), "{arguments:?}");
+        assert!(!environment.contains("AGE-SECRET-KEY"), "{arguments:?}");
+        std::fs::remove_file(sb.path().join("environment")).unwrap();
+    }
+    sb.sopsy()
+        .args(["decrypt", ".env.encrypted"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("ADDED=yes"));
+}
+
+/// An older `sops` cannot run a key command, and one the user has set is theirs.
+/// Keychain keys work all the same.
+#[test]
+fn a_keychain_key_works_without_a_key_command() {
+    let sb = keychain_sandbox_with_a_spy();
+    let old_sops = sb.path().join("old-sops");
+    write_script(
+        &old_sops,
+        "[ \"$1\" = --version ] && { echo 'sops 3.11.0'; exit; }\nunset SOPS_AGE_KEY_CMD\nexec sops \"$@\"\n",
+    );
+    for (name, value) in [
+        ("SOPSY_SOPS_BIN", old_sops.to_string_lossy().into_owned()),
+        ("SOPS_AGE_KEY_CMD", "true".to_string()),
+    ] {
+        sb.sopsy()
+            .env(name, value)
+            .args(["decrypt", ".env.encrypted"])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("PASSWORD="))
+            .stderr(predicate::str::contains("is not used").not());
+    }
 }
 
 #[test]
