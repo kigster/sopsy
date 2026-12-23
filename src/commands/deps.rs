@@ -21,21 +21,24 @@
 use crate::brew;
 use crate::cli::DepsArgs;
 use crate::error::{Error, Result};
+use crate::hardware::enclave;
+use crate::platform::Platform;
 use crate::sops::{self, Support, upgrade};
 use crate::ui::Ui;
 
 /// External tools sopsy installs via Homebrew on this platform, in probe order.
 ///
-/// `age-plugin-se` is installed on Apple Silicon only: Homebrew has no Intel
-/// build, and Linux has no Secure Enclave. The YubiKey tooling
-/// (`age-plugin-yubikey`, `ykman`) is installed everywhere.
+/// `age-plugin-se` is installed wherever Homebrew has a build of it: Apple
+/// Silicon from macOS 26 on, and Linux. Linux has no Secure Enclave, but `sops`
+/// needs the plugin there to encrypt to a teammate's Enclave key. The YubiKey
+/// tooling (`age-plugin-yubikey`, `ykman`) is installed everywhere.
 pub fn dependencies() -> Vec<&'static str> {
-    dependencies_for(std::env::consts::OS, std::env::consts::ARCH)
+    dependencies_for(&Platform::current())
 }
 
-fn dependencies_for(os: &str, arch: &str) -> Vec<&'static str> {
+fn dependencies_for(platform: &Platform) -> Vec<&'static str> {
     let mut tools = vec!["sops", "age"];
-    if (os, arch) == ("macos", "aarch64") {
+    if enclave::homebrew_has_plugin(platform) {
         tools.push("age-plugin-se");
     }
     tools.extend(["age-plugin-yubikey", "ykman"]);
@@ -302,21 +305,28 @@ mod tests {
 
     #[test]
     fn dependencies_per_platform() {
-        assert!(dependencies_for("macos", "aarch64").contains(&"age-plugin-se"));
-        assert!(!dependencies_for("macos", "x86_64").contains(&"age-plugin-se"));
-        assert_eq!(
-            dependencies_for("linux", "x86_64"),
-            ["sops", "age", "age-plugin-yubikey", "ykman"]
-        );
-        assert_eq!(
-            dependencies_for("macos", "aarch64"),
-            [
-                "sops",
-                "age",
-                "age-plugin-se",
-                "age-plugin-yubikey",
-                "ykman"
-            ]
-        );
+        let with_plugin = [
+            "sops",
+            "age",
+            "age-plugin-se",
+            "age-plugin-yubikey",
+            "ykman",
+        ];
+        let without_plugin = ["sops", "age", "age-plugin-yubikey", "ykman"];
+        let on = |os, arch, macos_major| {
+            dependencies_for(&Platform {
+                os,
+                arch,
+                macos_major,
+            })
+        };
+        assert_eq!(on("macos", "aarch64", Some(26)), with_plugin);
+        assert_eq!(on("linux", "x86_64", None), with_plugin);
+        assert_eq!(on("linux", "aarch64", None), with_plugin);
+        // Homebrew has no build for these, and one failing formula would stop
+        // the whole `brew install`.
+        assert_eq!(on("macos", "aarch64", Some(15)), without_plugin);
+        assert_eq!(on("macos", "x86_64", Some(26)), without_plugin);
+        assert_eq!(on("linux", "riscv64", None), without_plugin);
     }
 }

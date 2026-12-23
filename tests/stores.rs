@@ -615,6 +615,41 @@ fn recipient_add_honors_the_allowed_set() {
         .stderr(predicate::str::contains("allows only").not());
 }
 
+/// `age-plugin-se` on a Linux `PATH` only encrypts to other people's Enclave
+/// keys: an unattended `init` must pick a store that works, not the Enclave.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_enclave_plugin_on_a_linux_path_is_not_an_enclave() {
+    let sb = Sandbox::new();
+    let bin = sb.path().join("plugin-bin");
+    std::fs::create_dir(&bin).unwrap();
+    write_script(&bin.join("age-plugin-se"), "exit 1\n");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+
+    sb.sopsy()
+        .env_remove("SOPSY_AGE_PLUGIN_SE_BIN")
+        .env("PATH", &path)
+        .arg("doctor")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "no Secure Enclave on this platform",
+        ))
+        .stdout(predicate::str::contains("auto would use: keychain"));
+    sb.sopsy()
+        .env_remove("SOPSY_AGE_PLUGIN_SE_BIN")
+        .env("PATH", &path)
+        .args(["init", "--allow-stores", "any", "--no-emergency-keys"])
+        .arg("--skip-deps")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "enclave not used: no Secure Enclave on this platform",
+        ));
+    assert!(sb.read(".sopsy.yml").contains("store: keychain"));
+    sb.assert_decrypts();
+}
+
 /// The repository's allow list is also the default `auto` order: with both a
 /// YubiKey and the Secure Enclave ready, `yubikey,enclave` picks the YubiKey.
 #[test]

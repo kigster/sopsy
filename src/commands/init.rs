@@ -357,28 +357,34 @@ fn parse_allow_stores(entries: &[String]) -> Result<Option<Vec<String>>> {
     Ok(Some(tokens))
 }
 
-/// Hardware-only policy (`onchip` + `exthardware`), or an error naming `--allow-stores`
-/// when this machine has no hardware store at all.
+/// Hardware-only policy (`onchip` + `exthardware`), or an error giving each
+/// hardware store's reason and naming `--allow-stores` when none is usable.
 ///
 /// `MissingTool` still counts as hardware present: the Secure Enclave or YubiKey
 /// is there, its plugin just isn't installed, and `keys::generate` will say so.
 /// Only every hardware store [`Availability::Unavailable`] (Linux CI, no
 /// YubiKey) is refused — never silently weakened to unrestricted.
 fn hardware_only_default(probe: impl Fn(Store) -> Availability) -> Result<Vec<String>> {
-    let hardware_present = Store::ALL.into_iter().any(|s| {
-        s.kind() == StoreKind::Hardware && !matches!(probe(s), Availability::Unavailable { .. })
-    });
-    if !hardware_present {
-        return Err(Error::Validation(
-            "this machine has no hardware key store (Secure Enclave or YubiKey), \
-             so sopsy will not record an unrestricted policy. \
-             Pass `--allow-stores software` to allow keychain and file keys, \
-             `--allow-stores any` (or `--allow-stores all`) for no restriction, \
-             or plug in a YubiKey / run on Apple Silicon to use the hardware-only default"
-                .into(),
-        ));
+    let mut reasons = Vec::new();
+    for store in Store::ALL {
+        if store.kind() != StoreKind::Hardware {
+            continue;
+        }
+        match probe(store) {
+            Availability::Unavailable { reason } => reasons.push(format!("{store}: {reason}")),
+            Availability::Ready | Availability::MissingTool { .. } => {
+                return Ok(DEFAULT_REQUIRED.iter().map(|s| (*s).to_string()).collect());
+            }
+        }
     }
-    Ok(DEFAULT_REQUIRED.iter().map(|s| (*s).to_string()).collect())
+    Err(Error::Validation(format!(
+        "no hardware key store is usable on this machine ({}), \
+         so sopsy will not record an unrestricted policy. \
+         Make one of them work to use the hardware-only default, \
+         pass `--allow-stores software` to allow keychain and file keys, \
+         or `--allow-stores any` (or `--allow-stores all`) for no restriction",
+        reasons.join("; ")
+    )))
 }
 
 /// The repository's allowed key stores: `--allow-stores`, else (interactively) a
@@ -778,6 +784,29 @@ mod tests {
         assert!(msg.contains("--allow-stores any"), "{msg}");
         assert!(msg.contains("--allow-stores software"), "{msg}");
         assert!(msg.contains("no hardware key store"), "{msg}");
+    }
+
+    /// Apple Silicon before macOS 26 has an Enclave, so the error must name the
+    /// fix that keeps a hardware key rather than deny the hardware.
+    #[test]
+    fn hardware_only_default_says_why_each_hardware_store_is_unavailable() {
+        let sequoia = crate::platform::Platform {
+            os: "macos",
+            arch: "aarch64",
+            macos_major: Some(15),
+        };
+        let probe = |s| match s {
+            Store::Enclave => crate::hardware::enclave::probe_on(&sequoia, false, false),
+            _ => Availability::Unavailable {
+                reason: "no YubiKey".into(),
+            },
+        };
+        let msg = hardware_only_default(probe).unwrap_err().to_string();
+        assert!(msg.contains("enclave: Homebrew's age-plugin-se"), "{msg}");
+        assert!(msg.contains("by hand"), "{msg}");
+        assert!(msg.contains("yubikey: no YubiKey"), "{msg}");
+        assert!(!msg.contains("run on Apple Silicon"), "{msg}");
+        assert!(!msg.contains("has no hardware"), "{msg}");
     }
 
     #[test]

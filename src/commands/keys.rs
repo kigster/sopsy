@@ -51,7 +51,7 @@ pub(crate) fn generate(
             "--without-touch-id applies to hardware stores only, not `{store}`"
         )));
     }
-    warn_if_weak(ui, store);
+    warn_if_weak(ui, store, key.store.store().is_none(), allowed);
 
     let mut yubikey_opts = yubikey::GenerateOptions::new(format!("sopsy-{label}"));
     yubikey_opts.serial = key.yubikey_serial;
@@ -484,25 +484,50 @@ fn check_post_quantum_store(ui: &Ui, key: &StoreArgs, store: Store) -> Result<()
     Ok(())
 }
 
-/// Say so when the chosen store keeps the secret in software.
-fn warn_if_weak(ui: &Ui, store: Store) {
-    match store.kind() {
-        StoreKind::Hardware => {}
-        StoreKind::Software => ui.warn(format!(
-            "Using the {}: a software key, weaker than a Secure Enclave or YubiKey.",
-            store.display_name()
-        )),
+/// Say so when the chosen store keeps the secret in software, and why `auto`
+/// passed over the hardware stores the repository allows.
+fn warn_if_weak(ui: &Ui, store: Store, auto: bool, allowed: Option<&[Store]>) {
+    let unused = match store.kind() {
+        StoreKind::Hardware => return,
+        StoreKind::Software => {
+            ui.warn(format!(
+                "Using the {}: a software key, weaker than a Secure Enclave or YubiKey.",
+                store.display_name()
+            ));
+            if !auto {
+                return;
+            }
+            unused_reasons(
+                |s| s.kind() == StoreKind::Hardware && allowed.is_none_or(|a| a.contains(&s)),
+                Store::probe,
+            )
+        }
         StoreKind::Plaintext => {
             ui.banner_warn("Your private key will be a PLAINTEXT file on this machine.");
-            for s in Store::ALL.into_iter().filter(|s| *s != Store::File) {
-                if let Availability::Unavailable { reason }
-                | Availability::MissingTool { install: reason } = s.probe()
-                {
-                    ui.warn(format!("  {s} not used: {reason}"));
-                }
-            }
+            unused_reasons(|s| s != Store::File, Store::probe)
         }
+    };
+    for reason in unused {
+        ui.warn(format!("  {reason}"));
     }
+}
+
+/// `<store> not used: <why>` for each `wanted` store this machine cannot use.
+fn unused_reasons(
+    wanted: impl Fn(Store) -> bool,
+    probe: impl Fn(Store) -> Availability,
+) -> Vec<String> {
+    Store::ALL
+        .into_iter()
+        .filter(|s| wanted(*s))
+        .filter_map(|s| match probe(s) {
+            Availability::Ready => None,
+            Availability::Unavailable { reason }
+            | Availability::MissingTool { install: reason } => {
+                Some(format!("{s} not used: {reason}"))
+            }
+        })
+        .collect()
 }
 
 /// Check a supplied public key against the repo's allowed set, returning the
@@ -976,6 +1001,29 @@ esac"
         let ui = Ui::scripted(vec![pick(1)]);
         let store = choose_store(&ui, &StoreArgs::default(), None).unwrap();
         assert_eq!(store, Store::File);
+    }
+
+    #[test]
+    fn unused_stores_are_listed_with_their_reason() {
+        let lines = unused_reasons(
+            |s| s != Store::File,
+            |s| match s {
+                Store::Enclave => Availability::Unavailable {
+                    reason: "needs macOS 26".into(),
+                },
+                Store::YubiKey => Availability::MissingTool {
+                    install: "brew install age-plugin-yubikey".into(),
+                },
+                _ => Availability::Ready,
+            },
+        );
+        assert_eq!(
+            lines,
+            [
+                "enclave not used: needs macOS 26",
+                "yubikey not used: brew install age-plugin-yubikey"
+            ]
+        );
     }
 
     #[test]
