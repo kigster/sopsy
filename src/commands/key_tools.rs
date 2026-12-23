@@ -117,6 +117,7 @@ pub(crate) fn enclave_key_type(
     if wanted == KeyType::Classic {
         if enclave_pq::forwards_classic_tag(extra_args) {
             require_helper(ui, &tag_helper(tag::CLASSIC_PREFIX), next)?;
+            require_plugin_for_classic_tag_key(ui)?;
         }
         return Ok(KeyType::Classic);
     }
@@ -139,6 +140,18 @@ pub(crate) fn enclave_key_type(
         "{problem}; this Secure Enclave key is classic P-256 (`age1se1…`)"
     ));
     Ok(KeyType::Classic)
+}
+
+/// Refuse a classic tag key that the installed plugin could not decrypt with:
+/// `recipient rotate` would replace a working key with it.
+fn require_plugin_for_classic_tag_key(ui: &Ui) -> Result<()> {
+    match tools::ensure(ui, &ENCLAVE_TAG)? {
+        Outcome::Unmet(problem) | Outcome::Unknown(problem) => Err(Error::Validation(format!(
+            "{problem}. No key was made, since that plugin may not decrypt with an `age1tag1…` \
+             key; drop `--recipient-type=tag` for an `age1se1…` one"
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// Why this machine makes no post-quantum Enclave key, after offering to

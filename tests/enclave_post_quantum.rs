@@ -251,21 +251,34 @@ fn an_enclave_member_joins_and_moves_to_post_quantum_on_request() {
     assert!(rules().contains(POST_QUANTUM) && !rules().contains("age1se1qmine"));
 }
 
+/// 0.2.x makes a key it cannot decrypt with once age 1.4.0 has encrypted to it,
+/// so the old key must not go.
 #[test]
-fn an_undeclared_tag_key_is_an_enclave_key_where_only_that_is_allowed() {
-    let machine = Machine::new();
-    machine.repository_lists("age1se1qadmin");
-    std::fs::write(
-        machine.path("repo/.sopsy.yml"),
-        "recipients:\n  - name: me\n    public_key: age1se1qadmin\n\
-         key_policy:\n  allowed: [enclave]\n",
-    )
-    .unwrap();
-    machine
-        .with_consent(&["recipient", "add", "grace", "-p", "age1tagpq1qgrace"])
-        .success();
-    let config = std::fs::read_to_string(machine.path("repo/.sopsy.yml")).unwrap();
-    assert!(config.contains("store: enclave"), "{config}");
+fn a_classic_tag_key_is_refused_when_the_plugin_may_not_decrypt_with_it() {
+    for (version, problem) in [
+        ("0.2.1", "age-plugin-se 0.2.1 is older than 0.3.0"),
+        ("nightly", "could not read the age-plugin-se version"),
+    ] {
+        let machine = Machine::new();
+        machine.enclave(version);
+        machine.repository_lists("age1se1qmine");
+        std::fs::write(
+            machine.path("repo/.sopsy.yml"),
+            "recipients:\n  - name: me\n    public_key: age1se1qmine\n    username: ada\n",
+        )
+        .unwrap();
+        let before = machine.repository_files();
+        machine
+            .command(&["recipient", "rotate", "me", "-s", "enclave"])
+            .args(["--", "--recipient-type=tag"])
+            .env("USER", "ada")
+            .assert()
+            .failure()
+            .stderr(contains(problem))
+            .stderr(contains("drop `--recipient-type=tag`"));
+        assert_eq!(machine.repository_files(), before);
+        assert!(keygen_calls(&machine).is_empty());
+    }
 }
 
 // ----- deps, doctor and decrypting ------------------------------------------
