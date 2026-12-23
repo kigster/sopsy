@@ -200,6 +200,7 @@ fn portable_key_ceremony(
 
     // Generate a portable age key pair.
     age::ensure_available()?;
+    let key_type = crate::commands::key_tools::portable_key_type(ui, key_type);
     let spinner = ui.spinner(format!("Generating a portable age key pair for {label}…"));
     let keypair =
         age::generate_keypair_for(key_type, crate::sops::installed_supports_post_quantum());

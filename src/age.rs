@@ -41,6 +41,18 @@ pub struct AgeKeypair {
     pub identity: String,
 }
 
+/// The `age-keygen` sopsy runs (honoring [`KEYGEN_BIN_ENV`]), resolved on
+/// `PATH`; `None` when it is not installed.
+pub fn resolved_path() -> Option<std::path::PathBuf> {
+    which::which(keygen_bin()).ok()
+}
+
+/// The installed age version, from `age-keygen --version`.
+pub fn version() -> Result<(u32, u32, u32)> {
+    let output = Command::new(keygen_bin()).arg("--version").output()?;
+    crate::tools::parse_output("age", &output)
+}
+
 /// Verify the `age-keygen` binary is available on `PATH` (or via
 /// [`KEYGEN_BIN_ENV`]), returning a friendly error otherwise.
 pub fn ensure_available() -> Result<()> {

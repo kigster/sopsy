@@ -9,21 +9,26 @@
 //! `git` is intentionally **not** installed here: it ships with macOS / the
 //! Xcode Command Line Tools and is not a Homebrew formula sopsy should manage.
 //!
-//! A sops older than 3.12.0 counts as outdated: it cannot read the
-//! post-quantum age keys `age-keygen` makes by default since age 1.4.0, so
-//! `deps` offers `brew upgrade sops` (see [`crate::sops::upgrade`]). An
-//! outdated sops is a warning, not a failure: it still reads classic keys.
-//! `--check` fails on it only in a repository whose `.sops.yaml` lists a
-//! post-quantum recipient.
+//! It also shows each tool's version and offers to upgrade a tool that is too
+//! old for a kind of key sopsy makes, the way it was installed: with Homebrew
+//! or Cargo (see [`crate::tools`]). An outdated tool is a warning, not a
+//! failure, since it still works with other keys. `--check` fails on it only
+//! in a repository that lists a recipient needing the newer one.
 //!
 //! Homebrew itself is driven through [`crate::brew`].
+
+use std::path::Path;
 
 use crate::brew;
 use crate::cli::DepsArgs;
 use crate::error::{Error, Result};
 use crate::hardware::enclave;
 use crate::platform::Platform;
-use crate::sops::{self, Support, upgrade};
+use crate::sops::{self, display_version};
+use crate::tools::{
+    self, AGE_POST_QUANTUM, AGE_TAG_HELPERS, Installer, Requirement, SOPS_POST_QUANTUM, Status,
+    Tool, Upgrade, Version, YUBIKEY_TAG,
+};
 use crate::ui::Ui;
 
 /// External tools sopsy installs via Homebrew on this platform, in probe order.
@@ -47,24 +52,39 @@ fn dependencies_for(platform: &Platform) -> Vec<&'static str> {
 
 pub use crate::brew::{BREW_BIN, BREW_BIN_ENV};
 
+/// What every kind of key sopsy makes needs, strictest first for each tool, and
+/// age before the YubiKey plugin whose keys depend on it.
+const KEY_REQUIREMENTS: [Requirement; 4] = [
+    SOPS_POST_QUANTUM,
+    AGE_TAG_HELPERS,
+    AGE_POST_QUANTUM,
+    YUBIKEY_TAG,
+];
+
+/// A tool too old for `requirement`, at version `found`.
+struct Outdated {
+    requirement: Requirement,
+    found: Version,
+}
+
 /// Run `sopsy deps`.
 ///
 /// Probes each dependency and, depending on the flags, reports status
 /// (`--check`), prints what it would do (`--dry-run`), or installs the missing
-/// tools and upgrades an outdated sops with Homebrew.
+/// tools with Homebrew and upgrades the outdated ones.
 pub fn run(ui: &Ui, args: &DepsArgs) -> Result<()> {
     ui.header("sopsy deps");
 
     let missing = report_and_collect_missing(ui);
-    let outdated_sops = report_sops_support(ui);
+    let outdated = report_outdated(ui);
 
-    // `--check`: report only; exit non-zero if anything is missing, or sops is
-    // too old for a repository that already lists post-quantum keys.
+    // `--check`: report only; exit non-zero if anything is missing, or too old
+    // for a recipient the repository already lists.
     if args.check {
-        return check_result(ui, &missing, outdated_sops);
+        return check_result(ui, &missing);
     }
 
-    if missing.is_empty() && outdated_sops.is_none() {
+    if missing.is_empty() && outdated.is_empty() {
         ui.success("all dependencies are already installed — nothing to do");
         return Ok(());
     }
@@ -76,32 +96,29 @@ pub fn run(ui: &Ui, args: &DepsArgs) -> Result<()> {
         if !missing.is_empty() {
             ui.info(format!("dry run — would run: {install_command}"));
         }
-        if outdated_sops.is_some() {
-            ui.info(format!("dry run — would run: {}", upgrade::UPGRADE_COMMAND));
+        for tool in &outdated {
+            preview_upgrade(ui, tool)?;
         }
         return Ok(());
     }
 
     // `deps` is an explicit install command, and `--dry-run` / `--check` already
     // cover previewing, so missing tools are installed without a prompt. An
-    // outdated sops is a change to a tool the user already has, so its
-    // upgrade needs consent (see `sops::upgrade::confirm`).
+    // outdated tool is one the user already has, so changing it needs
+    // consent (see `tools::confirm`).
     if !missing.is_empty() {
         brew::ensure_available()?;
         ui.info(format!("running: {install_command}"));
         brew::install(&missing)?;
         ui.success(format!("installed: {}", missing.join(", ")));
     }
-    if let Some(found) = outdated_sops {
-        upgrade_sops(ui, found)?;
-    }
-    Ok(())
+    upgrade_all(ui, &outdated)
 }
 
-/// The `--check` verdict: fail naming what is missing, or an outdated sops
-/// in a repository that lists post-quantum recipients. An outdated sops
-/// elsewhere was already reported as a warning: it still reads classic keys.
-fn check_result(ui: &Ui, missing: &[&str], outdated_sops: Option<(u32, u32, u32)>) -> Result<()> {
+/// The `--check` verdict: fail naming what is missing, and each installed tool
+/// that cannot serve a recipient this repository lists. An outdated tool
+/// elsewhere was already reported as a warning.
+fn check_result(ui: &Ui, missing: &[&str]) -> Result<()> {
     let mut problems = Vec::new();
     if !missing.is_empty() {
         problems.push(format!(
@@ -110,14 +127,18 @@ fn check_result(ui: &Ui, missing: &[&str], outdated_sops: Option<(u32, u32, u32)
             missing.join(", ")
         ));
     }
-    if let Some(found) = outdated_sops
-        && repository_lists_post_quantum()?
-    {
-        problems.push(format!(
-            "{}, and this repository's {} lists one",
-            upgrade::outdated_message(found),
-            sops::SOPS_CONFIG_FILE
-        ));
+    for requirement in repository_requirements()? {
+        let status = requirement.status();
+        // A missing tool is counted above, and an unreadable version proves
+        // nothing: it was reported as a warning.
+        if let (Status::Outdated(_) | Status::HelperMissing(..), Some(problem)) =
+            (&status, requirement.problem(&status))
+        {
+            problems.push(format!(
+                "{problem}, and this repository's {} lists one",
+                sops::SOPS_CONFIG_FILE
+            ));
+        }
     }
     if problems.is_empty() {
         ui.success("all dependencies are installed");
@@ -126,60 +147,166 @@ fn check_result(ui: &Ui, missing: &[&str], outdated_sops: Option<(u32, u32, u32)
     Err(Error::Validation(problems.join("; ")))
 }
 
-/// Whether the current repository's `.sops.yaml` lists a post-quantum
-/// recipient; `false` outside a repository.
-fn repository_lists_post_quantum() -> Result<bool> {
+/// What the current repository's recipients need; nothing outside one.
+fn repository_requirements() -> Result<Vec<Requirement>> {
     match crate::commands::recipient::current_repo_root() {
-        Ok(root) => sops::lists_post_quantum_recipient(&root),
-        Err(_) => Ok(false),
+        Ok(root) => tools::requirements(&root),
+        Err(_) => Ok(Vec::new()),
     }
 }
 
-/// Offer `brew upgrade sops` for an outdated sops. Declining, or a sops
-/// Homebrew did not install, only warns; a failed upgrade is an error.
-fn upgrade_sops(ui: &Ui, found: (u32, u32, u32)) -> Result<()> {
-    match upgrade::upgrade_outdated(ui, found) {
-        upgrade::Upgrade::Upgraded(now) => {
-            ui.success(format!("upgraded sops to {}", sops::display_version(now)));
+/// Print the command that would upgrade `tool`, or why there is none.
+fn preview_upgrade(ui: &Ui, Outdated { requirement, found }: &Outdated) -> Result<()> {
+    let tool = requirement.tool;
+    let installer = match tool.path() {
+        Some(path) => Installer::of(tool, &path)?,
+        None => None,
+    };
+    match installer {
+        Some(installer) => ui.info(format!(
+            "dry run — would run: {}",
+            installer.upgrade_command(tool)
+        )),
+        None => ui.warn(
+            Upgrade::NotManaged
+                .problem(requirement, *found)
+                .unwrap_or_default(),
+        ),
+    }
+    Ok(())
+}
+
+/// Offer every upgrade, then fail with the ones that went wrong. Declining, or
+/// a tool neither Homebrew nor Cargo installed, only warns.
+fn upgrade_all(ui: &Ui, outdated: &[Outdated]) -> Result<()> {
+    let mut failures = Vec::new();
+    for tool in outdated {
+        if keeps_older_plugin(&tool.requirement)? {
+            ui.warn(format!(
+                "{} stays at {}: newer ones make only `age1tag1…` and `age1tagpq1…` keys, which \
+                 need the helper plugins of age {} on PATH first",
+                tool.requirement.tool.name(),
+                display_version(tool.found),
+                display_version(AGE_TAG_HELPERS.minimum)
+            ));
+            continue;
+        }
+        if let Err(err) = upgrade(ui, tool) {
+            failures.push(err);
+        }
+    }
+    match failures.len() {
+        0 => Ok(()),
+        1 => Err(failures.remove(0)),
+        _ => Err(Error::Validation(
+            failures
+                .iter()
+                .map(Error::to_string)
+                .collect::<Vec<_>>()
+                .join("; "),
+        )),
+    }
+}
+
+/// Whether the YubiKey plugin is better left old: without age's helpers, the
+/// `age1yubikey1…` keys it makes are the only ones that work. Not when the
+/// user's own key here already needs the newer plugin.
+fn keeps_older_plugin(requirement: &Requirement) -> Result<bool> {
+    Ok(requirement.tool == Tool::YubikeyPlugin
+        && !AGE_TAG_HELPERS.helpers_on_path()
+        && !repository_requirements()?.contains(&YUBIKEY_TAG))
+}
+
+/// Offer to upgrade one tool.
+fn upgrade(ui: &Ui, Outdated { requirement, found }: &Outdated) -> Result<()> {
+    let name = requirement.tool.name();
+    let outcome = tools::upgrade_outdated(ui, requirement, *found);
+    match &outcome {
+        Upgrade::Upgraded(now) => {
+            ui.success(format!("upgraded {name} to {}", display_version(*now)));
             Ok(())
         }
-        upgrade::Upgrade::Declined => {
+        Upgrade::Declined(command) => {
             ui.warn(format!(
-                "Skipped; run `sopsy deps --yes`, or `{}`, to upgrade it later.",
-                upgrade::UPGRADE_COMMAND
+                "Skipped; run `sopsy deps --yes`, or `{command}`, to upgrade {name} later."
             ));
             Ok(())
         }
-        upgrade::Upgrade::NotManaged => {
-            ui.warn(
-                "Homebrew did not install the sops on PATH, so upgrade it yourself \
-                 (a release from https://github.com/getsops/sops/releases); until then \
-                 new keys are classic X25519",
-            );
+        Upgrade::NotManaged => {
+            ui.warn(outcome.problem(requirement, *found).unwrap_or_default());
             Ok(())
         }
-        upgrade::Upgrade::StillOutdated(now) => Err(Error::Validation(format!(
-            "`{}` ran, but {}",
-            upgrade::UPGRADE_COMMAND,
-            upgrade::outdated_message(now)
-        ))),
-        upgrade::Upgrade::Failed(err) => Err(err),
+        Upgrade::StillUnmet { .. } | Upgrade::Failed(_) => Err(Error::Validation(
+            outcome.problem(requirement, *found).unwrap_or_default(),
+        )),
     }
 }
 
-/// Print a ⚠ line when sops is too old for post-quantum keys or its version
-/// cannot be read, returning the outdated version.
-fn report_sops_support(ui: &Ui) -> Option<(u32, u32, u32)> {
-    match sops::post_quantum_support() {
-        Support::Outdated(found) => {
-            ui.warn(upgrade::outdated_message(found));
-            Some(found)
+/// Print a ⚠ line for each tool too old for some kind of key, or whose version
+/// cannot be read, and return the outdated ones.
+fn report_outdated(ui: &Ui) -> Vec<Outdated> {
+    let mut outdated: Vec<Outdated> = Vec::new();
+    let mut reported: Vec<Tool> = Vec::new();
+    for requirement in KEY_REQUIREMENTS {
+        if reported.contains(&requirement.tool) {
+            continue;
         }
-        Support::Unreadable(reason) => {
-            ui.warn(format!("could not read the sops version: {reason}"));
-            None
+        let status = requirement.status();
+        // A missing tool was reported by name.
+        if matches!(status, Status::Missing | Status::Met) {
+            continue;
         }
-        Support::PostQuantum(_) | Support::Missing => None,
+        if let Some(problem) = requirement.problem(&status) {
+            ui.warn(problem);
+            reported.push(requirement.tool);
+        }
+        if let Status::Outdated(found) = status {
+            outdated.push(Outdated { requirement, found });
+        }
+    }
+    outdated
+}
+
+/// The least version of `tool` that serves every kind of key. A requirement
+/// that a helper on `PATH` decides sets none.
+fn minimum_version(tool: Tool) -> Option<Version> {
+    KEY_REQUIREMENTS
+        .iter()
+        .filter(|requirement| requirement.tool == tool && !requirement.is_decided_by_helpers())
+        .map(|requirement| requirement.minimum)
+        .max()
+}
+
+/// `sops 3.13.3 found at /opt/homebrew/bin/sops (minimum 3.12.0)`, and a
+/// warning for a copy that hides a newer Homebrew one. `path` is where `name`
+/// is on `PATH`; a checked tool shows the copy sopsy runs. Shared with
+/// `sopsy doctor`.
+pub(crate) fn report_installed(ui: &Ui, name: &str, path: &Path) {
+    let tool = Tool::named(name);
+    let path = tool
+        .and_then(Tool::path)
+        .unwrap_or_else(|| path.to_path_buf());
+    let version = match tool {
+        Some(tool) => tool.version(),
+        None => tools::version_of(&path),
+    }
+    .ok();
+    let minimum = tool
+        .and_then(minimum_version)
+        .map(|minimum| format!(" (minimum {})", display_version(minimum)))
+        .unwrap_or_default();
+    let shown = version.map_or_else(|| "(version unknown)".to_string(), display_version);
+    ui.success(format!(
+        "{name} {shown} found at {}{minimum}",
+        path.display()
+    ));
+    let Some(version) = version else {
+        return;
+    };
+    match tools::newer_homebrew_copy(name, &path, version) {
+        Ok(Some(hidden)) => ui.warn(hidden.message()),
+        Ok(None) => {}
+        Err(err) => ui.warn(format!("could not ask Homebrew about {name}: {err}")),
     }
 }
 
@@ -226,7 +353,7 @@ fn report_and_collect_missing(ui: &Ui) -> Vec<&'static str> {
     let mut missing = Vec::new();
     for tool in dependencies() {
         match which::which(tool) {
-            Ok(path) => ui.success(format!("{tool} found at {}", path.display())),
+            Ok(path) => report_installed(ui, tool, &path),
             Err(_) => {
                 ui.warn(format!("{tool} is not installed"));
                 missing.push(tool);
@@ -240,22 +367,6 @@ fn report_and_collect_missing(ui: &Ui) -> Vec<&'static str> {
 mod tests {
     use super::*;
     use crate::ui::Answer;
-
-    #[test]
-    fn no_terminal_and_no_yes_never_upgrades_sops() {
-        let ui = Ui::new(false, false, false);
-        assert!(!upgrade::confirm(&ui, (3, 11, 0)).unwrap());
-        let ui = Ui::new(false, false, false).with_yes_flag(true);
-        assert!(upgrade::confirm(&ui, (3, 11, 0)).unwrap());
-    }
-
-    #[test]
-    fn an_interactive_run_asks_before_upgrading_sops() {
-        let ui = Ui::scripted(vec![Answer::Yes(false)]);
-        assert!(!upgrade::confirm(&ui, (3, 11, 0)).unwrap());
-        let ui = Ui::scripted(vec![Answer::Yes(true)]);
-        assert!(upgrade::confirm(&ui, (3, 11, 0)).unwrap());
-    }
 
     /// `sopsy deps` at a terminal, declining the sops upgrade: brew never
     /// upgrades, and the command still succeeds.
@@ -291,7 +402,13 @@ mod tests {
 
         // The upgrade asks first at a terminal, and the answer is no.
         let ui = Ui::scripted(vec![Answer::Yes(false)]);
-        let result = upgrade_sops(&ui, (3, 11, 0));
+        let result = upgrade_all(
+            &ui,
+            &[Outdated {
+                requirement: SOPS_POST_QUANTUM,
+                found: (3, 11, 0),
+            }],
+        );
 
         // SAFETY: serialized via `#[serial]`.
         unsafe {

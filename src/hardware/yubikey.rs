@@ -253,6 +253,12 @@ pub fn ensure_available() -> Result<()> {
     )))
 }
 
+/// The plugin sopsy runs (honoring [`PLUGIN_BIN_ENV`]), resolved on `PATH`;
+/// `None` when it is not installed.
+pub fn resolved_path() -> Option<std::path::PathBuf> {
+    which::which(plugin_bin()).ok()
+}
+
 /// The installed plugin's version, from `age-plugin-yubikey --version`.
 ///
 /// Needs no YubiKey. Fails with [`Error::ToolNotFound`] when the plugin is not

@@ -102,7 +102,8 @@ impl Sandbox {
         support::write_executable(
             root.join("age-keygen"),
             format!(
-                "#!/bin/sh\necho \"args:$*\" >> '{log}'\n\
+                "#!/bin/sh\n[ \"$1\" = --version ] && echo v1.4.0 && exit 0\n\
+                 echo \"args:$*\" >> '{log}'\n\
                  if [ \"$1\" = -pq=false ]; then\n\
                  echo '# public key: age1classicqqqq'\necho 'AGE-SECRET-KEY-1CLASSIC'\nexit 0\n\
                  fi\n\
@@ -139,6 +140,13 @@ impl Sandbox {
         let mut cmd = support::sopsy();
         cmd.current_dir(self.path())
             .env("SOPSY_BREW_BIN", self.file("brew"))
+            .env("SOPSY_CARGO_BIN", self.file("no-such-cargo"))
+            .env("CARGO_HOME", self.file("cargo-home"))
+            .env_remove("CARGO_INSTALL_ROOT")
+            .env(
+                "SOPSY_AGE_PLUGIN_YUBIKEY_BIN",
+                self.file("no-such-yubikey-plugin"),
+            )
             .env("SOPSY_SOPS_BIN", self.file("homebrew/bin/sops"))
             .env("SOPSY_AGE_KEYGEN_BIN", self.file("age-keygen"))
             .env("SOPSY_KEYS_FILE", self.file("age-keys.txt"))
@@ -256,7 +264,10 @@ fn without_homebrew_new_keys_fall_back_to_classic() {
         .stderr(predicate::str::contains(
             "new keys are classic X25519, not post-quantum",
         ))
-        .stderr(predicate::str::contains("brew upgrade sops"));
+        .stderr(predicate::str::contains(format!(
+            "upgrade {} yourself to 3.12.0 or newer",
+            sb.file("homebrew/bin/sops").display()
+        )));
     let keys = sb.read("keyring.secret");
     assert!(keys.contains("AGE-SECRET-KEY-1CLASSIC"), "{keys}");
     assert!(!keys.contains("AGE-SECRET-KEY-PQ"), "{keys}");
@@ -449,7 +460,7 @@ fn deps_only_warns_about_a_sops_homebrew_did_not_install() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "Homebrew did not install the sops on PATH",
+            "neither Homebrew nor Cargo installed it",
         ));
     assert!(!sb.read("brew.log").contains("upgrade"));
 }
@@ -463,7 +474,7 @@ fn deps_without_homebrew_and_nothing_missing_still_succeeds() {
         .arg("deps")
         .assert()
         .success()
-        .stdout(predicate::str::contains("upgrade it yourself"));
+        .stdout(predicate::str::contains("yourself to 3.12.0 or newer"));
 }
 
 #[test]
@@ -488,7 +499,7 @@ fn deps_fails_when_the_upgrade_leaves_sops_old() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "`brew upgrade sops` ran, but sops 3.11.0 is older than 3.12.0",
+            "`brew upgrade sops` ran, but sops is still 3.11.0",
         ));
 }
 

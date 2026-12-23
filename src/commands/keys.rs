@@ -4,6 +4,7 @@
 
 use crate::age;
 use crate::cli::StoreArgs;
+use crate::commands::key_tools;
 use crate::error::{Error, Result};
 use crate::hardware::retired::RecordedStore;
 use crate::hardware::{
@@ -46,6 +47,9 @@ pub(crate) fn generate(
     persist: bool,
 ) -> Result<GeneratedIdentity> {
     let store = choose_store(ui, key, allowed)?;
+    if store == Store::YubiKey && key.post_quantum.key_type() == age::KeyType::PostQuantum {
+        key_tools::offer_post_quantum_plugin(ui);
+    }
     let key_type = key_type_for_store(ui, key, store)?;
     if without_touch && store.kind() != StoreKind::Hardware {
         return Err(Error::Validation(format!(
@@ -81,10 +85,20 @@ pub(crate) fn generate(
                 None => new_slot = true,
             }
         }
+        // Before the PIN, the PUK or a slot is touched.
+        let mut planned = yubikey_opts.clone();
+        if without_touch {
+            planned.touch_policy = yubikey::TouchPolicy::Never;
+        }
+        key_tools::check_yubikey_key(ui, &planned, new_slot, extra_args)?;
         if new_slot && ui.is_interactive() {
             pin_changed = offer_separate_puk(ui, yubikey_opts.serial)?;
         }
     }
+    let key_type = match store {
+        Store::Keychain | Store::File => key_tools::portable_key_type(ui, key_type),
+        Store::Enclave | Store::YubiKey => key_type,
+    };
     let options = KeyOptions {
         label: label.to_string(),
         without_touch,
