@@ -335,7 +335,7 @@ sopsy recipient break-glass -o break-glass
 
 > [!IMPORTANT]
 >
-> This step is interactive by design: it waits for you to type `stored` before it deletes the only local copy. A bare ENTER, or anything typed before the question, does not count, and input must be a terminal. sopsy deletes the files only if they still hold the key it made. Otherwise it leaves the changed file there and registers nothing.
+> This step is interactive by design: it waits for you to type `stored` before it deletes the only local copy. A bare ENTER, or anything typed before the question, does not count. Input must be a terminal, and sopsy must run in its foreground. sopsy deletes the files only if they still hold the key it made. Otherwise it leaves the changed file there and registers nothing.
 >
 > If re-keying fails after that, sopsy puts the repository files back and says so. The key you stored then opens nothing: do not keep it, and run the command again for a new one.
 >
@@ -350,7 +350,7 @@ The private key is **never written to disk**. There are two ways to store it:
 - **`--pipe-to '<command>'`** sends it to the command's standard input, on one line. sopsy runs the command with `sh`, and it works without a terminal too. sopsy never puts the key in an argument, an environment variable or its own output. The command's output is shown as it is, so do not use one that prints what it reads, such as `cat` or `tee`: the key would end up on the screen or in a CI log.
 - **At a terminal, without the flag,** sopsy shows it once, waits until you type `stored`, then clears it from the screen. Ctrl-C, Ctrl-\\ and Ctrl-Z clear it too and end the command. Only `kill -9` leaves it there: run `reset` then. Your terminal's scrollback, tmux or a session recording may still hold it, so prefer `--pipe-to`. `SOPSY_ASSUME_YES` does not skip the wait.
 
-Without `--pipe-to`, both input and output must be a terminal. Otherwise the command refuses before it makes a key.
+Without `--pipe-to`, both input and output must be a terminal, and sopsy must run in its foreground. Otherwise the command refuses before it makes a key.
 
 The new key may replace a CI secret that works, so sopsy first checks that `.sops.yaml` has a rule for age keys, that it can write every file, and that you can decrypt one of the encrypted files. That may cost one more touch or PIN.
 

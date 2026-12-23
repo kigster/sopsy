@@ -29,8 +29,10 @@ impl<'a> Handover<'a> {
             None if ui.can_wait_for_a_word() => Ok(Self::Screen),
             None => Err(Error::NonInteractive {
                 prompt: "show the private CI key once".into(),
-                flag: "--pipe-to '<command>' (for example --pipe-to 'gh secret set SOPS_AGE_KEY')"
-                    .into(),
+                flag:
+                    "--pipe-to '<command>' (for example --pipe-to 'gh secret set SOPS_AGE_KEY'), \
+                       or run it in the foreground of a terminal,"
+                        .into(),
             }),
         }
     }

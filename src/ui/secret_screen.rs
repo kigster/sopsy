@@ -91,7 +91,7 @@ impl Ui {
         if !self.can_wait_for_a_word() {
             return Err(Error::NonInteractive {
                 prompt: prompt.to_string(),
-                flag: "an interactive terminal".into(),
+                flag: "an interactive terminal, in the foreground".into(),
             });
         }
         let _screen = SecretScreen::open()?;

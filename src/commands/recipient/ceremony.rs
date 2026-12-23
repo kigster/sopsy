@@ -63,7 +63,7 @@ fn file_ceremony(
         return Err(Error::NonInteractive {
             prompt: "type `stored` once the break-glass key is stored safely".into(),
             flag: format!(
-                "an interactive terminal, for input too (or set {ASSUME_YES_ENV} for automation)"
+                "an interactive terminal, for input too and in the foreground (or set {ASSUME_YES_ENV} for automation)"
             ),
         });
     }

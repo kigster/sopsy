@@ -148,24 +148,26 @@ fn a_piped_answer_is_refused_before_anything_is_made() {
         let before = machine.repository_files();
         let (command, _) = commands(&machine)[at].clone();
         let sopsy = machine.at_a_terminal(command);
-        let mut shell = std::process::Command::new("/bin/sh");
-        shell
-            .args(["-c", "echo stored | \"$0\" \"$@\""])
-            .arg(sopsy.get_program())
-            .args(sopsy.get_args())
-            .current_dir(sopsy.get_current_dir().unwrap());
-        for (name, value) in sopsy.get_envs() {
-            match value {
-                Some(value) => shell.env(name, value),
-                None => shell.env_remove(name),
-            };
-        }
-        let mut terminal = Terminal::start(shell);
+        let mut terminal = Terminal::start_through_sh("echo stored | \"$0\" \"$@\"", &sopsy);
         terminal.expect(advice);
         assert!(!terminal.finish().success());
         assert_eq!(machine.repository_files(), before, "{command:?}");
         assert!(!machine.log("age-keygen").contains("-pq"), "{command:?}");
     }
+}
+
+/// A background job is stopped when it reads, which would leave the key on disk.
+#[test]
+fn in_the_background_no_key_is_made() {
+    let machine = repository();
+    let before = machine.repository_files();
+    let sopsy = machine.at_a_terminal(&CEREMONY);
+    let script = "set -m; \"$0\" \"$@\" & wait $!";
+    let mut terminal = Terminal::start_through_sh(script, &sopsy);
+    terminal.expect("in the foreground");
+    assert!(!terminal.finish().success());
+    assert_eq!(machine.repository_files(), before);
+    assert!(!machine.log("age-keygen").contains("-pq"));
 }
 
 #[test]

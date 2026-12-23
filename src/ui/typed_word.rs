@@ -12,13 +12,15 @@ use crate::error::{Error, Result};
 
 impl Ui {
     /// Whether a person can read a question and type the answer: standard input
-    /// must be a terminal too, since a pipe would answer for them.
+    /// must be a terminal too, since a pipe would answer for them, and sopsy must
+    /// not run in the background (`sopsy … &`), where reading would stop it with
+    /// a private key on the screen or on disk.
     pub(crate) fn can_wait_for_a_word(&self) -> bool {
         #[cfg(test)]
         if self.script.is_some() {
             return true;
         }
-        self.interactive && std::io::stdin().is_terminal()
+        self.interactive && std::io::stdin().is_terminal() && !in_background()
     }
 
     /// Ask with `prompt` until the user types `word`, in any case. What was
@@ -27,7 +29,7 @@ impl Ui {
         if !self.can_wait_for_a_word() {
             return Err(Error::NonInteractive {
                 prompt: prompt.to_string(),
-                flag: "an interactive terminal".into(),
+                flag: "an interactive terminal, in the foreground".into(),
             });
         }
         discard_typed_ahead();
@@ -52,6 +54,19 @@ impl Ui {
         }
         Ok(line)
     }
+}
+
+/// Whether another process group has the terminal.
+fn in_background() -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: neither call takes a pointer. `tcgetpgrp` fails on a terminal
+        // that does not control this session, which stops no reader either.
+        let foreground = unsafe { libc::tcgetpgrp(libc::STDIN_FILENO) };
+        foreground > 0 && foreground != unsafe { libc::getpgrp() }
+    }
+    #[cfg(not(unix))]
+    false
 }
 
 fn discard_typed_ahead() {

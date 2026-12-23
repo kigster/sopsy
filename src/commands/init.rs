@@ -62,7 +62,8 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     if wants_break_glass(ui, args) && !ui.assumes_yes() && !ui.can_wait_for_a_word() {
         return Err(Error::NonInteractive {
             prompt: "type `stored` once the emergency key is stored safely".into(),
-            flag: "--no-emergency-keys (or run sopsy with a terminal for input)".into(),
+            flag: "--no-emergency-keys (or run sopsy in the foreground, with a terminal for input)"
+                .into(),
         });
     }
 
