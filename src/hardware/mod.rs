@@ -20,6 +20,7 @@
 
 pub mod enclave;
 pub mod keychain;
+pub mod tag;
 pub mod yubikey;
 
 use std::fmt;
@@ -112,11 +113,12 @@ impl Store {
     /// Infer the store from an age recipient's prefix, where it is unambiguous.
     ///
     /// Plain `age1…` keys (keychain, file, break-glass) cannot be told apart
-    /// from their prefix, so they return `None`.
+    /// from their prefix, and [`tag`] recipients come from either hardware
+    /// store, so both return `None`.
     pub fn from_recipient(public_key: &str) -> Option<Self> {
         if public_key.starts_with(enclave::RECIPIENT_PREFIX) {
             Some(Store::Enclave)
-        } else if yubikey::is_recipient(public_key) {
+        } else if public_key.starts_with(yubikey::LEGACY_RECIPIENT_PREFIX) {
             Some(Store::YubiKey)
         } else {
             None
@@ -127,11 +129,12 @@ impl Store {
     ///
     /// The prefix is the only evidence a store claim can be checked against:
     /// `age1se1…` is always the Secure Enclave and `age1yubikey1…` always a
-    /// YubiKey, while a plain `age1…` key is software and cannot be hardware.
+    /// YubiKey. A [`tag`] recipient is one of the two, and a plain `age1…` key
+    /// is software and cannot be hardware.
     pub fn admits(public_key: &str, declared: Store) -> bool {
         match Store::from_recipient(public_key) {
             Some(implied) => implied == declared,
-            None => declared.kind() != StoreKind::Hardware,
+            None => tag::is_recipient(public_key) == (declared.kind() == StoreKind::Hardware),
         }
     }
 
@@ -413,9 +416,10 @@ pub struct KeyOptions {
 /// Generate an identity in `store`. `extra_args` are forwarded to the
 /// hardware store's plugin.
 ///
-/// YubiKey: an existing sopsy-usable key with matching policies (or in the
-/// requested slot) is reused unless [`KeyOptions::new_slot`] is set. The second
-/// value is `true` when an existing key was reused.
+/// YubiKey: an existing sopsy-usable key with matching policies and key type
+/// (or in the requested slot) is reused unless [`KeyOptions::new_slot`] is set.
+/// The second value is `true` when an existing key was reused. A requested slot
+/// holding a key of another type than `--pq` or `--no-pq` asks for is an error.
 pub fn generate(
     store: Store,
     options: &KeyOptions,
@@ -438,6 +442,7 @@ pub fn generate(
             if !options.new_slot
                 && let Some(existing) = yubikey::find_reusable(&yubikey::list(false)?, &opts)
             {
+                existing.require_key_type(opts.key_type)?;
                 return Ok((yubikey::identity_for(existing.serial, existing.slot)?, true));
             }
             Ok((yubikey::generate(&opts, extra_args)?, false))
@@ -587,8 +592,21 @@ mod tests {
             Store::from_recipient("age1yubikey1qabc"),
             Some(Store::YubiKey)
         );
-        assert_eq!(Store::from_recipient("age1tag1qabc"), Some(Store::YubiKey));
-        assert_eq!(Store::from_recipient("age1qportable"), None);
+        for ambiguous in ["age1tag1qabc", "age1tagpq1qabc", "age1qportable"] {
+            assert_eq!(Store::from_recipient(ambiguous), None, "{ambiguous}");
+        }
+    }
+
+    #[test]
+    fn a_store_admits_only_keys_it_can_make() {
+        let admitted = |key: &str| Store::ALL.map(|store| Store::admits(key, store));
+        // Order: enclave, yubikey, keychain, file.
+        assert_eq!(admitted("age1se1qabc"), [true, false, false, false]);
+        assert_eq!(admitted("age1yubikey1qabc"), [false, true, false, false]);
+        assert_eq!(admitted("age1tag1qabc"), [true, true, false, false]);
+        assert_eq!(admitted("age1tagpq1qabc"), [true, true, false, false]);
+        assert_eq!(admitted("age1qportable"), [false, false, true, true]);
+        assert_eq!(admitted("age1pq1portable"), [false, false, true, true]);
     }
 
     #[test]

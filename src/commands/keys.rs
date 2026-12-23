@@ -6,7 +6,7 @@ use crate::age;
 use crate::cli::StoreArgs;
 use crate::error::{Error, Result};
 use crate::hardware::{
-    self, Availability, GeneratedIdentity, KeyOptions, Store, StoreKind, yubikey,
+    self, Availability, GeneratedIdentity, KeyOptions, Store, StoreKind, tag, yubikey,
 };
 use crate::ui::Ui;
 use clap::ValueEnum;
@@ -45,7 +45,7 @@ pub(crate) fn generate(
     persist: bool,
 ) -> Result<GeneratedIdentity> {
     let store = choose_store(ui, key, allowed)?;
-    check_post_quantum_store(ui, key, store)?;
+    let key_type = key_type_for_store(ui, key, store)?;
     if without_touch && store.kind() != StoreKind::Hardware {
         return Err(Error::Validation(format!(
             "--without-touch-id applies to hardware stores only, not `{store}`"
@@ -56,6 +56,7 @@ pub(crate) fn generate(
     let mut yubikey_opts = yubikey::GenerateOptions::new(format!("sopsy-{label}"));
     yubikey_opts.serial = key.yubikey_serial;
     yubikey_opts.slot = key.yubikey_slot;
+    yubikey_opts.key_type = key_type;
     if let Some(pin) = key.pin_policy {
         yubikey_opts.pin_policy = pin;
     }
@@ -83,7 +84,7 @@ pub(crate) fn generate(
         without_touch,
         yubikey: yubikey_opts,
         new_slot,
-        key_type: key.post_quantum.key_type(),
+        key_type,
     };
 
     let (identity, reused) = match store {
@@ -134,6 +135,12 @@ pub(crate) fn generate(
         ));
     }
     ui.info(match store.kind() {
+        // A YubiKey holds the ML-KEM seed as plain data, not as a PIV key.
+        _ if store == Store::YubiKey && tag::is_post_quantum(&identity.public_key) => {
+            "The P-256 half of your private key never leaves the YubiKey. Its post-quantum half \
+             is stored there too, but can be read off it."
+                .into()
+        }
         StoreKind::Hardware => format!(
             "The private key stays in the {} and never leaves it.",
             store.display_name()
@@ -411,12 +418,14 @@ fn offer_separate_puk(ui: &Ui, serial: Option<u32>) -> Result<bool> {
     Ok(true)
 }
 
-/// Offer the age keys already on the YubiKey, matching policies first.
+/// Offer the age keys already on the YubiKey, matching policies first and
+/// leaving out those that `--pq` or `--no-pq` rules out.
 /// `None` means generate a new key.
 fn choose_slot(ui: &Ui, opts: &yubikey::GenerateOptions) -> Result<Option<u8>> {
     let mut existing: Vec<_> = yubikey::list(false)?
         .into_iter()
         .filter(|id| opts.serial.is_none_or(|s| s == id.serial))
+        .filter(|id| id.matches_key_type(opts.key_type))
         .collect();
     if existing.is_empty() {
         return Ok(None);
@@ -462,26 +471,38 @@ fn join(serials: &[u32]) -> String {
         .join(", ")
 }
 
-/// `--pq` asks for a post-quantum age key, which only the keychain and file
-/// stores make. Naming a hardware store with `--store` as well is a
-/// contradiction and fails. A hardware store sopsy picked itself only gets a
-/// note: in `init`, `--pq` still governs the break-glass key.
-fn check_post_quantum_store(ui: &Ui, key: &StoreArgs, store: Store) -> Result<()> {
-    if key.post_quantum.key_type() != age::KeyType::PostQuantum
-        || store.kind() != StoreKind::Hardware
-    {
-        return Ok(());
+/// The key type to generate in `store`: what `--pq` / `--no-pq` ask for.
+///
+/// The Secure Enclave makes its own key type, and so does a YubiKey whose
+/// plugin is older than [`yubikey::TAG_RECIPIENTS_SINCE`]. Naming such a store
+/// with `--store` along with `--pq` is a contradiction and fails. One sopsy
+/// picked itself only gets a note: in `init`, `--pq` still governs the
+/// break-glass key.
+fn key_type_for_store(ui: &Ui, key: &StoreArgs, store: Store) -> Result<age::KeyType> {
+    let asked = key.post_quantum.key_type();
+    if asked != age::KeyType::PostQuantum || store.kind() != StoreKind::Hardware {
+        return Ok(asked);
     }
+    let needs = match store {
+        Store::YubiKey if yubikey::makes_tag_recipients()? => return Ok(asked),
+        Store::YubiKey => format!(
+            "--pq with the yubikey store needs {} {} or newer (`brew upgrade {}`)",
+            yubikey::PLUGIN_BIN,
+            crate::sops::display_version(yubikey::TAG_RECIPIENTS_SINCE),
+            yubikey::PLUGIN_BIN,
+        ),
+        _ => format!(
+            "--pq applies to the keychain, file and yubikey stores, not `{store}`, which makes \
+             its own key type"
+        ),
+    };
     if key.store.store().is_some() {
         return Err(Error::Validation(format!(
-            "--pq applies to the keychain and file stores, not `{store}`, which makes \
-             its own key type; pick one with --store, or drop --pq"
+            "{needs}; pick another store with --store, or drop --pq"
         )));
     }
-    ui.info(format!(
-        "--pq applies to the keychain and file stores; `{store}` makes its own key type"
-    ));
-    Ok(())
+    ui.info(format!("{needs}; this key will be classic"));
+    Ok(age::KeyType::PreferPostQuantum)
 }
 
 /// Say so when the chosen store keeps the secret in software, and why `auto`
@@ -536,6 +557,9 @@ fn unused_reasons(
 /// The key's prefix wins over a declared store (`--store`, or `store:` in a
 /// member's own `.sopsy.yml` entry): both are self-reported, so a declaration
 /// that contradicts the key is rejected rather than trusted.
+///
+/// A tag key may come from either hardware store. Without a declaration it is
+/// accepted only where both are allowed, and recorded without a store.
 pub(crate) fn check_allowed(
     allowed: Option<&[Store]>,
     public_key: &str,
@@ -548,9 +572,13 @@ pub(crate) fn check_allowed(
             Some(implied) => {
                 format!("this is a {implied} key (from its prefix), not a {declared} key")
             }
+            None if tag::is_recipient(public_key) => format!(
+                "an age1tag1… or age1tagpq1… key is a hardware key, not a {declared} key; \
+                 declare the store that holds it (enclave or yubikey)"
+            ),
             None => format!(
                 "a plain age1… key cannot come from the {declared} store; \
-                 hardware keys have their own prefix (age1se1…, age1yubikey1…)"
+                 hardware keys have their own prefix (age1se1…, age1yubikey1…, age1tag1…, age1tagpq1…)"
             ),
         }));
     }
@@ -564,6 +592,14 @@ pub(crate) fn check_allowed(
             "key store `{s}` is not allowed; this repository allows only: {}",
             hardware::names(allowed)
         ))),
+        None if tag::is_recipient(public_key)
+            && Store::ALL
+                .iter()
+                .filter(|s| Store::admits(public_key, **s))
+                .all(|s| allowed.contains(s)) =>
+        {
+            Ok(None)
+        }
         None => Err(Error::Validation(format!(
             "cannot tell where this key is stored; this repository allows only: {} \
              (pass --store to declare it)",
@@ -743,6 +779,28 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_key_needs_a_declared_store_unless_both_makers_are_allowed() {
+        for key in ["age1tag1qx", "age1tagpq1qx"] {
+            for declared in [Store::Enclave, Store::YubiKey] {
+                assert_eq!(
+                    check_allowed(Some(&[declared]), key, Some(declared)).unwrap(),
+                    Some(declared)
+                );
+                assert!(check_allowed(Some(&[declared]), key, None).is_err());
+            }
+            for declared in [Store::Keychain, Store::File] {
+                let err = check_allowed(None, key, Some(declared)).unwrap_err();
+                assert!(err.to_string().contains("is a hardware key"), "{err}");
+            }
+            let hardware = [Store::YubiKey, Store::Enclave];
+            assert_eq!(check_allowed(Some(&hardware), key, None).unwrap(), None);
+            assert_eq!(check_allowed(None, key, None).unwrap(), None);
+            // Allowing only one of the two still refuses the other.
+            assert!(check_allowed(Some(&[Store::YubiKey]), key, Some(Store::Enclave)).is_err());
+        }
+    }
+
+    #[test]
     fn public_keys_must_look_like_age_recipients() {
         assert!(validate_public_key(" age1qqqqqqqqqqqq ").is_ok());
         for bad in ["n", "", "age1", "AGE-SECRET-KEY-1X", "age1 qqqqqqqqqq"] {
@@ -804,7 +862,8 @@ mod tests {
 
     /// Fake YubiKey tooling in `dir`: `count` keys on USB, `serials` known to
     /// ykman (`ykman` absent when `None`), and an existing age key in slot 1
-    /// when `existing`. ykman's PIN/PUK changes exit with `ykman_exit`.
+    /// when `existing`. ykman's PIN/PUK changes exit with `ykman_exit`. The
+    /// plugin is 0.5.1 unless `dir/version` holds another `--version` output.
     fn fake_yubikeys(
         dir: &Path,
         count: usize,
@@ -823,6 +882,7 @@ mod tests {
             "age-plugin-yubikey",
             &format!(
                 "case \"$*\" in
+  --version) cat '{version}' 2>/dev/null || echo 'age-plugin-yubikey 0.5.1';;
   *--list*) cat <<'B'
 {list}
 B
@@ -830,7 +890,8 @@ B
   *--identity*) printf '%s\\n' '{EXISTING}' 'AGE-PLUGIN-YUBIKEY-1QEXISTING';;
   *--generate*) printf '%s\\n' '#       Serial: 19108090, Slot: 2' '#    Recipient: age1tag1qnew' \
 '# Legacy recipient: age1yubikey1qnewlegacy' 'AGE-PLUGIN-YUBIKEY-1QNEW';;
-esac"
+esac",
+                version = dir.join("version").display()
             ),
         );
         let ykman = match serials {
@@ -945,7 +1006,7 @@ esac"
 
     #[test]
     #[serial]
-    fn pq_is_refused_for_a_hardware_store_and_no_pq_is_ignored() {
+    fn pq_needs_a_plugin_that_makes_post_quantum_keys() {
         let dir = tempfile::tempdir().unwrap();
         let _env = fake_yubikeys(dir.path(), 1, Some("19108090"), true, 0);
         let pq = StoreArgs {
@@ -958,11 +1019,23 @@ esac"
         let err = generate_with(&Ui::scripted(vec![]), &pq).unwrap_err();
         assert!(
             matches!(&err, Error::Validation(msg)
-                if msg.contains("--pq applies to the keychain and file stores, not `yubikey`")),
+                if msg.contains("needs age-plugin-yubikey 0.6.0 or newer")),
             "{err}"
         );
 
-        // `--no-pq` asks for what a YubiKey makes anyway, so it is accepted.
+        // A current plugin takes `--pq`, but not for the classic key in slot 1.
+        std::fs::write(dir.path().join("version"), "age-plugin-yubikey 0.6.0\n").unwrap();
+        let slot_1 = StoreArgs {
+            yubikey_slot: Some(1),
+            ..pq
+        };
+        let err = generate_with(&Ui::scripted(vec![]), &slot_1).unwrap_err();
+        assert!(
+            err.to_string().contains("slot 1 holds a classic key"),
+            "{err}"
+        );
+
+        // The classic key is what `--no-pq` asks for.
         let no_pq = StoreArgs {
             post_quantum: crate::cli::PostQuantumArgs {
                 pq: false,
@@ -1038,13 +1111,21 @@ esac"
         let ui = Ui::new(false, false, false);
         // No --store: `init --pq` on a Secure Enclave Mac keeps going, so the
         // flag still reaches the break-glass key.
-        assert!(check_post_quantum_store(&ui, &pq, Store::Enclave).is_ok());
-        assert!(check_post_quantum_store(&ui, &pq, Store::Keychain).is_ok());
+        let key_type = |args: &StoreArgs, store| key_type_for_store(&ui, args, store);
+        assert_eq!(
+            key_type(&pq, Store::Enclave).unwrap(),
+            age::KeyType::PreferPostQuantum
+        );
+        assert_eq!(
+            key_type(&pq, Store::Keychain).unwrap(),
+            age::KeyType::PostQuantum
+        );
         let named = StoreArgs {
             store: crate::cli::StoreChoice::Enclave,
             ..pq
         };
-        assert!(check_post_quantum_store(&ui, &named, Store::Enclave).is_err());
+        let err = key_type(&named, Store::Enclave).unwrap_err();
+        assert!(err.to_string().contains("not `enclave`"), "{err}");
     }
 
     #[test]

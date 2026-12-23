@@ -500,20 +500,21 @@ impl StoreChoice {
     }
 }
 
-/// `--pq` / `--no-pq`: the type of age key generated for the `keychain` and
-/// `file` stores and for portable (break-glass, CI) keys.
+/// `--pq` / `--no-pq`: the type of age key generated for the `keychain`,
+/// `file` and `yubikey` stores and for portable (break-glass, CI) keys.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Args)]
 pub struct PostQuantumArgs {
     /// Generate a post-quantum hybrid key (ML-KEM-768 + X25519), the default.
     /// Every member then needs sops 3.12.0 or newer. The flag insists: it
     /// fails when this machine's sops or age is too old, where the default
-    /// falls back to a classic key. Refused with `--store enclave|yubikey`,
-    /// whose hardware makes its own key type.
+    /// falls back to a classic key. A YubiKey makes ML-KEM-768 + P-256 and
+    /// needs age-plugin-yubikey 0.6.0. Refused with `--store enclave`, which
+    /// makes its own key type.
     #[arg(long = "pq", overrides_with = "no_pq", help_heading = KEY_HEADING, display_order = 1)]
     pub pq: bool,
 
     /// Generate a classic X25519 key, which every sops reads: for a team
-    /// whose members cannot upgrade sops yet.
+    /// whose members cannot upgrade sops yet. On a YubiKey, a P-256 key.
     #[arg(long = "no-pq", overrides_with = "pq", help_heading = KEY_HEADING, display_order = 2)]
     pub no_pq: bool,
 }
@@ -579,7 +580,7 @@ pub struct StoreArgs {
         value_parser = clap::value_parser!(u8).range(1..=20))]
     pub yubikey_slot: Option<u8>,
 
-    /// Post-quantum or classic, for the `keychain` and `file` stores.
+    /// Post-quantum or classic, for the `keychain`, `file` and `yubikey` stores.
     #[command(flatten)]
     pub post_quantum: PostQuantumArgs,
 }
@@ -885,7 +886,8 @@ pub struct RecipientAddArgs {
     pub public_key: Option<String>,
 
     /// Where this key's private half lives, recorded in `.sopsy.yml`. Needed
-    /// for plain `age1…` keys when the repo restricts key stores.
+    /// for plain `age1…`, `age1tag1…` and `age1tagpq1…` keys when the repo
+    /// restricts key stores.
     #[arg(long, value_enum)]
     pub store: Option<StoreChoice>,
 

@@ -57,7 +57,7 @@ Before anything else, `init` installs missing supporting tools (the `sopsy deps`
 | `-u`, `--username <NAME>` | Username of who generated the key, recorded in `.sopsy.yml`. When generating interactively, this is the default offered at the prompt (falls back to `$USER`). |
 | `-p`, `--age-public-key <age1...>` | Use an existing `age` public key instead of generating a new identity. |
 | `--no-generate` | Skip identity generation. Requires `--age-public-key`, else init errors. |
-| `--pq` / `--no-pq` | A post-quantum key (the default) or a classic X25519 one, for the `keychain` and `file` stores and the break-glass key `init` offers. `--pq` fails when sops or age is too old instead of falling back. See [Post-quantum keys need sops 3.12.0](key-stores.md#post-quantum-keys-need-sops-3120). |
+| `--pq` / `--no-pq` | A post-quantum key (the default) or a classic X25519 one, for the `keychain` and `file` stores and the break-glass key `init` offers. `--pq` fails when sops or age is too old instead of falling back. For `yubikey`, see [its key types](key-stores.md#which-yubikey-key-types-sopsy-makes). See [Post-quantum keys need sops 3.12.0](key-stores.md#post-quantum-keys-need-sops-3120). |
 
 **YubiKey options** (also on `join` and `recipient keygen`):
 
@@ -151,7 +151,7 @@ Alias: `sopsy request-access`. Request membership in a repo someone else bootstr
 | `-s`, `--store <STORE>`            | Where to generate your key: `auto` (default), `enclave`, `yubikey`, `keychain`, `file`. |
 | `-p`, `--age-public-key <age1...>` | Use an existing public key instead of generating a new identity.                      |
 | `-t`, `--without-touch-id`         | No presence gate: an Enclave key without Touch ID, a YubiKey key without touch (PIN kept). |
-| `--pq` / `--no-pq`                 | A post-quantum key (the default) or a classic X25519 one, for the `keychain` and `file` stores. |
+| `--pq` / `--no-pq`                 | A post-quantum key (the default) or a classic one, for the `keychain`, `file` and [`yubikey`](key-stores.md#which-yubikey-key-types-sopsy-makes) stores. |
 | `--sopsy-file <FILE>`              | Path to the `.sopsy.yml` to update (defaults to the one in the repo root).            |
 | `-- <age flags>`                   | Everything after `--` is forwarded to the store's plugin (`age-plugin-se` or `age-plugin-yubikey`). |
 
@@ -202,6 +202,7 @@ Manage the repository's recipients. `add`/`remove` keep `.sopsy.yml` and `.sops.
 | `[name]`                           | Positional recipient name (equivalent to `--name`).                         |
 | `--name <NAME>`                    | Recipient name (prompted if omitted in interactive mode).                   |
 | `-p`, `--age-public-key <age1...>` | The recipient's `age` public key (prompted if omitted in interactive mode). |
+| `--store <STORE>`                  | Where the private half lives. Needed when the repository restricts key stores and the key does not tell: plain `age1…`, and `age1tag1…` / `age1tagpq1…` where only one hardware store is allowed. |
 | `--break-glass`                    | Mark this recipient as the offline emergency break-glass key.               |
 | `--no-updatekeys`                  | Skip the `sops updatekeys` re-encryption step after editing `.sops.yaml`.   |
 
@@ -251,7 +252,7 @@ sopsy recipient list
 
 ### `recipient keygen`
 
-Generate a fresh identity in any store (`-s enclave|yubikey|keychain|file`) and print its public key, without changing the repository (register the key with `recipient add`, or use `recipient rotate` to swap it in). The identity is saved to your `keys.txt`, so `sops` finds it: for the Enclave and YubiKey that is a non-secret handle to the device. Trailing args after `--` are forwarded to the store's plugin. `--no-pq` makes a classic X25519 key instead of a post-quantum one for the `keychain` and `file` stores (see [Post-quantum keys need sops 3.12.0](key-stores.md#post-quantum-keys-need-sops-3120)).
+Generate a fresh identity in any store (`-s enclave|yubikey|keychain|file`) and print its public key, without changing the repository (register the key with `recipient add`, or use `recipient rotate` to swap it in). The identity is saved to your `keys.txt`, so `sops` finds it: for the Enclave and YubiKey that is a non-secret handle to the device. Trailing args after `--` are forwarded to the store's plugin. `--no-pq` makes a classic X25519 key instead of a post-quantum one for the `keychain` and `file` stores, and a P-256 one for [`yubikey`](key-stores.md#which-yubikey-key-types-sopsy-makes) (see [Post-quantum keys need sops 3.12.0](key-stores.md#post-quantum-keys-need-sops-3120)).
 
 ```bash
 sopsy recipient keygen
