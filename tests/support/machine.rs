@@ -85,7 +85,7 @@ impl Machine {
                    echo \"$1 terminal=$tty no-ask=$HOMEBREW_NO_ASK\" >> '{root}/brew.questions.log';;\nesac\n\
                  case \"$1\" in\n\
                  install) shift; for f in \"$@\"; do\n\
-                   [ -f '{root}/brew.broken' ] && exit 1\n\
+                   [ -f '{root}/brew.broken' ] || [ -f \"{root}/brew.broken.$f\" ] && exit 1\n\
                    printf '#!/bin/sh\\necho 9.0.0\\n' > \"{root}/homebrew/bin/$f\"\n\
                    chmod 755 \"{root}/homebrew/bin/$f\"; done;;\n\
                  upgrade) echo 'brew output'\n\
@@ -249,6 +249,7 @@ impl Machine {
                 format!("{root}/cargo/bin:{root}/homebrew/bin:{root}/bin:/usr/bin:/bin"),
             )
             .env("HOME", self.dir.path())
+            .env("XDG_CONFIG_HOME", self.path("config"))
             .env("CARGO_HOME", self.path("cargo"))
             .env("SOPSY_BREW_BIN", self.path("brew"))
             .env("SOPSY_CARGO_BIN", self.path("cargo-fake"))

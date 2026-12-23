@@ -6,6 +6,7 @@
 //! terminal. Without a terminal or `--yes` it is left alone.
 
 use super::installer::Installer;
+use super::manifest::record_upgrade;
 use super::requirement::{Requirement, Status};
 use super::tool::Version;
 use crate::error::{Error, Result};
@@ -100,6 +101,7 @@ fn run_upgrade(requirement: &Requirement, found: Version, installer: &Installer)
     if let Err(err) = installer.upgrade() {
         return Upgrade::Failed(err);
     }
+    record_upgrade(installer, tool.package(), Some(found));
     match requirement.status() {
         Status::Met => match tool.version() {
             Ok(now) => Upgrade::Upgraded(now),

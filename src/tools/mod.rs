@@ -11,6 +11,7 @@ mod catalog;
 mod hidden_copy;
 mod install_choice;
 mod installer;
+mod manifest;
 mod repository;
 mod requirement;
 mod tool;
@@ -20,6 +21,7 @@ pub use catalog::Package;
 pub use hidden_copy::{HiddenCopy, newer_homebrew_copy};
 pub use install_choice::Installers;
 pub use installer::Installer;
+pub use manifest::{PendingInstallation, record_upgrade, written_path as manifest_written};
 pub use repository::{
     encrypting_needs, own_yubikey_needs, own_yubikey_tag_keys, rekeying_needs, requirements,
 };
@@ -27,7 +29,7 @@ pub use requirement::{
     AGE_POST_QUANTUM, AGE_TAG_HELPERS, Requirement, SOPS_POST_QUANTUM, Status, YUBIKEY_TAG,
     tag_helpers_for,
 };
-pub use tool::{Tool, Version, parse_output, version_of};
+pub use tool::{Tool, Version, parse_output, version_at, version_of};
 pub use upgrade::{Upgrade, confirm, upgrade_outdated};
 
 use crate::error::Result;

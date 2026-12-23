@@ -145,6 +145,11 @@ pub enum Command {
     Check,
 
     /// Install sopsy's external tools with Homebrew or Cargo, and upgrade them.
+    ///
+    /// Every tool sopsy installs or upgrades, here or when another command
+    /// offers it, gets a row in `deps-manifest.csv` in `$XDG_CONFIG_HOME/sopsy`
+    /// (or `~/.config/sopsy`). The file starts empty: tools installed earlier
+    /// or by other means are not listed. sopsy never reads it.
     Deps(DepsArgs),
 
     /// Generate a shell completion script (bash, zsh, fish, …).

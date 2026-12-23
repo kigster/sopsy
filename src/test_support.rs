@@ -207,6 +207,7 @@ impl FakeTools {
         let env = EnvGuard::new()
             .set("PATH", format!("{root}:/usr/bin:/bin"))
             .set(crate::keystore::KEYS_FILE_ENV, dir.path().join("keys.txt"))
+            .set("SOPSY_CONFIG_DIR", dir.path().join("config"))
             .set(crate::sops::SOPS_BIN_ENV, sops)
             .set(crate::age::KEYGEN_BIN_ENV, keygen)
             .set(crate::hardware::yubikey::PLUGIN_BIN_ENV, plugin)
@@ -279,7 +280,12 @@ impl FakeTools {
             .map(|entry| entry.unwrap().path())
             .filter(|path| path.is_file())
             .collect();
-        for name in ["keys.txt", "age-keygen.log", "upgrades.log"] {
+        for name in [
+            "keys.txt",
+            "age-keygen.log",
+            "upgrades.log",
+            "config/deps-manifest.csv",
+        ] {
             files.push(self.dir.path().join(name));
         }
         files.sort();

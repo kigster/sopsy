@@ -73,6 +73,13 @@ sops on this machine would fail half way, so these stop first, and name the miss
 - A Cargo pre-release is left alone. Cargo picks stable versions only, so it would fail or go backwards.
 - It upgrades `age-plugin-yubikey` even without age's helpers on `PATH`, unlike the offers: the user asked for the latest. Existing `age1yubikey1…` keys keep working.
 
+## `deps-manifest.csv` records, and decides nothing
+
+- One row per tool sopsy installed or upgraded, through `tools::manifest`, in sopsy's config directory. Nothing reads it back: users change tools behind sopsy's back, so the copy on `PATH` is the only truth.
+- A row describes what is there after the change. An install is recorded only for a tool that had no copy before, neither on `PATH` nor in the installer's `bin`, so a later uninstall could not remove the user's own. One that `brew install` managed before it failed on another is recorded too.
+- An installed copy that an older one hides on `PATH` is recorded where the installer put it, not as the older copy.
+- Failing to write it is one warning on stderr, never a failed install. A debug build silently skips the developer's own file.
+
 ## Consent
 
 - `-y`/`--yes` or `SOPSY_ASSUME_YES`, or a yes at a terminal (`tools::confirm`). With neither, sopsy never upgrades: a missing terminal is not consent to change the system.

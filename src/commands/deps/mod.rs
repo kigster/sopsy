@@ -94,9 +94,16 @@ pub fn run(ui: &Ui, args: &DepsArgs) -> Result<()> {
     // outdated tool is one the user already has, so changing it needs consent
     // (see `tools::confirm`); `--upgrade` is that consent.
     let mut failures = plan.run(ui);
-    if args.upgrade {
+    let offered = if args.upgrade {
         failures.extend(latest::upgrade(ui, &installed));
-    } else if let Err(canceled) = offers::upgrade_all(ui, &outdated, &mut failures) {
+        Ok(())
+    } else {
+        offers::upgrade_all(ui, &outdated, &mut failures)
+    };
+    if let Some(manifest) = tools::manifest_written() {
+        ui.info(format!("recorded in {}", manifest.display()));
+    }
+    if let Err(canceled) = offered {
         // What ran before the cancel is not undone, so its failures are told.
         for failure in failures {
             ui.warn(failure.to_string());
