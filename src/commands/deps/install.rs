@@ -84,6 +84,21 @@ impl Plan {
             .join(" && ")
     }
 
+    /// Ask `question`, showing the commands and what to expect from them.
+    fn confirm(&self, ui: &Ui, question: &str) -> Result<bool> {
+        let caveat = self
+            .steps
+            .iter()
+            .find_map(|step| step.installer.caveat())
+            .map(|caveat| format!(" {caveat}"))
+            .unwrap_or_default();
+        ui.confirm(
+            &format!("{question} ({}){caveat}", self.commands()),
+            "--non-interactive",
+            true,
+        )
+    }
+
     /// Why some tools cannot be installed; `None` when all can. Homebrew has
     /// every tool, so there is none when it is here.
     fn problem(&self) -> Option<String> {
@@ -171,6 +186,24 @@ impl Step {
     }
 }
 
+/// Offer to install the missing tool `name` alone, for a command that needs it
+/// now. Returns whether it was installed: `false` is a no. Unlike
+/// [`offer_install`], not being able to install it is an error, and so is
+/// having no terminal to ask at.
+pub(crate) fn offer_install_of(ui: &Ui, name: &str) -> Result<bool> {
+    let plan = Plan::new(&Package::named(name).into_iter().collect::<Vec<_>>());
+    if let Some(problem) = plan.problem() {
+        return Err(Error::Validation(problem));
+    }
+    if !plan.confirm(ui, &format!("Install {name} now?"))? {
+        return Ok(false);
+    }
+    match plan.run(ui).into_iter().next() {
+        Some(failure) => Err(failure),
+        None => Ok(true),
+    }
+}
+
 /// Make sure the supporting tools are installed before `sopsy init` uses them.
 ///
 /// Interactive runs ask first, showing the commands; non-interactive runs
@@ -194,21 +227,7 @@ pub fn offer_install(ui: &Ui) -> Result<()> {
     if plan.steps.is_empty() {
         return Ok(());
     }
-    let caveat = plan
-        .steps
-        .iter()
-        .find_map(|step| step.installer.caveat())
-        .map(|caveat| format!(" {caveat}"))
-        .unwrap_or_default();
-    let install = !ui.is_interactive()
-        || ui.confirm(
-            &format!(
-                "Install the missing tools now? ({}){caveat}",
-                plan.commands()
-            ),
-            "--non-interactive",
-            true,
-        )?;
+    let install = !ui.is_interactive() || plan.confirm(ui, "Install the missing tools now?")?;
     if !install {
         ui.warn("Skipped; run `sopsy deps` to install them later.");
         return Ok(());
@@ -221,4 +240,51 @@ pub fn offer_install(ui: &Ui) -> Result<()> {
         ui.warn(format!("{failure}; carrying on without it"));
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::test_support::{EnvGuard, FakeTools, write_sh_script};
+    use crate::ui::Answer;
+
+    fn offered(answer: Answer) -> Result<bool> {
+        offer_install_of(&Ui::scripted(vec![answer]), "age-plugin-se")
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn one_tool_is_installed_only_after_a_yes() {
+        let _tools = FakeTools::new();
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("brew.log");
+        let brew = |exit: u8| {
+            let body = format!("echo \"$*\" >> '{}'\nexit {exit}", log.display());
+            write_sh_script(dir.path(), "brew", &body)
+        };
+        let _env = EnvGuard::new().set(brew::BREW_BIN_ENV, brew(0));
+        let ran = || std::fs::read_to_string(&log).unwrap_or_default();
+
+        assert!(!offered(Answer::Yes(false)).unwrap());
+        assert!(matches!(offered(Answer::Cancel), Err(Error::Canceled)));
+        assert!(!ran().contains("install"), "{}", ran());
+
+        assert!(offered(Answer::Yes(true)).unwrap());
+        assert!(ran().contains("install age-plugin-se"), "{}", ran());
+
+        brew(1);
+        let err = offered(Answer::Yes(true)).unwrap_err().to_string();
+        assert!(err.contains("brew install age-plugin-se"), "{err}");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn without_homebrew_or_a_terminal_one_tool_is_not_offered() {
+        let _tools = FakeTools::new();
+        let err = offer_install_of(&Ui::new(false, false, false), "age-plugin-se").unwrap_err();
+        assert!(matches!(err, Error::NonInteractive { .. }), "{err}");
+        let _env = EnvGuard::new().set(brew::BREW_BIN_ENV, "/nonexistent/brew");
+        let err = offer_install_of(&Ui::scripted(vec![]), "age-plugin-se").unwrap_err();
+        assert!(err.to_string().contains("https://brew.sh"), "{err}");
+    }
 }

@@ -4,7 +4,8 @@
 
 use crate::age;
 use crate::cli::StoreArgs;
-use crate::commands::key_tools;
+use crate::commands::enclave_offer::enclave_or_another;
+use crate::commands::{deps, key_tools};
 use crate::error::{Error, Result};
 use crate::hardware::retired::RecordedStore;
 use crate::hardware::vaults::{Placement, PlacementRequest};
@@ -297,6 +298,17 @@ fn choose_store(ui: &Ui, key: &StoreArgs, allowed: Option<&[Store]>) -> Result<S
             .copied()
             .filter(|s| allowed.is_none_or(|a| a.contains(s)))
             .collect();
+        let install = || deps::offer_install_of(ui, hardware::enclave::PLUGIN_BIN);
+        if let Some(store) = enclave_or_another(ui, &order, Store::probe, install)? {
+            if store == Store::YubiKey {
+                wait_for_yubikey(
+                    ui,
+                    yubikey::device_present,
+                    "pick another store with --store",
+                )?;
+            }
+            return Ok(hardware::candidates(Some(store), allowed, &priority, Store::probe)?[0]);
+        }
         if let Some(fallback) = missing_yubikey_fallback(&order, Store::probe) {
             // Only the YubiKey can still work: say why before waiting for it.
             if fallback.is_none() {
