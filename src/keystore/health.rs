@@ -6,6 +6,7 @@ use std::time::SystemTime;
 use super::backups::Backups;
 use super::contents::{self, Entry};
 use super::{files, folder};
+use crate::hardware::vaults;
 
 /// The state of the keys file. It never holds an identity, only where one is.
 #[derive(Debug)]
@@ -21,9 +22,10 @@ pub struct Health {
     /// Files and directories of sopsy's that other users can get at, with their
     /// mode.
     pub exposed: Vec<(PathBuf, u32)>,
-    /// The folder of the keys file, with its mode, when other users can write
-    /// there and it is not the default one. sopsy leaves its mode alone.
-    pub open_folder: Option<(PathBuf, u32)>,
+    /// Folders that hold the keys file or a list of vault keys kept beside it,
+    /// with their mode, when other users can write there and it is not the
+    /// default one. sopsy leaves their mode alone.
+    pub open_folders: Vec<(PathBuf, u32)>,
     /// Temporary files that a killed sopsy left behind. One beside the keys file
     /// may be a full copy of it.
     pub leftovers: Vec<PathBuf>,
@@ -47,14 +49,15 @@ fn examine(path: &Path, backups: Option<&Backups>) -> std::io::Result<Health> {
             .collect()
     });
     let mut exposed: Vec<(PathBuf, u32)> = Vec::new();
-    let mut open_folder = None;
-    if contents.is_some() {
-        // Others may look into the directory, but not put a file there.
-        let open = path.parent().and_then(|parent| exposure(parent, 0o022));
-        match open {
+    let mut open_folders = Vec::new();
+    // Others may look into a folder, but not put a file there.
+    for folder in folders_with_keys(path, contents.is_some())? {
+        match exposure(&folder, 0o022) {
             Some(open) if folder::is_own(&open.0) => exposed.push(open),
-            open => open_folder = open,
+            open => open_folders.extend(open),
         }
+    }
+    if contents.is_some() {
         exposed.extend(exposure(path, 0o077));
     }
     exposed.extend(backups.and_then(|backups| exposure(backups.directory(), 0o077)));
@@ -73,7 +76,7 @@ fn examine(path: &Path, backups: Option<&Backups>) -> std::io::Result<Health> {
         is_encrypted: contents::is_encrypted(&contents),
         duplicates: duplicates(&contents),
         exposed,
-        open_folder,
+        open_folders,
         leftovers,
         backup_count: saved.len(),
         backup_times: saved
@@ -81,6 +84,26 @@ fn examine(path: &Path, backups: Option<&Backups>) -> std::io::Result<Health> {
             .zip(saved.last())
             .map(|(newest, oldest)| (newest.taken, oldest.taken)),
     })
+}
+
+/// The folders whose files say which keys are the user's: that of the keys
+/// file at `path` and, when it is a link, of the file it leads to; with no such
+/// file, that of a list of vault keys.
+fn folders_with_keys(path: &Path, has_keys_file: bool) -> std::io::Result<Vec<PathBuf>> {
+    let beside = files::directory_of(path);
+    let has_list = vaults::LISTS.iter().any(|list| beside.join(list).exists());
+    let mut folders = Vec::new();
+    if has_keys_file || has_list {
+        folders.push(beside.to_path_buf());
+    }
+    if has_keys_file {
+        let target = files::target(path)?;
+        let leads_to = files::directory_of(&target);
+        if leads_to != beside {
+            folders.push(leads_to.to_path_buf());
+        }
+    }
+    Ok(folders)
 }
 
 fn duplicates(contents: &[u8]) -> Vec<Vec<usize>> {
@@ -111,7 +134,7 @@ fn exposure(path: &Path, forbidden: u32) -> Option<(PathBuf, u32)> {
         } else {
             path
         };
-        let mode = std::fs::metadata(path).ok()?.permissions().mode() & 0o777;
+        let mode = std::fs::metadata(path).ok()?.permissions().mode() & 0o1777;
         (mode & forbidden != 0).then(|| (path.to_path_buf(), mode))
     }
     #[cfg(not(unix))]
@@ -163,7 +186,8 @@ mod tests {
         std::fs::write(path.with_file_name(".sopsy-new"), "").unwrap();
 
         let health = examine(&path, Some(&backups)).unwrap();
-        assert_eq!(health.open_folder.map(|(_, mode)| mode), Some(0o775));
+        let open: Vec<u32> = health.open_folders.iter().map(|(_, mode)| *mode).collect();
+        assert_eq!(open, [0o775]);
         let flaws: Vec<_> = health.entries.unwrap().iter().map(|e| e.flaw).collect();
         assert_eq!(
             flaws,
@@ -197,6 +221,6 @@ mod tests {
         restrict(path.parent().unwrap(), 0o775);
         let health = examine(&path, None).unwrap();
         assert_eq!(health.exposed, [(path.parent().unwrap().into(), 0o775)]);
-        assert!(health.open_folder.is_none());
+        assert!(health.open_folders.is_empty());
     }
 }
