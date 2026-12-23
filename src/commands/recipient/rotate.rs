@@ -33,7 +33,8 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
     }
     if old.state != MemberState::Active {
         return Err(Error::Validation(format!(
-            "`{name}` is not active yet; a pending member runs `sopsy join` again instead"
+            "`{name}` is not active yet: drop the request with `sopsy recipient remove {name:?}` \
+             and ask them to run `sopsy join` again"
         )));
     }
     check_owner(&old, user.as_deref(), args.skip_owner_check)?;

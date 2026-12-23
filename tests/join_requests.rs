@@ -1,4 +1,4 @@
-//! How sopsy writes the age of a join request and the time it has left.
+//! What sopsy tells people to do about a join request, and how old it is.
 
 mod support;
 
@@ -54,4 +54,17 @@ fn approve_says_how_old_a_request_is() {
          `sopsy join` again, or pass --allow-expired",
     ));
     run.stdout(predicate::str::is_match(r"`grace` requested \d+ years ").unwrap());
+}
+
+#[test]
+fn rotate_says_how_a_pending_member_gets_another_key() {
+    let directory = repository(&format!(
+        "{ALICE}  - name: grace h\n    public_key: {GRACE}\n    state: pending\n"
+    ));
+    sopsy(directory.path(), &["recipient", "rotate", "grace h"])
+        .failure()
+        .stderr(predicate::str::contains(
+            "drop the request with `sopsy recipient remove \"grace h\"` and ask them to run \
+             `sopsy join` again",
+        ));
 }
