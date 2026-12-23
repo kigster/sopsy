@@ -10,9 +10,11 @@ A YubiKey can already do better: with a cached PIN and touch policy `never`, it 
 
 ## The idea
 
-`unlockd` is a small service that runs on your own machine. After you unlock a file once, it remembers how to open that file for a time you choose. Until then, sopsy opens the file without asking again, in every worktree that holds the same encrypted file.
+`sopsy-agent` is a small service that runs on your own machine. After you unlock a file once, it remembers how to open that file for a time you choose. Until then, sopsy opens the file without asking again, in every worktree that holds the same encrypted file.
 
 It works for Secure Enclave, YubiKey, keychain and 1Password keys.
+
+The operating system starts it when you log in and keeps it running: **launchd on macOS** (a user agent) and **systemd on Linux** (a user service). It runs as you, never as root, and sopsy never starts it as a loose background process. Other systems are not supported.
 
 ## What it remembers
 
@@ -21,16 +23,16 @@ An encrypted file is like a box whose key is locked in a small safe:
 - **The box** is the values in `.env.encrypted`. They are encrypted with a random 32-byte key, the **data key**.
 - **The safe** is a part of the same file. It holds the data key, encrypted for each member. Only a member's private key opens it. A Secure Enclave or YubiKey key does that inside the hardware. A keychain or 1Password key is used once by sopsy for this, and not stored.
 
-Touch ID, a YubiKey touch or an approval in 1Password only ever opens the safe. `unlockd` keeps what was inside it, the data key, so the safe does not have to be opened again.
+Touch ID, a YubiKey touch or an approval in 1Password only ever opens the safe. `sopsy-agent` keeps what was inside it, the data key, so the safe does not have to be opened again.
 
 | What | Where it is |
 | --- | --- |
 | The encrypted file | in the repository, as today |
-| The data key | in the memory of `unlockd`, encrypted, until the time is up |
+| The data key | in the memory of `sopsy-agent`, encrypted, until the time is up |
 | The decrypted values | only where you asked for them, such as your shell |
-| Your private key | in its key store; `unlockd` never receives it |
+| Your private key | in its key store; `sopsy-agent` never receives it |
 
-**The plan is to keep all of this in memory only,** and nothing on disk. Whether anything should survive a restart is still an open question; if so, it would never be written unencrypted. `unlockd` never sees a decrypted value or a PIN.
+**The plan is to keep all of this in memory only,** and nothing on disk. Whether anything should survive a restart is still an open question; if so, it would never be written unencrypted. `sopsy-agent` never sees a decrypted value or a PIN.
 
 It keeps the data key and not the decrypted file for two reasons:
 
@@ -43,12 +45,12 @@ It keeps the data key and not the decrypted file for two reasons:
 sequenceDiagram
   participant O as sops
   participant S as sopsy
-  participant U as unlockd
+  participant U as sopsy-agent
   participant P as age and its plugin
   S->>O: decrypt, and ask me for the data key
   O->>S: open this safe
   S->>U: do you have its data key?
-  alt unlockd has it
+  alt sopsy-agent has it
     U-->>S: data key
   else it does not, or the time is up
     S->>P: open the safe
@@ -60,8 +62,8 @@ sequenceDiagram
   O-->>S: decrypted values
 ```
 
-- If `unlockd` is not running or does not answer within a short time, sopsy carries on without it and asks for the hardware, as today.
-- sopsy leaves `unlockd` out when you supply a key yourself, for example a break-glass key in `SOPS_AGE_KEY`. A recovery never depends on it.
+- If `sopsy-agent` is not running or does not answer within a short time, sopsy carries on without it and asks for the hardware, as today.
+- sopsy leaves `sopsy-agent` out when you supply a key yourself, for example a break-glass key in `SOPS_AGE_KEY`. A recovery never depends on it.
 - When several worktrees decrypt the same file at the same moment, only one of them asks.
 - Each encrypted file has its own data key, so each needs its own first touch.
 - Changing a value keeps the file unlocked. When a member joins or leaves, the safe changes, not the box. The person who made the change stays unlocked, for no longer than before; everyone else is asked once more.
@@ -93,13 +95,15 @@ You choose a time for each kind of key. A project can replace it with its own ti
 
 ## What it protects, and what it does not
 
-**In memory,** each data key is encrypted with two halves. One is a random key that only `unlockd` has. The other comes from the encrypted file: sopsy sends it with each request, and `unlockd` does not keep it. So a copy of its memory alone does not reveal a data key, except one taken at the very moment it answers a request. This encryption has nothing to do with the Secure Enclave or the YubiKey, so using it never causes a prompt.
+**In memory,** each data key is encrypted with two halves. One is a random key that only `sopsy-agent` has. The other comes from the encrypted file: sopsy sends it with each request, and `sopsy-agent` does not keep it. So a copy of its memory alone does not reveal a data key, except one taken at the very moment it answers a request. This encryption has nothing to do with the Secure Enclave or the YubiKey, so using it never causes a prompt.
 
-**Other users** of the machine cannot reach it: the socket is private to you, and `unlockd` checks who connects. An administrator can get around both.
+**It does not hide.** It is called `sopsy-agent` wherever your system lists running programs, and on macOS it is signed. Hiding the name would protect nothing, since sopsy is open source and anyone can look it up.
+
+**Other users** of the machine cannot reach it: the socket is private to you, and `sopsy-agent` checks who connects. An administrator can get around both.
 
 It does **not** protect against:
 
-- **A program that runs as you.** While a file is unlocked, such a program can ask `unlockd` just as sopsy does. **It can also keep the data key it got,** and then open that file later, after the time is up and after `sopsy agent lock`. Only `sopsy rotate-data-key` ends that for new versions of the file, and secrets that may have leaked have to be changed. `ssh-agent` can be misused by such a program too, but it never hands out a key.
+- **A program that runs as you.** While a file is unlocked, such a program can ask `sopsy-agent` just as sopsy does. **It can also keep the data key it got,** and then open that file later, after the time is up and after `sopsy agent lock`. Only `sopsy rotate-data-key` ends that for new versions of the file, and secrets that may have leaked have to be changed. `ssh-agent` can be misused by such a program too, but it never hands out a key.
 - **Somebody with both a copy of its memory and the repository.** Together they hold both halves.
 
 If that is too much for a project, forbid caching in its `.sopsy.yml`:
