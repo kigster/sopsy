@@ -1,6 +1,6 @@
 //! What is installed: a line per tool, and which are missing or too old.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::sops::display_version;
 use crate::tools::{
@@ -74,23 +74,6 @@ fn minimum_version(tool: Tool) -> Option<Version> {
         .max()
 }
 
-/// Where the copy of `package` that sopsy or sops runs is.
-pub(super) fn path_of(package: &Package) -> Option<PathBuf> {
-    match Tool::named(package.name) {
-        Some(tool) => tool.path(),
-        None => which::which(package.name).ok(),
-    }
-}
-
-/// The version of the copy of `name` at `path`; `None` when it tells none.
-pub(super) fn version_at(name: &str, path: &Path) -> Option<Version> {
-    match Tool::named(name) {
-        Some(tool) => tool.version(),
-        None => tools::version_of(path),
-    }
-    .ok()
-}
-
 /// `sops 3.13.3 found at /opt/homebrew/bin/sops (minimum 3.12.0)`, and a
 /// warning for a copy that hides a newer Homebrew one. `path` is where `name`
 /// is on `PATH`; a checked tool shows the copy sopsy runs. Shared with
@@ -100,7 +83,7 @@ pub(crate) fn report_installed(ui: &Ui, name: &str, path: &Path) {
     let path = tool
         .and_then(Tool::path)
         .unwrap_or_else(|| path.to_path_buf());
-    let version = version_at(name, &path);
+    let version = tools::version_at(name, &path).ok();
     let minimum = tool
         .and_then(minimum_version)
         .map(|minimum| format!(" (minimum {})", display_version(minimum)))

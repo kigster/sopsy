@@ -1,9 +1,8 @@
 //! Installing the tools that are missing.
 
 use super::packages;
-use super::report::path_of;
 use crate::error::{Error, Result};
-use crate::tools::{Installer, Installers, Package};
+use crate::tools::{self, Installer, Installers, Package, Tool};
 use crate::ui::Ui;
 use crate::{brew, cargo};
 
@@ -68,6 +67,14 @@ impl Plan {
         plan
     }
 
+    /// Whether the plan installs `tool`.
+    pub(super) fn installs(&self, tool: Tool) -> bool {
+        self.steps
+            .iter()
+            .flat_map(|step| &step.tools)
+            .any(|package| package.name == tool.name())
+    }
+
     /// Every command, in order.
     fn commands(&self) -> String {
         self.steps
@@ -120,6 +127,10 @@ impl Plan {
 
 impl Step {
     fn install(&self) -> Result<()> {
+        tools::record_install(&self.installer, &self.tools, || self.run_installer())
+    }
+
+    fn run_installer(&self) -> Result<()> {
         match &self.installer {
             Installer::Homebrew(_) => {
                 let formulas: Vec<&str> = self.tools.iter().map(|tool| tool.formula).collect();
@@ -137,7 +148,7 @@ impl Step {
         };
         let expected = directory.canonicalize().unwrap_or(directory.clone());
         for tool in &self.tools {
-            match path_of(tool) {
+            match tool.path() {
                 None => ui.warn(format!(
                     "{} is installed but not on PATH; add {} to it",
                     tool.name,

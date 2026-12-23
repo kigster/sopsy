@@ -2,6 +2,9 @@
 //!
 //! To add a tool, add its entry to [`PACKAGES`].
 
+use std::path::PathBuf;
+
+use super::tool::{Tool, Version, version_at};
 use crate::hardware::enclave;
 use crate::platform::Platform;
 
@@ -73,6 +76,19 @@ impl Package {
             .iter()
             .filter(|package| (package.installs_on)(platform))
             .collect()
+    }
+
+    /// Where the copy that sopsy or sops runs is.
+    pub fn path(&self) -> Option<PathBuf> {
+        match Tool::named(self.name) {
+            Some(tool) => tool.path(),
+            None => which::which(self.name).ok(),
+        }
+    }
+
+    /// The version of that copy; `None` when it tells none.
+    pub fn version(&self) -> Option<Version> {
+        version_at(self.name, &self.path()?).ok()
     }
 
     /// The tool called `name`.

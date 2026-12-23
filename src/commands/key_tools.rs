@@ -211,6 +211,7 @@ mod tests {
         let env = EnvGuard::new()
             .set("PATH", format!("{}:/usr/bin:/bin", root.display()))
             .set("CARGO_HOME", root)
+            .set("SOPSY_CONFIG_DIR", root.join("config"))
             .remove("CARGO_INSTALL_ROOT")
             .remove(crate::brew::BREW_BIN_ENV)
             .set(crate::cargo::CARGO_BIN_ENV, cargo)

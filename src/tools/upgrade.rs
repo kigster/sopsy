@@ -6,6 +6,7 @@
 //! terminal. Without a terminal or `--yes` it is left alone.
 
 use super::installer::Installer;
+use super::manifest::record_upgrade;
 use super::requirement::{Requirement, Status};
 use super::tool::Version;
 use crate::error::{Error, Result};
@@ -34,7 +35,8 @@ pub enum Upgrade {
 }
 
 /// Whether to run `installer`'s upgrade: yes with `--yes`/`SOPSY_ASSUME_YES`,
-/// the user's answer at a terminal (default yes), and no otherwise.
+/// the user's answer at a terminal (default yes), and no otherwise. A no holds
+/// for the rest of the run: `init` checks age for two keys.
 pub fn confirm(
     ui: &Ui,
     requirement: &Requirement,
@@ -47,7 +49,7 @@ pub fn confirm(
     if !ui.is_interactive() {
         return Ok(false);
     }
-    ui.confirm(&prompt(requirement, found, installer), "--yes", true)
+    ui.confirm_unless_declined(&prompt(requirement, found, installer), "--yes", true)
 }
 
 /// The question [`confirm`] asks: the tool, its version, the version needed and
@@ -97,7 +99,7 @@ fn run_upgrade(requirement: &Requirement, found: Version, installer: &Installer)
     if let Some(caveat) = installer.caveat() {
         stderr::info(caveat);
     }
-    if let Err(err) = installer.upgrade() {
+    if let Err(err) = record_upgrade(installer, tool.package(), || installer.upgrade()) {
         return Upgrade::Failed(err);
     }
     match requirement.status() {
@@ -262,5 +264,19 @@ mod tests {
             attempt(Answer::Yes(true)),
             Ok(Upgrade::Upgraded((9, 0, 0)))
         ));
+    }
+
+    /// The user upgraded sops in another terminal while the prompt was open.
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial]
+    fn someone_elses_upgrade_is_not_recorded() {
+        let tools = crate::test_support::FakeTools::new();
+        tools.version("sops", "9.0.0");
+        let ui = Ui::scripted(vec![Answer::Yes(true)]);
+        let outcome = upgrade_outdated(&ui, &SOPS_POST_QUANTUM, (3, 11, 0)).unwrap();
+        assert!(matches!(outcome, Upgrade::Upgraded((9, 0, 0))));
+        let manifest = tools.repo().join("../config/deps-manifest.csv");
+        assert!(!manifest.exists());
     }
 }

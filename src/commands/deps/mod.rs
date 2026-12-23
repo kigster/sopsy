@@ -24,7 +24,7 @@ use crate::cli::DepsArgs;
 use crate::error::{Error, Result};
 use crate::platform::Platform;
 use crate::sops;
-use crate::tools::{self, Package, Requirement, Status};
+use crate::tools::{self, Package, Requirement, Status, Tool};
 use crate::ui::Ui;
 
 pub use crate::brew::{BREW_BIN, BREW_BIN_ENV};
@@ -84,7 +84,7 @@ pub fn run(ui: &Ui, args: &DepsArgs) -> Result<()> {
         failures.extend(if args.upgrade {
             latest::preview(ui, &installed)
         } else {
-            offers::preview_all(ui, &outdated)
+            offers::preview_all(ui, &outdated, plan.installs(Tool::Age))
         });
         return failures_as_one(failures);
     }
@@ -94,9 +94,16 @@ pub fn run(ui: &Ui, args: &DepsArgs) -> Result<()> {
     // outdated tool is one the user already has, so changing it needs consent
     // (see `tools::confirm`); `--upgrade` is that consent.
     let mut failures = plan.run(ui);
-    if args.upgrade {
+    let offered = if args.upgrade {
         failures.extend(latest::upgrade(ui, &installed));
-    } else if let Err(canceled) = offers::upgrade_all(ui, &outdated, &mut failures) {
+        Ok(())
+    } else {
+        offers::upgrade_all(ui, &outdated, &mut failures)
+    };
+    if let Some(manifest) = tools::manifest_written() {
+        ui.info(format!("recorded in {}", manifest.display()));
+    }
+    if let Err(canceled) = offered {
         // What ran before the cancel is not undone, so its failures are told.
         for failure in failures {
             ui.warn(failure.to_string());

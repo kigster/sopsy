@@ -64,6 +64,14 @@ impl Tool {
     }
 }
 
+/// The version of the copy of the tool `name` at `path`.
+pub fn version_at(name: &str, path: &Path) -> Result<Version> {
+    match Tool::named(name) {
+        Some(tool) => tool.version(),
+        None => version_of(path),
+    }
+}
+
 /// The version `<binary> --version` prints, for a tool sopsy sets no minimum
 /// for.
 pub fn version_of(binary: &Path) -> Result<Version> {

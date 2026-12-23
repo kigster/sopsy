@@ -211,52 +211,16 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn the_startup_check_upgrades_only_on_yes() {
-        use crate::test_support::write_sh_script;
         use crate::ui::Answer;
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::create_dir_all(root.join("homebrew/bin")).unwrap();
-        let version = root.join("sops.version");
-        std::fs::write(&version, "3.11.0").unwrap();
-        let sops_bin = write_sh_script(
-            &root.join("homebrew/bin"),
-            "sops",
-            &format!("echo \"sops $(cat '{}')\"\n", version.display()),
-        );
-        let log = root.join("brew.log");
-        let brew = write_sh_script(
-            root,
-            "brew",
-            &format!(
-                "echo \"$*\" >> '{log}'\ncase \"$1\" in\n--prefix) echo '{prefix}';;\n\
-                 list) echo 'sops 3.11.0';;\nupgrade) echo 3.13.3 > '{version}';;\nesac\n",
-                log = log.display(),
-                prefix = root.join("homebrew").display(),
-                version = version.display(),
-            ),
-        );
-        // SAFETY: serialized via `#[serial]`.
-        unsafe {
-            std::env::set_var(sops::SOPS_BIN_ENV, &sops_bin);
-            std::env::set_var(crate::brew::BREW_BIN_ENV, &brew);
-        }
-
+        let tools = crate::test_support::FakeTools::new();
+        tools.version("sops", "3.11.0");
+        let before = tools.state();
         check_sops(&Ui::scripted(vec![Answer::Yes(false)])).unwrap();
-        let calls_after_no = std::fs::read_to_string(&log).unwrap_or_default();
-        check_sops(&Ui::scripted(vec![Answer::Yes(true)])).unwrap();
+        assert_eq!(tools.state(), before);
 
-        // SAFETY: serialized via `#[serial]`.
-        unsafe {
-            std::env::remove_var(sops::SOPS_BIN_ENV);
-            std::env::remove_var(crate::brew::BREW_BIN_ENV);
-        }
-        assert!(!calls_after_no.contains("upgrade"), "{calls_after_no}");
-        assert!(
-            std::fs::read_to_string(&log)
-                .unwrap()
-                .contains("upgrade sops")
-        );
-        assert_eq!(std::fs::read_to_string(&version).unwrap().trim(), "3.13.3");
+        check_sops(&Ui::scripted(vec![Answer::Yes(true)])).unwrap();
+        assert_eq!(sops::version().unwrap(), (9, 0, 0));
+        assert_ne!(tools.state(), before);
     }
 
     /// Ctrl-C at any of the startup prompts ends the command, whatever tool it

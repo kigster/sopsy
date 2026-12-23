@@ -628,6 +628,28 @@ sopsy deps --check              # CI / pre-flight: fail if a dependency is absen
 - A copy is skipped, with a warning that says where it is, when Cargo built it from a git repository or a local path, or when sopsy cannot tell how it was installed. A pre-release installed with Cargo is left alone.
 - An old copy on `PATH` that hides a newer Homebrew one gets a warning naming both.
 
+### What sopsy installed: `deps-manifest.csv`
+
+sopsy adds a row for every tool it installs or upgrades, in `$XDG_CONFIG_HOME/sopsy/deps-manifest.csv`, or `~/.config/sopsy/deps-manifest.csv` when that variable is unset, on macOS too. `SOPSY_CONFIG_DIR` names another directory. `deps` prints the path when it added a row.
+
+- **Every way in counts:** `deps`, `deps --upgrade`, the tools `init` installs, and the upgrades other commands offer.
+- **It starts empty.** Tools you installed earlier, or without sopsy, are not listed.
+- **It is a record only.** sopsy never reads it, so it can be out of date once you change a tool yourself. Edit or delete it as you like.
+- **Only what happened:** sopsy adds a row when it ran a command and the tool changed between just before and just after it. A declined, canceled or `--dry-run` change adds nothing, and neither does an upgrade of a tool that was already the latest. A command that changed the tool and then failed does add one.
+- It holds no secrets. If sopsy cannot write it, you get a warning and the tool is installed all the same.
+
+| Column | Value |
+| --- | --- |
+| `timestamp` | When, in UTC. |
+| `action` | `install` or `upgrade`. |
+| `tool` | The name `sopsy deps` uses. |
+| `version` | The version after the change; empty when the tool tells none. |
+| `previous_version` | The version before an upgrade; empty for an install. |
+| `installer` | `homebrew` or `cargo`. |
+| `package` | The Homebrew formula or the crate. |
+| `path` | Where the executable is. |
+| `sopsy_version` | The sopsy that did it. |
+
 > [!NOTE]
 >
 > `git` is intentionally **not** installed here - it ships with macOS / the Xcode Command Line Tools. If a tool needs `brew` and it is missing, `deps` points you to <https://brew.sh>.
@@ -669,7 +691,7 @@ eval "$(sopsy completion zsh)"
 | `SOPSY_KEYS_FILE`                  | Override where sopsy stores/reads the age identity (default: the per-user `sops` keys file). Wins over `SOPS_AGE_KEY_FILE`.           |
 | `SOPS_AGE_KEY_FILE`                | Standard `sops` var for the age identity file; unless `SOPSY_KEYS_FILE` is set, sopsy honors it and stores there.                     |
 | `SOPS_AGE_KEY`                     | Standard `sops` var holding a literal age identity - how CI decrypts (see [`recipient ci`](#recipient-ci)). sopsy never overrides it. |
-| `SOPSY_CONFIG_DIR`                 | The directory for sopsy's own files, such as the list of projects and the backups of your keys file (default: `$XDG_CONFIG_HOME/sopsy`, else `~/.config/sopsy`). It does not move the age identity file; `SOPSY_KEYS_FILE` does. |
+| `SOPSY_CONFIG_DIR`                 | The directory for sopsy's own files, such as the list of projects, `deps-manifest.csv` and the backups of your keys file (default: `$XDG_CONFIG_HOME/sopsy`, else `~/.config/sopsy`). It does not move the age identity file; `SOPSY_KEYS_FILE` does. |
 | `SOPSY_REMEMBER_PROJECTS`          | Set it to `0` to stop sopsy keeping [a list of the projects you use it in](how-it-works.md#the-list-of-your-projects).                 |
 | `SOPSY_SOPS_BIN`                   | Override the `sops` binary path (primarily for testing).                                                                              |
 | `SOPSY_GIT_BIN`                    | Override the `git` binary path (for testing).                                                                                         |
