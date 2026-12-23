@@ -23,12 +23,14 @@ use crate::commands::{file_key, keys};
 use crate::config::{CONFIG_FILE_NAME, Config, MemberState, Recipient};
 use crate::error::{Error, Result};
 use crate::hardware::{StoreKind, retired};
+use crate::signals::Interrupts;
 use crate::ui::Ui;
 use crate::{age, git, sops};
 
 /// Conventional name of the `sops` configuration file.
 mod ceremony;
 mod ci_key;
+mod ci_preflight;
 mod discovery;
 mod key_pipe;
 mod portable_key;
@@ -661,6 +663,9 @@ pub(crate) fn run_updatekeys(ui: &Ui, repo: &Path, skip: bool, fallback: Fallbac
     }
     ui.info("re-encrypting secrets for the updated recipient set (your key may ask for a touch or PIN)…");
     for file in &files {
+        if Interrupts::seen() {
+            return Err(Error::Canceled);
+        }
         verify_before_rewrite(repo, file)?;
         updatekeys_file(file)?;
     }

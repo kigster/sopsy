@@ -42,13 +42,12 @@ pub(super) fn break_glass(ui: &Ui, args: &RecipientBreakGlassArgs) -> Result<()>
 static CEREMONY_CLEANUP: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 /// Install a one-shot SIGINT/SIGTERM/SIGHUP handler that shreds every path
-/// registered in [`CEREMONY_CLEANUP`] and clears a private key off the screen,
-/// then exits. Idempotent: installed at most
+/// registered in [`CEREMONY_CLEANUP`], then exits. Idempotent: installed at most
 /// once per process, so repeated ceremonies (e.g. in tests) reuse the handler.
 ///
 /// `ctrlc` runs the handler on its own thread rather than in raw async-signal
 /// context, so file I/O and locking here are safe.
-pub(super) fn arm_signal_cleanup() {
+fn arm_signal_cleanup() {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {
         // Best-effort: if a handler is somehow already installed, the
@@ -59,7 +58,6 @@ pub(super) fn arm_signal_cleanup() {
                     let _ = std::fs::remove_file(path);
                 }
             }
-            crate::ui::secret_screen::hide();
             // 128 + SIGINT(2): conventional "terminated by Ctrl-C" exit status.
             std::process::exit(130);
         });

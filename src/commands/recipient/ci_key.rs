@@ -5,7 +5,6 @@
 //! Only then is its public half registered: a key that was not stored must
 //! never become a recipient.
 
-use super::ceremony::arm_signal_cleanup;
 use super::key_pipe;
 use super::portable_key::{
     NotRegistered, PortableKeyKind, PortableKeyType, Registration, generate,
@@ -29,7 +28,7 @@ impl<'a> Handover<'a> {
     fn choose(ui: &Ui, pipe_to: Option<&'a str>) -> Result<Self> {
         match pipe_to {
             Some(command) => Ok(Self::Pipe(command)),
-            None if ui.is_interactive() => Ok(Self::Screen),
+            None if ui.can_show_a_secret() => Ok(Self::Screen),
             None => Err(Error::NonInteractive {
                 prompt: "show the private CI key once".into(),
                 flag: "--pipe-to '<command>' (for example --pipe-to 'gh secret set SOPS_AGE_KEY')"
@@ -47,7 +46,6 @@ impl<'a> Handover<'a> {
                 ui.success("the --pipe-to command took the private key");
             }
             Self::Screen => {
-                arm_signal_cleanup();
                 show(ui, secret_key)?;
                 ui.success("cleared the private key from the screen");
                 ui.warn(
@@ -61,7 +59,7 @@ impl<'a> Handover<'a> {
 
 /// Kept short, so that the key and the prompt fit on 24 rows.
 fn show(ui: &Ui, secret_key: &str) -> Result<()> {
-    ui.show_secret_once(
+    ui.show_secret_until_typed(
         secret_key,
         |ui| {
             ui.warn("Store this private key in your CI's secret store. It is shown only once.");
@@ -72,7 +70,8 @@ fn show(ui: &Ui, secret_key: &str) -> Result<()> {
             ui.info("It decrypts every secret in this repository, so paste it nowhere else.");
             ui.info("Ctrl-C discards it and changes nothing.");
         },
-        "Press ENTER once SOPS_AGE_KEY is stored in your CI secrets:",
+        "Type `stored` and press ENTER once SOPS_AGE_KEY is in your CI secrets:",
+        "stored",
     )
 }
 
@@ -87,6 +86,8 @@ pub(super) fn ci(ui: &Ui, args: &RecipientCiArgs) -> Result<()> {
     let handover = Handover::choose(ui, args.pipe_to.as_deref())?;
     let kind = PortableKeyKind::Ci;
     let registration = Registration::prepare(ui, kind, args.name.as_deref(), args.no_updatekeys)?;
+
+    ci_preflight::check(ui, &registration)?;
 
     let public_key = {
         let _no_core_dumps = NoCoreDumps::start();
@@ -113,6 +114,8 @@ pub(super) fn ci(ui: &Ui, args: &RecipientCiArgs) -> Result<()> {
 /// and what to do about it.
 fn stored_but_not_registered(failure: NotRegistered, public_key: &str) -> Error {
     let NotRegistered { error, unchanged } = failure;
+    // A post-quantum key is about 2,000 characters long.
+    let public_key = truncate(public_key, KEY_COL_MAX);
     let state = if unchanged {
         "Every file in the repository is as it was, and the key is not a recipient, so it \
          decrypts nothing. If it replaced a key that worked, CI cannot decrypt until this is done."
@@ -154,7 +157,7 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn at_a_terminal_only_enter_registers_the_key() {
+    fn at_a_terminal_only_the_word_registers_the_key() {
         let tools = FakeTools::new();
         tools.repository_of("age1qmine");
         let args = RecipientCiArgs {
@@ -170,7 +173,14 @@ mod tests {
         assert!(matches!(canceled, Error::Canceled), "{canceled}");
         assert_eq!(members(), before);
 
-        ci(&Ui::scripted(vec![Answer::Enter]), &args).unwrap();
+        ci(
+            &Ui::scripted(vec![
+                Answer::Text(String::new()),
+                Answer::Text("stored".into()),
+            ]),
+            &args,
+        )
+        .unwrap();
         assert!(members().contains("age1qnew"), "{}", members());
         assert!(!members().contains("break_glass: true"), "{}", members());
     }

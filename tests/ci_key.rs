@@ -135,6 +135,77 @@ fn a_failed_rekey_after_storing_says_where_things_stand() {
 }
 
 #[test]
+fn ctrl_c_while_rekeying_puts_the_files_back() {
+    let machine = repository();
+    write_executable(
+        machine.path("cargo/bin/sops"),
+        "#!/bin/sh\ncase \"$*\" in --version*) echo 'sops 3.13.3';;\n\
+         *filestatus*) echo '{\"encrypted\":true}';;\n\
+         *updatekeys*) echo changed >> .env.encrypted; echo rekeying > ../started\n\
+           exec sleep 30;; esac\n",
+    );
+    let before = machine.repository_files();
+    let mut terminal = Terminal::start(machine.at_a_terminal(&STORE));
+    terminal.expect("re-encrypting secrets");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !machine.path("started").exists() {
+        assert!(std::time::Instant::now() < deadline, "{}", terminal.output);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    terminal
+        .send("\x03")
+        .expect("interrupted while re-keying, so the change was rolled back")
+        .expect("already in your CI secret store")
+        .expect("not a recipient, so it decrypts nothing");
+    assert!(!terminal.finish().success());
+    assert_eq!(machine.repository_files(), before, "{}", terminal.output);
+}
+
+/// The new key may replace a secret that works, so what can be known to fail
+/// fails before the command runs.
+#[test]
+fn a_repository_that_cannot_be_rekeyed_is_refused_before_a_key_is_made() {
+    let broken_rules = |machine: &Machine| {
+        std::fs::write(machine.path("repo/.sops.yaml"), "creation_rules: [").unwrap();
+    };
+    let no_age_keys = |machine: &Machine| {
+        let rules = "creation_rules:\n- path_regex: x\n  pgp: ABCD\n";
+        std::fs::write(machine.path("repo/.sops.yaml"), rules).unwrap();
+    };
+    let not_a_recipient = |machine: &Machine| {
+        write_executable(
+            machine.path("cargo/bin/sops"),
+            "#!/bin/sh\ncase \"$*\" in --version*) echo 'sops 3.13.3';;\n\
+             *filestatus*) echo '{\"encrypted\":true}';;\n\
+             *decrypt*) echo 'no identity matched' >&2; exit 1;; esac\n",
+        );
+    };
+    let read_only = |machine: &Machine| {
+        use std::os::unix::fs::PermissionsExt;
+        let file = machine.path("repo/.env.encrypted");
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o400)).unwrap();
+    };
+    type Break<'a> = &'a dyn Fn(&Machine);
+    let cases: [(Break, &str); 4] = [
+        (&broken_rules, ".sops.yaml"),
+        (&no_age_keys, "lists age keys"),
+        (&not_a_recipient, "you cannot decrypt"),
+        (&read_only, "cannot write"),
+    ];
+    for (break_it, problem) in cases {
+        let machine = repository();
+        break_it(&machine);
+        let secrets = machine.path("repo/.env.encrypted");
+        if problem == "cannot write" && std::fs::File::options().write(true).open(secrets).is_ok() {
+            continue; // root may write anything
+        }
+        machine.piped(&STORE).failure().stderr(contains(problem));
+        assert!(!machine.path("stored").exists(), "{problem}");
+        assert!(!machine.log("age-keygen").contains("-pq"), "{problem}");
+    }
+}
+
+#[test]
 fn a_name_in_use_is_refused_before_the_command_runs() {
     let machine = repository();
     machine
@@ -166,7 +237,7 @@ fn showing(machine: &Machine, name: &str) -> Terminal {
     terminal
         .expect("\x1b[?1049h")
         .expect(PRIVATE_KEY)
-        .expect("Press ENTER once");
+        .expect("Type `stored`");
     terminal
 }
 
@@ -177,6 +248,9 @@ fn the_key_is_shown_once_cleared_and_then_registered() {
     assert!(!is_registered(&machine), "registered before it was stored");
     terminal
         .send("\r")
+        // A bare ENTER is not an answer.
+        .expect("Type `stored`")
+        .send("stored\r")
         .expect(CLEARED)
         .expect("scrollback, tmux or a session recording may still hold it")
         .expect("CI recipient `ci` added");
@@ -197,8 +271,8 @@ fn an_interrupted_run_clears_the_screen_and_registers_nothing() {
     };
     let machine = repository();
     let before = machine.repository_files();
-    // Ctrl-C, Ctrl-D and a signal from elsewhere.
-    for keys in [Some("\x03"), Some("\x04"), None] {
+    // Ctrl-C, Ctrl-D, Ctrl-\, Ctrl-Z and a signal from elsewhere.
+    for keys in [Some("\x03"), Some("\x04"), Some("\x1c"), Some("\x1a"), None] {
         let mut terminal = showing(&machine, &name);
         match keys {
             Some(keys) => {
@@ -211,6 +285,56 @@ fn an_interrupted_run_clears_the_screen_and_registers_nothing() {
         assert_eq!(machine.repository_files(), before, "{keys:?}");
     }
     assert!(files_with_the_key(&machine.path("")).is_empty());
+}
+
+/// What was typed while sopsy was still making the key answers nothing.
+#[test]
+fn an_answer_typed_before_the_key_is_shown_does_not_count() {
+    let machine = repository();
+    let slow = "#!/bin/sh\n[ \"$1\" = --version ] || sleep 1\nexec ";
+    let real = machine.path("homebrew/bin/age-keygen");
+    write_executable(
+        machine.path("cargo/bin/age-keygen"),
+        format!("{slow}'{}' \"$@\"\n", real.display()),
+    );
+    let before = machine.repository_files();
+    let mut terminal = Terminal::start(machine.at_a_terminal(&["recipient", "ci"]));
+    terminal
+        .expect("checking that you can decrypt")
+        .send("stored\r")
+        .expect(PRIVATE_KEY)
+        .expect("Type `stored`")
+        // Still waiting: a bare ENTER only brings the question back.
+        .send("\r")
+        .expect("Type `stored`");
+    assert_eq!(machine.repository_files(), before, "{}", terminal.output);
+    terminal.send("\x03").expect(CLEARED);
+    assert!(!terminal.finish().success());
+}
+
+/// A pipe on standard input would answer for the person who must read the key.
+#[test]
+fn a_piped_answer_is_refused_before_a_key_is_made() {
+    let machine = repository();
+    let before = machine.repository_files();
+    let sopsy = machine.at_a_terminal(&[]);
+    let mut shell = std::process::Command::new("/bin/sh");
+    shell
+        .args(["-c", "echo stored | \"$0\" recipient ci"])
+        .arg(sopsy.get_program())
+        .current_dir(sopsy.get_current_dir().unwrap());
+    for (name, value) in sopsy.get_envs() {
+        match value {
+            Some(value) => shell.env(name, value),
+            None => shell.env_remove(name),
+        };
+    }
+    let mut terminal = Terminal::start(shell);
+    terminal.expect("--pipe-to '<command>'");
+    assert!(!terminal.finish().success());
+    assert!(!terminal.output.contains(PRIVATE_KEY));
+    assert_eq!(machine.repository_files(), before);
+    assert!(!machine.log("age-keygen").contains("-pq"));
 }
 
 // ----- With the real sops and age -------------------------------------------

@@ -329,10 +329,12 @@ Give your CI pipeline decryption access: generate a **portable** age key (CI run
 
 The private key is **never written to disk**. There are two ways to store it:
 
-- **`--pipe-to '<command>'`** sends it to the command's standard input, on one line. sopsy runs the command with `sh`, and it works without a terminal too. The key is never in an argument, an environment variable or sopsy's output.
-- **At a terminal, without the flag,** sopsy shows it once, waits for ENTER, then clears it from the screen. Your terminal's scrollback, tmux or a session recording may still hold it, so prefer `--pipe-to`. `SOPSY_ASSUME_YES` does not skip the wait.
+- **`--pipe-to '<command>'`** sends it to the command's standard input, on one line. sopsy runs the command with `sh`, and it works without a terminal too. sopsy never puts the key in an argument, an environment variable or its own output. The command's output is shown as it is, so do not use one that prints what it reads, such as `cat` or `tee`: the key would end up on the screen or in a CI log.
+- **At a terminal, without the flag,** sopsy shows it once, waits until you type `stored`, then clears it from the screen. Ctrl-C, Ctrl-\\ and Ctrl-Z clear it too and end the command. Only `kill -9` leaves it there: run `reset` then. Your terminal's scrollback, tmux or a session recording may still hold it, so prefer `--pipe-to`. `SOPSY_ASSUME_YES` does not skip the wait.
 
-Without a terminal and without `--pipe-to`, the command refuses before it makes a key.
+Without `--pipe-to`, both input and output must be a terminal. Otherwise the command refuses before it makes a key.
+
+The new key may replace a CI secret that works, so sopsy first checks that `.sops.yaml` has a rule for age keys, that it can write every file, and that you can decrypt one of the encrypted files. That may cost one more touch or PIN.
 
 | Argument / Flag         | Description                                                                  |
 | ----------------------- | ---------------------------------------------------------------------------- |
@@ -349,7 +351,7 @@ sopsy recipient ci                                          # any CI: copy it of
 The recipient is registered only after the key was stored:
 
 - **The command fails, or ends without reading the key:** nothing is registered and no file changes. In a pipeline such as `a | b`, only the exit status of the last command counts.
-- **Re-keying fails after the key was stored:** sopsy puts the repository files back and says so. The stored key then decrypts nothing. Fix the cause and run the command again: it makes a new key, which must replace the stored one.
+- **Re-keying fails, or you press Ctrl-C, after the key was stored:** sopsy puts the repository files back and says so. The stored key then decrypts nothing. Fix the cause and run the command again: it makes a new key, which must replace the stored one.
 
 A workflow can then decrypt with nothing but `sops` installed - no `age`, no `age-plugin-se`, and it works on Linux runners:
 

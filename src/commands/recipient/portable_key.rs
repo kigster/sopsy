@@ -68,11 +68,11 @@ pub(super) fn generate(
 /// A recipient that can be added, checked before its key is made.
 pub(super) struct Registration {
     kind: PortableKeyKind,
-    repo: PathBuf,
-    config: Config,
-    sops_config: PathBuf,
+    pub(super) repo: PathBuf,
+    pub(super) config: Config,
+    pub(super) sops_config: PathBuf,
     name: String,
-    no_updatekeys: bool,
+    pub(super) no_updatekeys: bool,
 }
 
 /// Why a recipient was not added, and what that left behind.
@@ -121,12 +121,13 @@ impl Registration {
     }
 
     /// Record `public_key` in both configuration files and re-key every secret.
-    /// Any failure puts back what was changed.
+    /// Any failure puts back what was changed, and so does Ctrl-C.
     pub(super) fn complete(
         mut self,
         ui: &Ui,
         public_key: &str,
     ) -> std::result::Result<(), NotRegistered> {
+        let _held = Interrupts::hold();
         let label = self.kind.label();
         let snapshot = ConfigSnapshot::capture(&self.repo, &self.sops_config).map_err(|error| {
             NotRegistered {
@@ -135,7 +136,15 @@ impl Registration {
             }
         })?;
         let rekeyed = self.record(ui, public_key).and_then(|()| {
-            run_updatekeys(ui, &self.repo, self.no_updatekeys, Fallback::Warn).map_err(rewrap_error)
+            run_updatekeys(ui, &self.repo, self.no_updatekeys, Fallback::Warn).map_err(|err| {
+                if Interrupts::seen() {
+                    Error::Validation(
+                        "interrupted while re-keying, so the change was rolled back".into(),
+                    )
+                } else {
+                    rewrap_error(err)
+                }
+            })
         });
         if let Err(cause) = rekeyed {
             let undone = snapshot.undo(ui, cause, &format!("the {label} recipient was not added"));

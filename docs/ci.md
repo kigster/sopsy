@@ -44,14 +44,14 @@ One-time setup, performed by **any active member** (someone who can already decr
 sopsy recipient ci --pipe-to 'gh secret set SOPS_AGE_KEY'
 
 #    Without a command for your CI's secret store, run `sopsy recipient ci` at
-#    a terminal: it shows the key once for you to copy, and clears it on ENTER.
+#    a terminal: it shows the key once for you to copy, and clears it when you type `stored`.
 #    (GitHub UI: Settings → Secrets and variables → Actions → New repository secret)
 
 #    The public half needs no secret: it is committed to .sopsy.yml/.sops.yaml
 #    as the recipient.
 
 # 2. Commit the registration and the re-wrapped secrets.
-git add .sopsy.yml .sopsy.sha .sops.yaml *.encrypted
+git add .sopsy.yml .sopsy.sha .sops.yaml '*.encrypted'
 git commit -m "Add CI recipient"
 ```
 
