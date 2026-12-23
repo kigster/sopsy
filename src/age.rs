@@ -249,6 +249,7 @@ fn extract_public_key(line: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::EnvGuard;
 
     #[test]
     fn parses_identity_file_and_public_key() {
@@ -287,40 +288,23 @@ mod tests {
     }
 
     /// Write an executable fake `age-keygen` to `dir` and point the override at it.
-    ///
-    /// # Safety
-    /// Callers must be serialized (`#[serial]`) — the env var is process-wide.
-    fn install_fake_keygen(dir: &std::path::Path, body: &str) {
+    fn install_fake_keygen(dir: &std::path::Path, body: &str) -> EnvGuard {
         let script = crate::test_support::write_sh_script(dir, "fake-age-keygen", body);
-        // SAFETY: serialized via `#[serial]`.
-        unsafe {
-            std::env::set_var(KEYGEN_BIN_ENV, &script);
-        }
-    }
-
-    fn clear_fake_keygen() {
-        // SAFETY: serialized via `#[serial]`.
-        unsafe {
-            std::env::remove_var(KEYGEN_BIN_ENV);
-        }
+        EnvGuard::new().set(KEYGEN_BIN_ENV, script)
     }
 
     #[test]
     #[serial_test::serial]
     fn ensure_available_errs_when_binary_missing() {
-        // SAFETY: serialized via `#[serial]`.
-        unsafe {
-            std::env::set_var(KEYGEN_BIN_ENV, "/nonexistent/age-keygen-xyz");
-        }
+        let _env = EnvGuard::new().set(KEYGEN_BIN_ENV, "/nonexistent/age-keygen-xyz");
         assert!(matches!(ensure_available(), Err(Error::ToolNotFound(_))));
-        clear_fake_keygen();
     }
 
     #[test]
     #[serial_test::serial]
     fn generate_keypair_parses_fake_success() {
         let dir = assert_fs::TempDir::new().unwrap();
-        install_fake_keygen(
+        let _env = install_fake_keygen(
             dir.path(),
             "cat <<'EOF'\n\
              # created: 2026-06-27T00:00:00Z\n\
@@ -331,7 +315,6 @@ mod tests {
         let pair = generate_keypair().unwrap();
         assert!(pair.public_key.starts_with("age1"));
         assert!(pair.identity.contains("AGE-SECRET-KEY-1"));
-        clear_fake_keygen();
     }
 
     /// The `age-keygen` versions the fakes behave like.
@@ -351,7 +334,7 @@ mod tests {
 
     /// Install a fake `age-keygen` behaving like `age`, logging its
     /// arguments to `keygen.log`.
-    fn install_age(dir: &std::path::Path, age: FakeAge) {
+    fn install_age(dir: &std::path::Path, age: FakeAge) -> EnvGuard {
         const PQ: &str =
             "echo '# public key: age1pq1hybridqqqq'; echo 'AGE-SECRET-KEY-PQ-1HYBRID'; exit 0";
         const CLASSIC: &str =
@@ -376,7 +359,7 @@ mod tests {
                  esac\n",
                 log = dir.join("keygen.log").display()
             ),
-        );
+        )
     }
 
     fn keygen_calls(dir: &std::path::Path) -> Vec<String> {
@@ -394,10 +377,9 @@ mod tests {
         sops_reads_post_quantum: bool,
     ) -> (Result<AgeKeypair>, Vec<String>) {
         let dir = assert_fs::TempDir::new().unwrap();
-        install_age(dir.path(), age);
+        let _env = install_age(dir.path(), age);
         let result = generate_keypair_for(key_type, sops_reads_post_quantum);
         let calls = keygen_calls(dir.path());
-        clear_fake_keygen();
         (result, calls)
     }
 
@@ -540,11 +522,10 @@ mod tests {
     #[serial_test::serial]
     fn generate_keypair_maps_nonzero_exit_to_process_failed() {
         let dir = assert_fs::TempDir::new().unwrap();
-        install_fake_keygen(dir.path(), "echo 'boom' >&2\nexit 1\n");
+        let _env = install_fake_keygen(dir.path(), "echo 'boom' >&2\nexit 1\n");
         assert!(matches!(
             generate_keypair(),
             Err(Error::ProcessFailed { .. })
         ));
-        clear_fake_keygen();
     }
 }

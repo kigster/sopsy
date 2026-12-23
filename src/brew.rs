@@ -159,10 +159,11 @@ fn finished(status: std::process::ExitStatus, message: &str) -> Result<()> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::test_support::EnvGuard;
 
     /// Point [`BREW_BIN_ENV`] at a fake `brew` whose prefix is `prefix`, which
     /// lists `sops` when `lists_sops`, and logs its arguments to `brew.log`.
-    fn fake_brew(dir: &Path, prefix: &Path, lists_sops: bool, upgrade_exit: i32) {
+    fn fake_brew(dir: &Path, prefix: &Path, lists_sops: bool, upgrade_exit: i32) -> EnvGuard {
         let script = crate::test_support::write_sh_script(
             dir,
             "brew",
@@ -182,13 +183,7 @@ mod tests {
                 },
             ),
         );
-        // SAFETY: serialized via `#[serial]`.
-        unsafe { std::env::set_var(BREW_BIN_ENV, script) };
-    }
-
-    fn clear() {
-        // SAFETY: serialized via `#[serial]`.
-        unsafe { std::env::remove_var(BREW_BIN_ENV) };
+        EnvGuard::new().set(BREW_BIN_ENV, script)
     }
 
     #[test]
@@ -202,7 +197,7 @@ mod tests {
         let elsewhere = dir.path().join("sops");
         std::fs::write(&elsewhere, "").unwrap();
 
-        fake_brew(dir.path(), &prefix, true, 0);
+        let _env = fake_brew(dir.path(), &prefix, true, 0);
         assert!(manages("sops", &sops).unwrap());
         assert!(
             !manages("sops", &elsewhere).unwrap(),
@@ -211,9 +206,8 @@ mod tests {
         let log = std::fs::read_to_string(dir.path().join("brew.log")).unwrap();
         assert!(log.contains("--prefix sops"), "the formula's prefix: {log}");
 
-        fake_brew(dir.path(), &prefix, false, 0);
+        let _env = fake_brew(dir.path(), &prefix, false, 0);
         assert!(!manages("sops", &sops).unwrap(), "not installed with brew");
-        clear();
     }
 
     #[test]
@@ -225,14 +219,11 @@ mod tests {
             ("exit 1", dir.path().to_path_buf()),
         ] {
             let script = crate::test_support::write_sh_script(dir.path(), "brew", body);
-            // SAFETY: serialized via `#[serial]`.
-            unsafe { std::env::set_var(BREW_BIN_ENV, script) };
+            let _env = EnvGuard::new().set(BREW_BIN_ENV, script);
             assert_eq!(bin_directory(), Some(expected), "{body}");
         }
-        // SAFETY: serialized via `#[serial]`.
-        unsafe { std::env::set_var(BREW_BIN_ENV, "/nonexistent/sopsy-test-brew") };
+        let _env = EnvGuard::new().set(BREW_BIN_ENV, "/nonexistent/sopsy-test-brew");
         assert_eq!(bin_directory(), None);
-        clear();
     }
 
     #[test]
@@ -245,11 +236,9 @@ mod tests {
             ("exit 1", None),
         ] {
             let script = crate::test_support::write_sh_script(dir.path(), "brew", listing);
-            // SAFETY: serialized via `#[serial]`.
-            unsafe { std::env::set_var(BREW_BIN_ENV, script) };
+            let _env = EnvGuard::new().set(BREW_BIN_ENV, script);
             assert_eq!(installed_version("age").unwrap(), expected, "{listing}");
         }
-        clear();
     }
 
     #[test]
@@ -261,37 +250,32 @@ mod tests {
             "brew",
             "case \"$1\" in\n list) echo 'sops 3.11.0';;\n --prefix) echo 'brew broke' >&2; exit 1;;\n esac\n",
         );
-        // SAFETY: serialized via `#[serial]`.
-        unsafe { std::env::set_var(BREW_BIN_ENV, script) };
+        let _env = EnvGuard::new().set(BREW_BIN_ENV, script);
         let err = manages("sops", Path::new("/opt/homebrew/bin/sops")).unwrap_err();
         assert!(err.to_string().contains("brew broke"), "{err}");
-        clear();
     }
 
     #[test]
     #[serial_test::serial]
     fn nothing_is_managed_without_brew() {
-        // SAFETY: serialized via `#[serial]`.
-        unsafe { std::env::set_var(BREW_BIN_ENV, "/nonexistent/sopsy-test-brew") };
+        let _env = EnvGuard::new().set(BREW_BIN_ENV, "/nonexistent/sopsy-test-brew");
         assert!(!is_available());
         assert!(!manages("sops", Path::new("/opt/homebrew/bin/sops")).unwrap());
-        clear();
     }
 
     #[test]
     #[serial_test::serial]
     fn upgrade_runs_brew_upgrade_and_reports_failure() {
         let dir = assert_fs::TempDir::new().unwrap();
-        fake_brew(dir.path(), dir.path(), true, 0);
+        let _env = fake_brew(dir.path(), dir.path(), true, 0);
         upgrade("sops").unwrap();
         let log = std::fs::read_to_string(dir.path().join("brew.log")).unwrap();
         assert!(log.contains("upgrade sops"), "{log}");
 
-        fake_brew(dir.path(), dir.path(), true, 3);
+        let _env = fake_brew(dir.path(), dir.path(), true, 3);
         assert!(matches!(
             upgrade("sops"),
             Err(Error::ProcessFailed { code: 3, .. })
         ));
-        clear();
     }
 }
