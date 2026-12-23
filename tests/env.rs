@@ -127,7 +127,7 @@ fn run_never_starts_a_program_from_the_current_directory() {
     let dir = fixture();
     let planted = dir.path().join("planted-tool");
     support::write_executable(&planted, "#!/bin/sh\ntouch ran\n");
-    let path = format!(".::{}", std::env::var("PATH").unwrap());
+    let path = format!(".::{}", support::private_home::search_path());
     sopsy(dir.path())
         .env("PATH", path)
         .args(["run", "--", "planted-tool"])

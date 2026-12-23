@@ -126,7 +126,7 @@ impl Sandbox {
         format!(
             "{}:{}",
             helpers.display(),
-            std::env::var("PATH").unwrap_or_default()
+            support::private_home::search_path()
         )
     }
 

@@ -530,7 +530,7 @@ fn the_enclave_plugin_on_a_linux_path_is_not_an_enclave() {
     let bin = sb.path().join("plugin-bin");
     std::fs::create_dir(&bin).unwrap();
     write_script(&bin.join("age-plugin-se"), "exit 1\n");
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let path = format!("{}:{}", bin.display(), support::private_home::search_path());
 
     sb.sopsy()
         .env_remove("SOPSY_AGE_PLUGIN_SE_BIN")
