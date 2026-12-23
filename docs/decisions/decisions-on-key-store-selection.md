@@ -35,7 +35,7 @@ Decided 2026-12-23, issue #109. The owner's rule: "The only plaintext keys ever 
 - **Nobody is locked out.** A secret an older sopsy left in `keys.txt` keeps decrypting. `sopsy doctor` warns about it by path and line, never printing it.
 - **`.sopsy.yml` files that name `file` keep loading**, with a warning from the commands that manage members and from `doctor`:
   - In a list with other stores, `file` is ignored. The others are neither widened nor narrowed.
-  - A list of only `file` allows no store. It is not an empty list, which would mean no restriction: join, add, approve, keygen and rotate refuse until the owner names another store. Decrypting, editing and break-glass keys are unaffected.
+  - A list of only `file` allows no store. It is not an empty list, which would mean no restriction: join, add, approve, keygen and rotate refuse until the owner replaces it with other stores. The advice is never to take `file` out and leave the list empty. `doctor` warns about an empty list. Decrypting, editing and break-glass keys are unaffected.
   - A member's `store: file` is kept as recorded, so it stays visible who has a plaintext key.
   - A pending request with `store: file` is not approved. It grants nothing yet, so the member joins again.
 - **Migration is `sopsy recipient rotate`**, not a new command. It never edits or deletes the old secret, because other repositories and unmerged branches may need it. It says where the secret is and when removing it is safe.

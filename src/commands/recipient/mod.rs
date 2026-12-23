@@ -146,7 +146,11 @@ fn add(ui: &Ui, args: &RecipientAddArgs) -> Result<()> {
 
     let repo = current_repo_root()?;
     let mut config = load_config(&repo)?;
-    file_key::warn_about_config(ui, &config);
+    if args.break_glass {
+        file_key::warn_about_config(ui, &config);
+    } else {
+        file_key::warn_before_policy_check(ui, &config);
+    }
     let sops_config = sops_config_path(&repo)?;
 
     // Resolve the name and public key from flags, or prompt interactively.
@@ -566,7 +570,7 @@ fn keygen(ui: &Ui, args: &RecipientKeygenArgs) -> Result<()> {
         .transpose()?
         .flatten()
         .map(|config| {
-            file_key::warn_about_config(ui, &config);
+            file_key::warn_before_policy_check(ui, &config);
             config.allowed_stores()
         })
         .transpose()?

@@ -73,7 +73,7 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 >
 > - **The plaintext `file` key store is removed.** sopsy no longer writes a member's private key to disk: `--store file`, `file` in `--allow-stores` and `file` in `SOPSY_PRIVATE_KEY_STORE_PRIORITY` are errors that name the other stores, and the `software` group means `keychain` only.
 >   - **A key already in your `keys.txt` still decrypts.** `sopsy doctor` points it out. Move off it with `sopsy recipient rotate`, then remove the old line yourself: see [Moving off the `file` store](docs/key-stores.md#moving-off-the-file-store).
->   - **A `.sopsy.yml` that names `file` still loads, with a warning.** In a list with other stores, `file` is ignored and the others keep their meaning. A list of only `file` admits no new member key until you name another store in `key_policy.allowed`. A pending request with a `file` key cannot be approved: the member joins again.
+>   - **A `.sopsy.yml` that names `file` still loads, with a warning.** In a list with other stores, `file` is ignored and the others keep their meaning. A list of only `file` admits no new member key until you replace it with other stores in `key_policy.allowed`. Do not leave the list empty: that allows every store. A pending request with a `file` key cannot be approved: the member joins again.
 >   - **A machine with no Secure Enclave, YubiKey or keyring** (headless Linux) has no store for a member key, and sopsy says so before making one.
 >
 > **Breaking changes between 2.2.0 → 2.3.0**

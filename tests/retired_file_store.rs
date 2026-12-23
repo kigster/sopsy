@@ -55,7 +55,7 @@ fn repository_with_a_file_key(key_type: KeyType, policy: &[&str]) -> (Sandbox, A
 fn edit_config(sandbox: &Sandbox, edit: impl FnOnce(String) -> String) {
     let edited = edit(sandbox.read(".sopsy.yml"));
     std::fs::write(sandbox.path().join(".sopsy.yml"), edited).unwrap();
-    std::fs::remove_file(sandbox.path().join(".sopsy.sha")).unwrap();
+    let _ = std::fs::remove_file(sandbox.path().join(".sopsy.sha"));
 }
 
 #[test]
@@ -162,6 +162,65 @@ fn a_policy_that_lists_file_keeps_exactly_its_other_stores() {
         .stdout(predicate::str::contains(
             "key_policy.allowed in .sopsy.yml lists `file`",
         ));
+}
+
+/// Taking `file` out of a list of only `file` leaves an empty list, which means
+/// no restriction: that advice must never appear, and the right one only once.
+#[test]
+fn a_policy_of_only_file_is_never_told_to_empty_the_list() {
+    let advice = |args: &[&str], checksum: Option<&str>| {
+        let (sandbox, _) = repository_with_a_file_key(KeyType::Classic, &["file"]);
+        if let Some(checksum) = checksum {
+            std::fs::write(sandbox.path().join(".sopsy.sha"), checksum).unwrap();
+        }
+        let output = sandbox.sopsy().args(args).output().unwrap();
+        String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned()
+    };
+    for (args, checksum) in [
+        (&["recipient", "list"][..], None),
+        (&["recipient", "remove", "ada"], None),
+        (&["recipient", "add", "grace", "-p", "age1se1qg"], None),
+        (
+            &["recipient", "add", "v", "-p", "age1qv", "--break-glass"],
+            None,
+        ),
+        (&["recipient", "keygen"], None),
+        (&["recipient", "rotate", "ada", "--skip-owner-check"], None),
+        (&["join", "grace", "-s", "keychain"], None),
+        (&["doctor"], None),
+        // `doctor` right after a hand edit, before it accepts the edit.
+        (&["doctor"], Some("stale\n")),
+    ] {
+        let printed = advice(args, checksum);
+        assert!(
+            !printed.contains("Take it out of the list"),
+            "{args:?}: {printed}"
+        );
+        for once in ["allows only `file`", "Do not leave the list empty"] {
+            assert_eq!(printed.matches(once).count(), 1, "{args:?}: {printed}");
+        }
+    }
+}
+
+/// Someone may already have emptied the list, which lifts the restriction.
+#[test]
+fn doctor_warns_about_an_empty_policy_list() {
+    for (policy, warned) in [
+        ("key_policy:\n  allowed: []\n", true),
+        ("key_policy:\n  allowed:\n", true),
+        ("key_policy:\n  allowed: [keychain]\n", false),
+        ("", false),
+    ] {
+        let (sandbox, _) = repository_with_a_file_key(KeyType::Classic, &[]);
+        edit_config(&sandbox, |config| config + policy);
+        let warning = predicate::str::contains("is empty, which allows every key store");
+        sandbox
+            .sopsy()
+            .arg("doctor")
+            .assert()
+            .success()
+            .stdout(predicate::function(|out: &str| warning.eval(out) == warned));
+    }
 }
 
 /// Nothing is left of a list of only `file`: that must not read as an empty
@@ -425,18 +484,20 @@ fn a_session_without_a_keyring_is_told_why_before_a_key_is_made() {
     let sandbox = Sandbox::new();
     let bin = sandbox.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     write_script(
         &bin.join("secret-tool"),
-        "echo 'secret-tool: The name org.freedesktop.secrets was not provided' >&2; exit 1\n",
+        &format!(
+            "echo call >> '{}'\n\
+             echo 'secret-tool: The name org.freedesktop.secrets was not provided' >&2; exit 1\n",
+            sandbox.path().join("probes.log").display()
+        ),
     );
     sandbox
         .sopsy()
         .env_remove("SOPSY_KEYCHAIN_BIN")
         .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
-        .env(
-            "PATH",
-            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
-        )
+        .env("PATH", &path)
         .args(["init", "-A", "any", "--no-emergency-keys", "--skip-deps"])
         .assert()
         .failure()
@@ -444,4 +505,16 @@ fn a_session_without_a_keyring_is_told_why_before_a_key_is_made() {
             "keychain: the Secret Service does not answer",
         ))
         .stderr(predicate::str::contains("No key was made"));
+
+    // `doctor` asks about the keychain twice and probes it once.
+    std::fs::remove_file(sandbox.path().join("probes.log")).unwrap();
+    sandbox
+        .sopsy()
+        .env_remove("SOPSY_KEYCHAIN_BIN")
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+        .env("PATH", &path)
+        .arg("doctor")
+        .assert()
+        .success();
+    assert_eq!(sandbox.read("probes.log"), "call\n");
 }

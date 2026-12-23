@@ -44,7 +44,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
 
     let repo = current_repo_root()?;
     let mut config = load_config(&repo)?;
-    file_key::warn_about_config(ui, &config);
+    file_key::warn_before_policy_check(ui, &config);
     let sops_config = sops_config_path(&repo)?;
     let ttl = config.resolved_request_ttl();
     if !args.no_updatekeys {

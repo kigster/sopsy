@@ -20,7 +20,7 @@ The tier rule keeps a committed list from steering members onto a weaker key: `-
 
 - **Secure Enclave:** skipped on Linux, even with `age-plugin-se` installed: there the plugin only encrypts to a teammate's Enclave key. On a Mac with the plugin it is used. On an Apple Silicon Mac without it, sopsy stops and tells you to install it (`sopsy deps`) rather than quietly falling back to a weaker store. Homebrew cannot install it on Intel Macs or before macOS 26, so without it those Macs skip the Enclave; a plugin you [install by hand](https://github.com/remko/age-plugin-se#installation) works.
 - **YubiKey:** skipped unless a PIV-capable YubiKey is plugged in. With one plugged in but no `age-plugin-yubikey`, it is skipped if a store earlier in the list already works, and sopsy stops otherwise.
-- **Keychain:** skipped on Linux without a D-Bus session, or when no keyring answers on it.
+- **Keychain:** skipped on Linux without a D-Bus session, or when no keyring answers on it within 5 seconds.
 - In an interactive run with several usable stores, sopsy asks, listing them in this order.
 - When no store works, sopsy stops before making a key and gives each store's reason: see [Machines with no key store](#machines-with-no-key-store).
 
@@ -270,12 +270,12 @@ sopsy recipient rotate                # the best store this machine has; or -s k
 git add -A && git commit -m "Rotate sopsy key for Alex" && git push   # then merge the pull request
 ```
 
-If the repository allows only `file`, an owner first lists other stores in `key_policy.allowed` in `.sopsy.yml` and runs `sopsy doctor` to accept the edit.
+If the repository allows only `file`, an owner first replaces it in `key_policy.allowed` in `.sopsy.yml` with the stores members may use, and runs `sopsy doctor` to accept the edit. Do not just take `file` out: an empty list allows every store, and `sopsy doctor` warns about one.
 
 `rotate` leaves the old key in `keys.txt` and tells you which line it is on. Remove that line yourself once **all** of these are true:
 
 1. The rotation is merged, and every branch and clone you use has it. Until then, their files open only with the old key.
-2. `sopsy decrypt` works with the old line commented out (put a `#` in front of it).
+2. `sopsy decrypt` works without the old key. Put a `#` in front of its line, or, when it is the only key in the file, move `keys.txt` aside: sops older than 3.11 refuses a keys file with no key in it.
 3. No other repository lists the old public key. `keys.txt` serves every repository on your machine: rotate in each one first.
 
 Then delete the line, or the whole file when only comments are left in it.

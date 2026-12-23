@@ -1,14 +1,26 @@
 //! What sopsy says about the removed `file` key store: a config that still
 //! names it, and secrets it left in the keys file. Nothing here changes either.
 
-use crate::config::{CONFIG_FILE_NAME, Config};
+use crate::config::{CONFIG_FILE_NAME, Config, only_file_allowed_message};
 use crate::hardware::retired;
 use crate::keystore::{self, PlaintextKey};
 use crate::ui::Ui;
 
 /// Warn when `config` still names the `file` store, in its policy or on a member.
+///
+/// For a command that goes on to ask for [`Config::allowed_stores`], use
+/// [`warn_before_policy_check`].
 pub(crate) fn warn_about_config(ui: &Ui, config: &Config) {
-    if config.allows_file_store() {
+    if config.allows_only_file_store() {
+        ui.warn(format!("{}.", only_file_allowed_message()));
+    }
+    warn_before_policy_check(ui, config);
+}
+
+/// [`warn_about_config`] without a policy of only `file`: the command is about
+/// to fail on it, with the same text.
+pub(crate) fn warn_before_policy_check(ui: &Ui, config: &Config) {
+    if config.allows_file_store() && !config.allows_only_file_store() {
         ui.warn(format!(
             "key_policy.allowed in {CONFIG_FILE_NAME} lists `{}`, a key store sopsy removed. It is \
              ignored; the other stores listed keep their meaning. Take it out of the list, then \
@@ -89,7 +101,8 @@ pub(crate) fn explain_leftover_key(ui: &Ui, old_public_key: &str) {
     ));
     for condition in [
         "  1. this rotation is merged, and every branch and clone you use has it;",
-        "  2. `sopsy decrypt` works here with that line commented out (put a # in front of it);",
+        "  2. `sopsy decrypt` works here without it: put a # in front of the line or, when it is \
+         the only key in the file, move the file aside;",
         "  3. no other repository lists the old public key: rotate there first.",
     ] {
         ui.warn(condition);

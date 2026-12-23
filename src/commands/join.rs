@@ -32,7 +32,7 @@ pub fn run(ui: &Ui, args: &JoinArgs) -> Result<()> {
     }
 
     let (config_path, mut config) = load_target(args)?;
-    file_key::warn_about_config(ui, &config);
+    file_key::warn_before_policy_check(ui, &config);
 
     // Refuse to clobber an existing entry.
     if let Some(existing) = config.recipient(&name) {

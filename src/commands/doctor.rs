@@ -267,11 +267,14 @@ fn store_checks(ui: &Ui) {
     // Inside a sopsy repository, its allow list shapes (and filters) `auto`.
     // A config that fails to load is reported by the repository checks; an
     // invalid `key_policy` is reported here, where it changes the outcome.
-    let allowed = match crate::commands::recipient::current_repo_root()
+    let config = crate::commands::recipient::current_repo_root()
         .ok()
-        .and_then(|repo| Config::load_from_dir(&repo).ok())
-        .map(|config| config.allowed_stores())
-    {
+        .and_then(|repo| Config::load_from_dir(&repo).ok());
+    if config.as_ref().is_some_and(Config::allows_only_file_store) {
+        ui.failure("auto: the repository allows no store sopsy has; see its key policy below");
+        return;
+    }
+    let allowed = match config.map(|config| config.allowed_stores()) {
         Some(Ok(allowed)) => allowed,
         Some(Err(err)) => {
             ui.failure(format!("key policy: {err}"));
@@ -360,6 +363,7 @@ fn repo_checks(ui: &Ui) {
                 ui.success(format!("{CONFIG_FILE_NAME} present and parses"));
                 checksum_check(ui, &sopsy_yml, &config, &raw);
                 file_key::warn_about_config(ui, &config);
+                empty_policy_check(ui, &config);
                 recipient_checks(ui, &config);
             }
             Err(err) => {
@@ -370,6 +374,17 @@ fn repo_checks(ui: &Ui) {
         }
     } else {
         ui.warn(format!("{CONFIG_FILE_NAME} missing (run `sopsy init`)"));
+    }
+}
+
+/// Warn about a `key_policy` with an empty list. sopsy never writes one: it
+/// leaves `key_policy` out of an unrestricted repository.
+fn empty_policy_check(ui: &Ui, config: &Config) {
+    if config.has_empty_key_policy() {
+        ui.warn(format!(
+            "key_policy.allowed in {CONFIG_FILE_NAME} is empty, which allows every key store. List \
+             the stores members may use, or remove key_policy if every store is meant."
+        ));
     }
 }
 

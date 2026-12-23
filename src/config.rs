@@ -282,6 +282,19 @@ pub fn encrypted_glob_problem(pattern: &str) -> Option<&'static str> {
     None
 }
 
+/// What a policy of only the removed `file` store means and how to repair it.
+/// An owner must not just take `file` out: an empty list allows every store.
+pub(crate) fn only_file_allowed_message() -> String {
+    format!(
+        "key_policy.allowed in {CONFIG_FILE_NAME} allows only `{}`, a key store sopsy removed, so \
+         no member key can be made or added here. Existing keys still decrypt. Replace it with \
+         the stores members may use ({}), then run `sopsy doctor` to accept the edit. Do not \
+         leave the list empty: that allows every key store",
+        retired::FILE,
+        hardware::names(&Store::ALL)
+    )
+}
+
 impl Config {
     /// Refuse any of `encrypted_globs` that could select a file outside the
     /// repository (see [`encrypted_glob_problem`]).
@@ -325,19 +338,10 @@ impl Config {
         let Some(policy) = self.key_policy.as_ref().filter(|p| !p.allowed.is_empty()) else {
             return Ok(None);
         };
-        let (file, usable): (Vec<String>, Vec<String>) =
-            hardware::normalize_selectors(&policy.allowed)
-                .into_iter()
-                .partition(|name| retired::is_file(name));
-        if usable.is_empty() && !file.is_empty() {
-            return Err(Error::Validation(format!(
-                "{CONFIG_FILE_NAME} key_policy allows only `{}`, a key store sopsy removed, so no \
-                 member key can be made or added here. Existing keys still decrypt. List the \
-                 stores members may use in key_policy.allowed ({}), then run `sopsy doctor` to \
-                 accept the edit",
-                retired::FILE,
-                hardware::names(&Store::ALL)
-            )));
+        let mut usable = hardware::normalize_selectors(&policy.allowed);
+        usable.retain(|name| !retired::is_file(name));
+        if usable.is_empty() && self.allows_file_store() {
+            return Err(Error::Validation(only_file_allowed_message()));
         }
         hardware::expand_selectors(&usable)
             .map(Some)
@@ -351,6 +355,25 @@ impl Config {
                 .iter()
                 .any(|name| retired::is_file(name))
         })
+    }
+
+    /// Whether `key_policy.allowed` lists the removed `file` store and nothing
+    /// else, so that no store is left.
+    pub fn allows_only_file_store(&self) -> bool {
+        self.allows_file_store()
+            && self.key_policy.as_ref().is_some_and(|policy| {
+                hardware::normalize_selectors(&policy.allowed)
+                    .iter()
+                    .all(|name| retired::is_file(name))
+            })
+    }
+
+    /// Whether a `key_policy` is there but its list is empty. It allows every
+    /// store, which is rarely what whoever emptied it meant.
+    pub fn has_empty_key_policy(&self) -> bool {
+        self.key_policy
+            .as_ref()
+            .is_some_and(|policy| policy.allowed.is_empty())
     }
 
     /// Look up a recipient by name.
@@ -694,7 +717,8 @@ mod tests {
         let (allowed, lists_file) = stores(&["software"]);
         assert_eq!(allowed.unwrap().unwrap(), [Store::Keychain]);
         assert!(!lists_file);
-        assert!(stores(&["file"]).0.is_err());
+        let only_file = stores(&["file"]).0.unwrap_err().to_string();
+        assert!(only_file.contains("Do not leave the list empty"));
         // As before: an empty list is no restriction, a blank entry an error.
         assert_eq!(stores(&[]).0.unwrap(), None);
         assert!(stores(&[" "]).0.is_err());
