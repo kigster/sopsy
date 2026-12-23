@@ -15,6 +15,7 @@
 //! - `fs_guard` — the real-files-only rule: refuse a symlink, never follow it.
 //! - [`commands`] — one module per subcommand.
 //! - [`sops`], [`hardware`], [`age`], [`git`], [`brew`] — helpers wrapping external tools.
+//! - `platform` — the operating system, architecture and macOS release.
 //! - `preflight` — the startup check that sops reads post-quantum keys.
 
 pub mod age;
@@ -30,6 +31,7 @@ pub mod git;
 pub mod hardware;
 pub mod help;
 pub mod keystore;
+pub(crate) mod platform;
 pub(crate) mod preflight;
 pub mod sops;
 #[cfg(test)]

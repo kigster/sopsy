@@ -503,6 +503,7 @@ pub(crate) fn passthrough(tool: &str, bin: std::ffi::OsString, args: &[String]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::Platform;
 
     #[test]
     fn priority_follows_the_repository_allow_list_order() {
@@ -643,6 +644,46 @@ mod tests {
             ready_except(&[], &[Store::Enclave]),
         );
         assert_eq!(got.unwrap(), [Store::YubiKey, Store::Keychain, Store::File]);
+    }
+
+    /// `auto` with no YubiKey, a software store ready, and the Enclave probed on
+    /// `platform`.
+    fn auto_on(platform: Platform, has_plugin: bool) -> Result<Vec<Store>> {
+        candidates(None, None, &Store::ALL, |store| match store {
+            Store::Enclave => enclave::probe_on(&platform, has_plugin, false),
+            Store::YubiKey => Availability::Unavailable {
+                reason: "absent".into(),
+            },
+            _ => Availability::Ready,
+        })
+    }
+
+    #[test]
+    fn auto_passes_over_the_enclave_plugin_on_linux() {
+        let linux = Platform {
+            os: "linux",
+            arch: "x86_64",
+            macos_major: None,
+        };
+        assert_eq!(
+            auto_on(linux, true).unwrap(),
+            [Store::Keychain, Store::File]
+        );
+    }
+
+    #[test]
+    fn auto_moves_on_where_brew_cannot_install_the_enclave_plugin() {
+        let mac = |major| Platform {
+            os: "macos",
+            arch: "aarch64",
+            macos_major: Some(major),
+        };
+        assert_eq!(
+            auto_on(mac(15), false).unwrap(),
+            [Store::Keychain, Store::File]
+        );
+        assert_eq!(auto_on(mac(15), true).unwrap()[0], Store::Enclave);
+        assert!(auto_on(mac(26), false).is_err());
     }
 
     #[test]

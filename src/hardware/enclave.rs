@@ -18,6 +18,7 @@ use std::process::Command;
 
 use super::{Availability, GeneratedIdentity, Store};
 use crate::error::{Error, Result};
+use crate::platform::Platform;
 
 /// The default name of the external binary this module drives.
 pub const PLUGIN_BIN: &str = "age-plugin-se";
@@ -52,31 +53,61 @@ pub fn ensure_available() -> Result<()> {
     )))
 }
 
-/// Whether the Secure Enclave store can be used on this machine.
-///
-/// A working `age-plugin-se` is taken as proof of an Enclave. Without it, Apple
-/// Silicon is "hardware present, tool missing" (install, never downgrade). Intel
-/// Macs report unavailable: their T2 Enclave would do, but `age-plugin-se` has
-/// no Intel build to install.
-pub fn probe() -> Availability {
-    if which::which(plugin_bin()).is_ok() {
-        return Availability::Ready;
+/// The oldest macOS Homebrew's `age-plugin-se` formula installs on.
+const HOMEBREW_MACOS_MINIMUM: u32 = 26;
+
+/// Whether `brew install age-plugin-se` works on `platform`: Homebrew has
+/// Linux builds, and Apple Silicon ones from macOS 26 on, but none for Intel
+/// Macs. An unreadable macOS version counts as recent enough.
+pub(crate) fn homebrew_has_plugin(platform: &Platform) -> bool {
+    match (platform.os, platform.arch) {
+        ("macos", "aarch64") => platform
+            .macos_major
+            .is_none_or(|major| major >= HOMEBREW_MACOS_MINIMUM),
+        ("linux", "aarch64" | "x86_64") => true,
+        _ => false,
     }
-    probe_without_plugin(std::env::consts::OS, std::env::consts::ARCH)
 }
 
-fn probe_without_plugin(os: &str, arch: &str) -> Availability {
-    match (os, arch) {
-        ("macos", "aarch64") => Availability::MissingTool {
-            install: "brew install age-plugin-se".into(),
-        },
-        ("macos", _) => Availability::Unavailable {
-            reason: "age-plugin-se has no Intel build (a T2 Enclave works once the plugin is built by hand)"
-                .into(),
-        },
-        _ => Availability::Unavailable {
+/// Whether the Secure Enclave store can be used on this machine.
+///
+/// Only a Mac has an Enclave: elsewhere the plugin just encrypts to other
+/// people's Enclave keys. On a Mac a working `age-plugin-se` is taken as proof
+/// of one, however it was installed. Without it, a Mac that Homebrew can
+/// install it on is "hardware present, tool missing" (install, never
+/// downgrade), and any other Mac reports unavailable.
+pub fn probe() -> Availability {
+    probe_on(
+        &Platform::current(),
+        which::which(plugin_bin()).is_ok(),
+        std::env::var_os(PLUGIN_BIN_ENV).is_some(),
+    )
+}
+
+/// [`probe`] for an explicit platform and environment, so every platform's
+/// rules are testable anywhere.
+pub(super) fn probe_on(platform: &Platform, has_plugin: bool, overridden: bool) -> Availability {
+    // An explicit override is trusted as-is (tests inject a fake plugin).
+    if has_plugin && (platform.os == "macos" || overridden) {
+        return Availability::Ready;
+    }
+    if platform.os != "macos" {
+        return Availability::Unavailable {
             reason: "no Secure Enclave on this platform".into(),
-        },
+        };
+    }
+    if homebrew_has_plugin(platform) {
+        return Availability::MissingTool {
+            install: "brew install age-plugin-se".into(),
+        };
+    }
+    let reason = if platform.arch == "aarch64" {
+        "Homebrew's age-plugin-se needs macOS 26 (the Enclave works once the plugin is installed by hand)"
+    } else {
+        "age-plugin-se has no Intel build (a T2 Enclave works once the plugin is built by hand)"
+    };
+    Availability::Unavailable {
+        reason: reason.into(),
     }
 }
 
@@ -170,19 +201,69 @@ fn extract_public_key(line: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    fn platform(os: &'static str, arch: &'static str, macos_major: Option<u32>) -> Platform {
+        Platform {
+            os,
+            arch,
+            macos_major,
+        }
+    }
+
     #[test]
-    fn probe_without_plugin_depends_on_platform() {
+    fn the_plugin_is_no_enclave_off_macos() {
+        for arch in ["x86_64", "aarch64"] {
+            for has_plugin in [true, false] {
+                assert!(
+                    matches!(
+                        probe_on(&platform("linux", arch, None), has_plugin, false),
+                        Availability::Unavailable { reason } if reason.contains("this platform")
+                    ),
+                    "{arch}, plugin: {has_plugin}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_overridden_plugin_is_trusted_only_when_it_exists() {
+        let linux = platform("linux", "x86_64", None);
+        assert_eq!(probe_on(&linux, true, true), Availability::Ready);
         assert!(matches!(
-            probe_without_plugin("macos", "aarch64"),
-            Availability::MissingTool { .. }
-        ));
-        assert!(matches!(
-            probe_without_plugin("macos", "x86_64"),
-            Availability::Unavailable { reason } if reason.contains("Intel")
-        ));
-        assert!(matches!(
-            probe_without_plugin("linux", "x86_64"),
+            probe_on(&linux, false, true),
             Availability::Unavailable { .. }
+        ));
+    }
+
+    #[test]
+    fn a_mac_with_the_plugin_is_ready_on_any_release() {
+        for (arch, major) in [
+            ("aarch64", Some(26)),
+            ("aarch64", Some(15)),
+            ("aarch64", None),
+            ("x86_64", Some(15)),
+        ] {
+            assert_eq!(
+                probe_on(&platform("macos", arch, major), true, false),
+                Availability::Ready
+            );
+        }
+    }
+
+    #[test]
+    fn a_mac_without_the_plugin_is_told_to_install_it_only_where_brew_can() {
+        for major in [Some(26), Some(27), None] {
+            assert!(matches!(
+                probe_on(&platform("macos", "aarch64", major), false, false),
+                Availability::MissingTool { .. }
+            ));
+        }
+        assert!(matches!(
+            probe_on(&platform("macos", "aarch64", Some(15)), false, false),
+            Availability::Unavailable { reason } if reason.contains("macOS 26")
+        ));
+        assert!(matches!(
+            probe_on(&platform("macos", "x86_64", Some(26)), false, false),
+            Availability::Unavailable { reason } if reason.contains("Intel")
         ));
     }
 
