@@ -10,30 +10,46 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::Once;
 
 use super::{KEYS_FILE_ENV, SOPS_AGE_KEY_ENV, contents, files, keys_file, line_numbers};
+use crate::access::EncryptedFile;
 use crate::error::{Error, Result};
 use crate::hardware::vaults;
+use crate::key_command;
 
 /// The value of [`KEYS_FILE_ENV`]. An empty one counts as unset.
 pub(super) fn named() -> Option<OsString> {
     std::env::var_os(KEYS_FILE_ENV).filter(|name| !name.is_empty())
 }
 
-/// Fail when the user names a keys file that supplies no key, and no key in a
-/// vault is listed beside it. For use before `sops` needs a private key.
-///
-/// A literal `SOPS_AGE_KEY` is a key the user chose too, so then nothing is
-/// checked.
+/// Variables in which the user gives `sops` a key by another route. A key
+/// command counts too, when it is not sopsy's own.
+const OTHER_ROUTES: [&str; 3] = [
+    SOPS_AGE_KEY_ENV,
+    "SOPS_AGE_SSH_PRIVATE_KEY_FILE",
+    "SOPS_AGE_SSH_PRIVATE_KEY_CMD",
+];
+
+/// Fail when the user names a keys file that supplies no key, no key in a vault
+/// is listed beside it, and they gave `sops` no key by another route.
 pub(crate) fn ensure_named_keys() -> Result<()> {
-    if named().is_none() || std::env::var_os(SOPS_AGE_KEY_ENV).is_some() {
+    if named().is_none()
+        || OTHER_ROUTES
+            .iter()
+            .any(|name| std::env::var_os(name).is_some())
+        || key_command::is_users_own()
+    {
         return Ok(());
     }
     let path = keys_file();
     let Some(problem) = problem_with(&path) else {
         return Ok(());
     };
-    if problem.a_vault_key_will_do && vaults::hold_a_key()? {
+    if vaults::hold_a_key()? {
+        if problem.is_worth_a_warning {
+            warn_once(&path, &problem);
+        }
         return Ok(());
     }
     Err(Error::Validation(format!(
@@ -44,24 +60,50 @@ pub(crate) fn ensure_named_keys() -> Result<()> {
     )))
 }
 
+/// [`ensure_named_keys`] before `sops` opens `files`. One that also lists a key
+/// no keys file supplies, such as a PGP key, is left to `sops`.
+pub(crate) fn ensure_named_keys_open<'a>(files: impl IntoIterator<Item = &'a Path>) -> Result<()> {
+    let checked = ensure_named_keys();
+    if checked.is_err() && files.into_iter().all(opens_without_a_keys_file) {
+        return Ok(());
+    }
+    checked
+}
+
+/// False for a file sopsy cannot look into, such as a pipe.
+fn opens_without_a_keys_file(file: &Path) -> bool {
+    EncryptedFile::read(file).is_some_and(|file| file.opens_without_a_keys_file())
+}
+
+fn warn_once(path: &Path, problem: &Problem) {
+    static WARNING: Once = Once::new();
+    WARNING.call_once(|| {
+        crate::ui::stderr::warn(format!(
+            "{KEYS_FILE_ENV} names {}, which {}; sopsy goes on with your vault keys",
+            path.display(),
+            problem.what
+        ));
+    });
+}
+
 struct Problem {
     /// Completes "the file, which …".
     what: String,
-    /// Whether it is how things look when every key is in a vault.
-    a_vault_key_will_do: bool,
+    /// Whether it is odd even when every key is in a vault.
+    is_worth_a_warning: bool,
 }
 
 fn problem_with(path: &Path) -> Option<Problem> {
     let unusable = |what: String| {
         Some(Problem {
             what,
-            a_vault_key_will_do: false,
+            is_worth_a_warning: true,
         })
     };
     let without_key = |what: &str| {
         Some(Problem {
             what: what.into(),
-            a_vault_key_will_do: true,
+            is_worth_a_warning: false,
         })
     };
     let metadata = match std::fs::metadata(path) {
@@ -136,12 +178,14 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn a_vault_key_stands_in_for_a_missing_file_but_not_for_a_directory() {
+    fn a_vault_key_stands_in_for_the_file() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("sopsy-keychain.txt"), "age1qada\n").unwrap();
         assert_eq!(check(&dir.path().join("missing.txt")), Ok(()));
         let directory = dir.path().join("directory");
         std::fs::create_dir(&directory).unwrap();
+        assert_eq!(check(&directory), Ok(()));
+        std::fs::remove_file(dir.path().join("sopsy-keychain.txt")).unwrap();
         assert!(check(&directory).unwrap_err().contains("is a directory"));
     }
 

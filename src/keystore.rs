@@ -67,7 +67,7 @@ pub(crate) use sources::Sources;
 /// For the vault index, which deserves the same care as the keys file.
 pub(crate) use files::{Replacement, read as read_regular_file, target as link_target};
 
-pub(crate) use named::ensure_named_keys;
+pub(crate) use named::{ensure_named_keys, ensure_named_keys_open};
 
 use backups::Backups;
 use identity::holds_secret_key;

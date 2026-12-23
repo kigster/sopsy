@@ -682,7 +682,7 @@ pub(crate) fn run_updatekeys(ui: &Ui, repo: &Path, skip: bool, fallback: Fallbac
 /// Run `sops updatekeys -y --input-type T <file>` for a single file.
 fn updatekeys_file(file: &Path) -> Result<()> {
     let ty = sops::FileType::from_path(file).as_sops_type();
-    let output = sops::decrypting_command()?
+    let output = sops::decrypting_command(file)?
         .arg("updatekeys")
         .arg("-y")
         .args(["--input-type", ty])

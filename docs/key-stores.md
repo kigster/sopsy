@@ -81,9 +81,13 @@ That handle is **not** secret key material - the private key never leaves the Se
 
 `SOPSY_KEYS_FILE` names another keys file. sopsy adds new keys there, and uses only the keychain and 1Password keys listed beside it.
 
-- **If it supplies no key, sopsy stops** before it decrypts or re-keys anything, and names the file: when it is missing, cannot be read, or holds no valid key, and no keychain or 1Password key is listed beside it.
+- **If it supplies no key, sopsy stops** before it decrypts or re-keys anything, and names the file: when it is missing, cannot be read, or holds no valid key.
+- **It goes on when the key comes another way:**
+  - a keychain or 1Password key is listed beside the file. If the path is a directory or cannot be read, you get a warning too;
+  - `SOPS_AGE_KEY`, `SOPS_AGE_SSH_PRIVATE_KEY_FILE`, `SOPS_AGE_SSH_PRIVATE_KEY_CMD` or a `SOPS_AGE_KEY_CMD` of your own is set. `SOPS_AGE_KEY_FILE` does not count, since `SOPSY_KEYS_FILE` wins over it;
+  - every encrypted file concerned also lists a key that no keys file can hold: a PGP key, a cloud KMS or HashiCorp Vault key, or an SSH key (`ssh-…`). `sops` may still open such a file with an age key from its default keys file;
+  - the path is a pipe, such as `<(…)`, which sopsy leaves to `sops`.
 - **`sops` also tries its own default keys file** (the table above), whatever sopsy tells it. So if the file you name holds a valid key that does not open a secret, but the default file has one that does, the secret is still decrypted. To keep two identities apart, do not leave either of them in the default file.
-- `SOPS_AGE_KEY` holds a key itself, so with it the file is not checked.
 
 ### Backups of your keys file
 

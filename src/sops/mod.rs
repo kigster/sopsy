@@ -78,10 +78,11 @@ pub(crate) fn command() -> Result<Command> {
     Ok(command)
 }
 
-/// [`command`] for a run that needs the user's private key. It fails when they
-/// name a keys file that supplies none, as `sops` would then use another.
-pub(crate) fn decrypting_command() -> Result<Command> {
-    crate::keystore::ensure_named_keys()?;
+/// [`command`] for a run that opens `file` with the user's private key. It fails
+/// when they name a keys file that supplies none, as `sops` would then use
+/// another.
+pub(crate) fn decrypting_command(file: &Path) -> Result<Command> {
+    crate::keystore::ensure_named_keys_open([file])?;
     command()
 }
 
@@ -242,7 +243,7 @@ pub fn ensure_available() -> Result<()> {
 /// stdio is inherited so the editor takes over the terminal. When `editor` is
 /// `Some`, the `EDITOR` environment variable is set for the child process.
 pub fn edit(file: &Path, editor: Option<&str>, sops_args: &[String]) -> Result<()> {
-    let mut command = decrypting_command()?;
+    let mut command = decrypting_command(file)?;
     if let Some(editor) = editor {
         command.env("EDITOR", editor);
     }
@@ -315,7 +316,7 @@ pub fn decrypt_bytes(file: &Path, file_type: FileType) -> Result<Vec<u8>> {
 /// itself (before a prompt, say), so `sops filestatus` runs only once.
 pub(crate) fn decrypt_checked_bytes(file: &Path, file_type: FileType) -> Result<Vec<u8>> {
     let ty = file_type.as_sops_type();
-    let mut command = decrypting_command()?;
+    let mut command = decrypting_command(file)?;
     let output = command
         .args(["--decrypt", "--input-type", ty, "--output-type", ty])
         .arg(file)
@@ -388,7 +389,7 @@ pub fn decrypt_as_json(file: &Path, file_type: FileType) -> Result<String> {
 /// [`decrypt_as_json`] for a caller that has already run [`ensure_encrypted`]
 /// itself (before a prompt, say), so `sops filestatus` runs only once.
 pub(crate) fn decrypt_checked_as_json(file: &Path, file_type: FileType) -> Result<String> {
-    let mut command = decrypting_command()?;
+    let mut command = decrypting_command(file)?;
     let output = command
         .args(["--decrypt", "--input-type", file_type.as_sops_type()])
         .args(["--output-type", "json"])
@@ -411,7 +412,7 @@ pub fn set_value(file: &Path, file_type: FileType, path: &str, json_value: &str)
         "`sopsy set` (it passes the value on stdin)",
     )?;
     let ty = file_type.as_sops_type();
-    let mut command = decrypting_command()?;
+    let mut command = decrypting_command(file)?;
     let mut child = command
         .args([
             "set",
@@ -441,7 +442,7 @@ pub fn set_value(file: &Path, file_type: FileType, path: &str, json_value: &str)
 /// Remove `path` from `file`, in place.
 pub fn unset_value(file: &Path, file_type: FileType, path: &str) -> Result<()> {
     let ty = file_type.as_sops_type();
-    let mut command = decrypting_command()?;
+    let mut command = decrypting_command(file)?;
     let output = command
         .args(["unset", "--input-type", ty, "--output-type", ty])
         .arg(file)
@@ -454,7 +455,7 @@ pub fn unset_value(file: &Path, file_type: FileType, path: &str) -> Result<()> {
 /// recipients (`sops rotate -i`).
 pub fn rotate_in_place(file: &Path, file_type: FileType) -> Result<()> {
     let ty = file_type.as_sops_type();
-    let mut command = decrypting_command()?;
+    let mut command = decrypting_command(file)?;
     let output = command
         .args([
             "rotate",
