@@ -424,6 +424,19 @@ sopsy recipient break-glass -o break-glass
 
 [`sopsy recipient ci`](commands.md#recipient-ci) makes a portable key for your CI pipeline instead of an offline vault. That one is never written to disk: it goes to a command's standard input, or is shown once. The two keys must never be shared: break-glass is offline/few-hands, CI is online/every-run - opposite threat models.
 
+### More than one way in
+
+Two keys are not always two ways in: a Secure Enclave key and a keychain key of the same Mac are lost together. `sopsy doctor` therefore asks whether anyone could still open your projects without this machine.
+
+| Key | Another way in? |
+| --- | --- |
+| Secure Enclave, keychain or plaintext key of this machine | No |
+| YubiKey, also when you use it on this machine | Yes |
+| Key of a teammate, or of your other Mac | Yes |
+| Break-glass key or CI key | Yes |
+
+To add one, run `sopsy recipient break-glass`. Or add a YubiKey: `sopsy recipient keygen --store yubikey`, then `sopsy recipient add` with the public key it prints.
+
 ## Post-quantum keys need sops 3.12.0
 
 Since age 1.4.0, `age-keygen` makes **post-quantum hybrid** keys (ML-KEM-768 + X25519) by default: an `age1pq1…` public key and an `AGE-SECRET-KEY-PQ-1…` private key. sops reads them from **3.12.0** on; an older sops fails to encrypt, edit or re-key a file with such a recipient.

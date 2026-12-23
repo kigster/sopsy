@@ -104,6 +104,7 @@ flowchart TD
 | `hardware/`   | Private-key stores: `enclave.rs` wraps `age-plugin-se`, `yubikey.rs` wraps `age-plugin-yubikey` (and `ykman`), `vaults/` holds one adapter per software vault: `keychain.rs` wraps `security` / `secret-tool`, `one_password/` wraps `op`. |
 | `keystore.rs` | The per-user `keys.txt` that holds identity handles, the `SOPS_AGE_KEY_FILE` it points `sops` at, and the [backups](key-stores.md#backups-of-your-keys-file) of it. |
 | `age.rs`      | Wraps `age-keygen` for portable keys (break-glass and CI).                                                       |
+| `access/`     | Who could still open a project without this machine, read from the encrypted files without decrypting them.      |
 | `projects/`   | The [list of your projects](#the-list-of-your-projects), checked after a command succeeds.                       |
 | `user_files/` | Finds sopsy's own per-user directory, and reads and appends to CSV files there.                                  |
 | `git/`        | Repo root, tracked files, ignore status, `.gitignore` editing.                                                   |
@@ -205,7 +206,7 @@ creation_rules:
 
 ## The list of your projects
 
-sopsy remembers which projects you use it in, so that a later release can rotate your key in all of them at once. After a command succeeds in a git repository with a `.sopsy.yml`, sopsy checks that the repository is on the list and adds it if it is not.
+sopsy remembers which projects you use it in, so that `sopsy doctor` can tell you which of them [only this machine can open](key-stores.md#more-than-one-way-in), and a later release can rotate your key in all of them at once. After a command succeeds in a git repository with a `.sopsy.yml`, sopsy checks that the repository is on the list and adds it if it is not.
 
 **Where:** `projects.csv` in `$XDG_CONFIG_HOME/sopsy/`, or in `~/.config/sopsy/` when that variable is unset, on macOS too. `SOPSY_CONFIG_DIR` names another directory. Only you can read it (mode 0600). It may be a symlink, for example into your dotfiles.
 
