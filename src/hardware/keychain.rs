@@ -15,8 +15,10 @@
 //! macOS, `secret-tool` elsewhere) so tests can inject a fake.
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use super::Availability;
 use crate::error::{Error, Result};
@@ -63,11 +65,24 @@ pub fn probe() -> Availability {
     if probed == Availability::Ready
         && !MACOS
         && !overridden
-        && let Some(reason) = secret_service_problem()
+        && let Some(reason) = known_secret_service_problem()
     {
         return Availability::Unavailable { reason };
     }
     probed
+}
+
+/// How long the Secret Service may take to answer. D-Bus may have to start the
+/// keyring first, which takes a moment.
+const ANSWER_LIMIT: Duration = Duration::from_secs(5);
+
+/// [`secret_service_problem`], asked once per process: one command may probe
+/// the stores several times.
+fn known_secret_service_problem() -> Option<String> {
+    static PROBLEM: OnceLock<Option<String>> = OnceLock::new();
+    PROBLEM
+        .get_or_init(|| secret_service_problem(ANSWER_LIMIT))
+        .clone()
 }
 
 /// Why the Secret Service does not answer, or `None` when it does.
@@ -75,18 +90,38 @@ pub fn probe() -> Availability {
 /// A server login has a D-Bus session too, but nothing on it that stores
 /// secrets. A lookup of an item that cannot exist tells the two apart: it
 /// fails silently when the service answers, and `secret-tool` prints why when
-/// it does not.
-fn secret_service_problem() -> Option<String> {
-    let output = Command::new(bin())
+/// it does not. No answer within `limit` counts as none.
+fn secret_service_problem(limit: Duration) -> Option<String> {
+    let mut lookup = Command::new(bin())
         .args(read_args(false, "probe"))
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
         .ok()?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let problem = stderr.lines().find_map(|l| l.strip_prefix("secret-tool: "));
-    (!output.status.success())
-        .then_some(problem)
-        .flatten()
+    let started = Instant::now();
+    let status = loop {
+        match lookup.try_wait().ok()? {
+            Some(status) => break status,
+            None if started.elapsed() >= limit => {
+                let _ = lookup.kill();
+                let _ = lookup.wait();
+                return Some(format!(
+                    "the Secret Service does not answer (waited {} seconds)",
+                    limit.as_secs()
+                ));
+            }
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
+    };
+    if status.success() {
+        return None;
+    }
+    let mut stderr = Vec::new();
+    lookup.stderr.take()?.read_to_end(&mut stderr).ok()?;
+    String::from_utf8_lossy(&stderr)
+        .lines()
+        .find_map(|line| line.strip_prefix("secret-tool: "))
         .map(|problem| format!("the Secret Service does not answer: {}", problem.trim()))
 }
 
@@ -310,14 +345,25 @@ mod tests {
     fn a_secret_service_that_does_not_answer_is_told_from_a_missing_item() {
         let missing = "secret-tool: The name org.freedesktop.secrets was not provided";
         let (_dir, bin) = fake_keyring(&format!("echo '{missing}' >&2; exit 1"));
-        let problem = with_bin(&bin, secret_service_problem).unwrap();
+        let ask = || secret_service_problem(Duration::from_secs(30));
+        let problem = with_bin(&bin, ask).unwrap();
         assert!(problem.contains("org.freedesktop.secrets"), "{problem}");
 
         // No such item, with or without a library's warning on stderr.
         for body in ["exit 1", "echo '(process:7): GLib-WARNING' >&2; exit 1"] {
             let (_dir, bin) = fake_keyring(body);
-            assert_eq!(with_bin(&bin, secret_service_problem), None);
+            assert_eq!(with_bin(&bin, ask), None);
         }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn a_secret_service_that_hangs_is_given_up_on() {
+        let (_dir, bin) = fake_keyring("exec sleep 60");
+        let started = Instant::now();
+        let problem = with_bin(&bin, || secret_service_problem(Duration::ZERO)).unwrap();
+        assert!(problem.contains("does not answer (waited"), "{problem}");
+        assert!(started.elapsed() < Duration::from_secs(30));
     }
 
     #[test]
