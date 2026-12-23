@@ -69,6 +69,10 @@ fn a_panic_halfway_through_setup_restores_what_had_changed() {
     });
 
     assert!(message.contains("NotFound"), "{message}");
+    assert!(
+        message.contains("missing"),
+        "names the directory: {message}"
+    );
     assert_eq!(env::current_dir().unwrap(), cwd);
     assert!(env::var_os(UNSET).is_none());
 }
@@ -113,6 +117,67 @@ fn a_guard_declared_before_its_temp_dir_fails_the_test() {
 
     assert!(message.contains("after the TempDir"), "{message}");
     assert_eq!(env::current_dir().unwrap(), cwd);
+}
+
+/// A second panic in `drop` would abort the binary and hide the first one.
+#[test]
+#[serial]
+fn a_panic_with_the_wrong_drop_order_keeps_its_message() {
+    let cwd = env::current_dir().unwrap();
+
+    let message = panic_message(|| {
+        let mut guard = CwdEnvGuard::new();
+        let dir = TempDir::new().unwrap();
+        guard.set_current_dir(dir.path());
+        panic!("on purpose");
+    });
+
+    assert_eq!(message, "on purpose");
+    assert_eq!(env::current_dir().unwrap(), cwd);
+}
+
+#[test]
+#[serial]
+fn a_panic_keeps_its_message_when_the_original_cwd_is_gone() {
+    let mut outer = CwdEnvGuard::new();
+    let original = TempDir::new().unwrap();
+    let other = TempDir::new().unwrap();
+    outer.set_current_dir(original.path());
+
+    let message = panic_message(|| {
+        let mut guard = CwdEnvGuard::new();
+        guard.set_current_dir(other.path());
+        original.close().unwrap();
+        panic!("on purpose");
+    });
+
+    assert_eq!(message, "on purpose");
+    drop(outer);
+}
+
+#[test]
+#[serial]
+fn removing_a_variable_restores_its_value() {
+    let mut outer = CwdEnvGuard::new();
+    outer.set_var(PRESET, "before");
+
+    let mut inner = CwdEnvGuard::new();
+    inner.remove_var(PRESET);
+    assert!(env::var_os(PRESET).is_none());
+    drop(inner);
+
+    assert_eq!(env::var(PRESET).unwrap(), "before");
+}
+
+/// `std` panics on such a name. The guard must not try to restore it.
+#[test]
+#[serial]
+fn an_invalid_variable_name_panics_only_once() {
+    let message = panic_message(|| CwdEnvGuard::new().set_var("A=B", "x"));
+    assert!(message.contains("A=B"), "{message}");
+
+    let message = panic_message(|| CwdEnvGuard::new().remove_var("A=B"));
+    assert!(message.contains("A=B"), "{message}");
 }
 
 /// `#[serial]` must not pass a panic on: the next test takes the same lock from

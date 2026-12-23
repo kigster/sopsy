@@ -45,7 +45,7 @@ Other commands:
 - Run a single test: `cargo test <test_name>`.
 - Run the CLI directly: `cargo run -- <subcommand>`, e.g. `cargo run -- edit secrets.yaml -- --in-place`.
 - What CI runs (`.github/workflows/ci.yml`): `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --all`, and coverage with `cargo llvm-cov`.
-- A test under `tests/` that changes the working directory or environment of its own process is `#[serial]` and does it through `support::cwd_env::CwdEnvGuard`, declared after the `TempDir` it enters, so a panic restores both. Prefer running `sopsy` as a child process with `.current_dir` and `.env`.
+- A test under `tests/` that changes the working directory or environment of its own process does it through `support::cwd_env::CwdEnvGuard`, declared after the `TempDir` it enters, so a panic restores both. Every test in that file that reads or changes either one is `#[serial]`, not only those that use the guard. Prefer running `sopsy` as a child process with `.current_dir` and `.env`.
 - Integration tests create git repositories and commits. If your git config signs commits, run them with `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false`.
 
 ## Architecture

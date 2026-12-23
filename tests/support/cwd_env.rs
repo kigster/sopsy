@@ -8,13 +8,14 @@ use std::thread;
 /// Changes the working directory and environment variables of the test process
 /// and puts both back when dropped, so a panicking test cannot strand the next.
 ///
-/// Each original value is recorded before it is changed, so a panic halfway
-/// through setup restores what had changed by then. Guards may nest.
+/// Each change is recorded as it is made, so a panic halfway through setup
+/// restores what had changed by then. Guards may nest.
 ///
 /// Rules for the caller:
 ///
-/// - The test is `#[serial]`: the working directory and environment belong to
-///   the whole process.
+/// - Every test in the file that reads or changes the working directory or
+///   environment is `#[serial]`, not only those that use the guard: both belong
+///   to the whole process, and `#[serial]` excludes only other `#[serial]` tests.
 /// - Declare the guard *after* the `TempDir` it enters. Locals drop in reverse
 ///   order, so the working directory is restored before the directory is
 ///   deleted. The guard fails the test when the order is wrong.
@@ -34,26 +35,37 @@ impl CwdEnvGuard {
         }
     }
 
+    #[track_caller]
     pub fn set_current_dir(&mut self, dir: impl AsRef<Path>) {
-        env::set_current_dir(dir).unwrap();
+        let dir = dir.as_ref();
+        if let Err(error) = env::set_current_dir(dir) {
+            panic!("cannot enter {}: {error:?}", dir.display());
+        }
     }
 
     pub fn set_var(&mut self, name: impl AsRef<OsStr>, value: impl AsRef<OsStr>) {
-        self.record(name.as_ref());
-        // SAFETY: every test that uses the guard is `#[serial]`.
+        let name = name.as_ref();
+        let original = env::var_os(name);
+        // SAFETY: every test in the file that reads or changes the environment
+        // is `#[serial]`, so no other thread uses it now.
         unsafe { env::set_var(name, value) };
+        self.record(name, original);
     }
 
     pub fn remove_var(&mut self, name: impl AsRef<OsStr>) {
-        self.record(name.as_ref());
+        let name = name.as_ref();
+        let original = env::var_os(name);
         // SAFETY: see `set_var`.
         unsafe { env::remove_var(name) };
+        self.record(name, original);
     }
 
-    /// Remember the value of `name`, unless an earlier change already did.
-    fn record(&mut self, name: &OsStr) {
+    /// Remember that `name` was `original`, unless an earlier change already
+    /// did. Called once the change succeeded: `std` panics on an invalid name,
+    /// and restoring that name in `drop` would panic again and abort.
+    fn record(&mut self, name: &OsStr, original: Option<OsString>) {
         if !self.original_vars.iter().any(|(known, _)| known == name) {
-            self.original_vars.push((name.into(), env::var_os(name)));
+            self.original_vars.push((name.into(), original));
         }
     }
 }
@@ -72,7 +84,14 @@ impl Drop for CwdEnvGuard {
         let cwd_was_deleted = env::current_dir().is_err();
         let restored = env::set_current_dir(&self.original_cwd);
         // A second panic while unwinding would abort the whole test binary.
-        if !thread::panicking() {
+        if thread::panicking() {
+            if let Err(error) = restored {
+                eprintln!(
+                    "CwdEnvGuard cannot restore the working directory {}: {error}",
+                    self.original_cwd.display()
+                );
+            }
+        } else {
             restored.expect("the original working directory should still exist");
             assert!(
                 !cwd_was_deleted,
