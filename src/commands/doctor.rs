@@ -17,6 +17,7 @@
 //!   the per-user keys file.
 //! - **Repository** — whether the current directory is inside a git repo and
 //!   whether `.sops.yaml` / `.sopsy.yml` are present and parse.
+//! - **Ways in** — projects nobody could open without this machine.
 //! - **Recipients** — a break-glass emergency key reminder when `.sopsy.yml`
 //!   is present but no break-glass recipient is configured.
 
@@ -33,6 +34,7 @@ use crate::tools::{self, AGE_POST_QUANTUM, Requirement, SOPS_POST_QUANTUM, Statu
 use crate::ui::Ui;
 
 mod keys_file;
+mod ways_in;
 
 /// External tools sopsy depends on, in the order they are probed.
 const REQUIRED_TOOLS: &[&str] = &["sops", "age", "git"];
@@ -49,6 +51,7 @@ pub fn run(ui: &Ui) -> Result<()> {
     store_checks(ui);
     keys_file::check(ui);
     repo_checks(ui);
+    ways_in::check(ui);
 
     Ok(())
 }

@@ -21,10 +21,14 @@
 //!    (`FILE.YYYY-MM-DD.HHMMSS[-N].bak`) is tracked by git.
 //! 9. No encrypted file is a symlink: sopsy works on real files only (#95).
 //!
+//! It also warns, without failing, when a project in real use has encrypted
+//! files that only one key opens.
+//!
 //! A symlinked `.sopsy.yml` or `.sops.yaml` is refused outright.
 
 use std::path::{Path, PathBuf};
 
+use crate::access::{EncryptedFile, Usage, usage_of};
 use crate::commands::recipient::discover_encrypted_files;
 use crate::commands::secrets::is_backup_name;
 use crate::config::Config;
@@ -159,6 +163,8 @@ pub fn run(ui: &Ui) -> Result<()> {
         &mut failures,
     );
 
+    warn_about_single_keys(ui, &repo, &encrypted_files);
+
     // 8. No plaintext backup is tracked.
     check_tracked_backups(ui, &tracked, &mut failures);
 
@@ -181,6 +187,24 @@ pub fn run(ui: &Ui) -> Result<()> {
             failures.len(),
             failures.join(", ")
         )))
+    }
+}
+
+/// Warn, without failing, when one key alone opens some of the `files` of a
+/// project in real use. CI has no keys file, so `check` cannot say whose key it
+/// is and whether it would be lost with a machine; `sopsy doctor` can.
+fn warn_about_single_keys(ui: &Ui, repo: &Path, files: &[PathBuf]) {
+    let files: Vec<EncryptedFile> = files
+        .iter()
+        .filter_map(|file| EncryptedFile::read(&repo.join(file)))
+        .collect();
+    let single = files.iter().filter(|file| file.key_count() == 1).count();
+    if single > 0 && usage_of(&files) == Usage::Real {
+        ui.warn(format!(
+            "only one key opens {single} of {} encrypted file(s): if it is lost, so are they. Add \
+             another with `sopsy recipient break-glass`",
+            files.len()
+        ));
     }
 }
 

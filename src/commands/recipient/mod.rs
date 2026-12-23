@@ -24,6 +24,7 @@ use crate::config::{CONFIG_FILE_NAME, Config, MemberState, Recipient};
 use crate::error::{Error, Result};
 use crate::hardware::{StoreKind, retired};
 use crate::signals::Interrupts;
+use crate::sops::parse_age_keys;
 use crate::ui::Ui;
 use crate::{age, git, sops};
 
@@ -785,26 +786,6 @@ where
         crate::fs_guard::write_real_repo_file(path, serde_yaml_ng::to_string(&doc)?)?;
     }
     Ok(modified)
-}
-
-/// Extract the individual age keys from an `age:` value, which may be a YAML
-/// sequence or a string of comma/whitespace/newline-separated keys.
-fn parse_age_keys(value: &Value) -> Vec<String> {
-    match value {
-        Value::Sequence(seq) => seq
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect(),
-        Value::String(s) => s
-            .split([',', '\n', ' ', '\t'])
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-            .map(str::to_string)
-            .collect(),
-        _ => Vec::new(),
-    }
 }
 
 /// Render a list of age keys as the canonical sops `age:` value: a single

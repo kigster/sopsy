@@ -41,6 +41,7 @@ use crate::key_command::{self, KEY_COMMAND_ENV};
 
 mod backups;
 mod bech32;
+mod bound;
 mod change;
 mod contents;
 mod files;
@@ -49,6 +50,7 @@ mod identity;
 mod restore;
 
 pub use backups::{Backup, Saved};
+pub use bound::{BoundKeys, keys_bound_to_this_machine};
 pub use contents::Entry;
 pub use health::{Health, health};
 pub use identity::Flaw;

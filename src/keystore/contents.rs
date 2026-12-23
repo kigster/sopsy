@@ -31,6 +31,9 @@ pub(super) struct Identity {
     text: String,
     /// The comment lines directly above it.
     pub(super) comments: Vec<String>,
+    /// Every public key noted since the identity before it. A plugin may note
+    /// the same key in two forms.
+    pub(super) public_keys: Vec<String>,
 }
 
 impl Identity {
@@ -101,18 +104,26 @@ pub(super) fn identities(contents: &[u8]) -> Vec<Identity> {
     let mut found = Vec::new();
     // Everything noted since the last identity, and the comments directly above.
     let (mut label, mut public_key, mut comments) = (None, None, Vec::new());
+    let mut public_keys = Vec::new();
     for (index, line) in lines(&contents).enumerate() {
         if line.is_empty() {
             comments.clear();
         } else if line == super::backups::LEFT_OUT || is_disabled_entry(line) {
             (label, public_key, comments) = (None, None, Vec::new());
+            public_keys.clear();
         } else if line.starts_with('#') {
             if let Some(name) = line.strip_prefix(LABEL_PREFIX) {
                 label = Some(name.trim().to_string());
             }
-            if let Some(key) = line.split_whitespace().find(|w| w.starts_with("age1")) {
-                public_key = Some(key.to_string());
+            let mut noted = line
+                .split_whitespace()
+                .filter(|word| word.starts_with("age1"))
+                .map(String::from)
+                .peekable();
+            if let Some(key) = noted.peek() {
+                public_key = Some(key.clone());
             }
+            public_keys.extend(noted);
             comments.push(line.to_string());
         } else {
             found.push(Identity {
@@ -124,6 +135,7 @@ pub(super) fn identities(contents: &[u8]) -> Vec<Identity> {
                 },
                 text: line.to_string(),
                 comments: std::mem::take(&mut comments),
+                public_keys: std::mem::take(&mut public_keys),
             });
         }
     }

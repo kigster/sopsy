@@ -7,34 +7,49 @@
 //! sops matches a rule's `path_regex` against the file's path relative to the
 //! directory holding `.sops.yaml`; callers pass repository-relative paths.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+use serde_yaml_ng::Value;
 
 use crate::error::{Error, Result};
 
 /// The name of the sops configuration file at the repository root.
 pub(crate) const SOPS_CONFIG_FILE: &str = ".sops.yaml";
 
-/// Minimal serde view of `.sops.yaml`: only each rule's `path_regex` matters.
+/// Minimal serde view of `.sops.yaml`.
 #[derive(Debug, Deserialize)]
 struct SopsConfig {
     #[serde(default)]
     creation_rules: Vec<CreationRule>,
 }
 
-/// A single creation rule (only its `path_regex` is relevant here).
-#[derive(Debug, Deserialize)]
+/// A single creation rule: the paths it matches, and their age recipients.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 struct CreationRule {
     #[serde(default)]
     path_regex: Option<String>,
+    #[serde(default)]
+    age: Value,
+    /// Recipients in groups, which `sops` then uses instead of `age`.
+    #[serde(default)]
+    key_groups: Value,
 }
 
-/// The `path_regex` of every creation rule in a `.sops.yaml`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+impl CreationRule {
+    /// A rule without a `path_regex` matches every path, as in sops.
+    fn matches(&self, path: &str) -> bool {
+        self.path_regex
+            .as_ref()
+            .is_none_or(|regex| regex_is_match(regex, path))
+    }
+}
+
+/// The creation rules of a `.sops.yaml`.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct CreationRules {
-    /// One entry per rule; `None` for a rule without a `path_regex`.
-    rules: Vec<Option<String>>,
+    rules: Vec<CreationRule>,
 }
 
 impl CreationRules {
@@ -43,11 +58,7 @@ impl CreationRules {
         let config: SopsConfig = serde_yaml_ng::from_str(raw)
             .map_err(|err| Error::Validation(format!("{SOPS_CONFIG_FILE} is not valid: {err}")))?;
         Ok(Self {
-            rules: config
-                .creation_rules
-                .into_iter()
-                .map(|rule| rule.path_regex)
-                .collect(),
+            rules: config.creation_rules,
         })
     }
 
@@ -79,7 +90,7 @@ impl CreationRules {
         }
         self.rules
             .iter()
-            .flatten()
+            .filter_map(|rule| rule.path_regex.as_ref())
             .find(|regex| uses_unsupported_syntax(regex))
             .map(|regex| {
                 format!(
@@ -102,13 +113,42 @@ impl CreationRules {
             .collect()
     }
 
-    /// Whether a rule matches the repository-relative `path`. A rule without
-    /// a `path_regex` matches every path, as in sops.
+    /// Whether a rule matches the repository-relative `path`.
     pub(crate) fn covers(&self, path: &str) -> bool {
-        self.rules.iter().any(|rule| match rule {
-            Some(regex) => regex_is_match(regex, path),
-            None => true,
-        })
+        self.rules.iter().any(|rule| rule.matches(path))
+    }
+
+    /// The age recipients `sops` would encrypt the repository-relative `path`
+    /// for: those of the first rule that matches. `None` when no rule does, or
+    /// when sopsy cannot tell (see [`Self::unfollowable`]; key groups).
+    pub(crate) fn age_recipients_for(&self, path: &str) -> Option<BTreeSet<String>> {
+        if self.unfollowable().is_some() {
+            return None;
+        }
+        let rule = self.rules.iter().find(|rule| rule.matches(path))?;
+        rule.key_groups
+            .is_null()
+            .then(|| parse_age_keys(&rule.age).into_iter().collect())
+    }
+}
+
+/// Extract the individual age keys from an `age:` value, which may be a YAML
+/// sequence or a string of comma/whitespace/newline-separated keys.
+pub(crate) fn parse_age_keys(value: &Value) -> Vec<String> {
+    match value {
+        Value::Sequence(seq) => seq
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        Value::String(s) => s
+            .split([',', '\n', ' ', '\t'])
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -521,5 +561,27 @@ mod tests {
         std::os::unix::fs::symlink("shared.yaml", dir.path().join(SOPS_CONFIG_FILE)).unwrap();
         let err = CreationRules::load(dir.path()).unwrap_err();
         assert!(err.to_string().contains("is a symlink to"), "{err}");
+    }
+
+    /// sops encrypts with the first rule that matches.
+    #[test]
+    fn a_path_has_the_recipients_of_its_first_rule() {
+        let rules = CreationRules::parse(
+            "creation_rules:\n  - path_regex: ^ci/\n    age: age1ci\n  \
+             - path_regex: ^grouped/\n    key_groups:\n      - age: [age1group]\n  \
+             - age: 'age1two, age1one'\n",
+        )
+        .unwrap();
+        let expected = |keys: &[&str]| Some(keys.iter().map(|key| key.to_string()).collect());
+        assert_eq!(rules.age_recipients_for("ci/x"), expected(&["age1ci"]));
+        assert_eq!(
+            rules.age_recipients_for("x"),
+            expected(&["age1one", "age1two"])
+        );
+        assert_eq!(rules.age_recipients_for("grouped/x"), None);
+        assert_eq!(CreationRules::default().age_recipients_for("x"), None);
+        let unfollowable =
+            CreationRules::parse("creation_rules:\n  - path_regex: (a|b)\n    age: age1\n");
+        assert_eq!(unfollowable.unwrap().age_recipients_for("a"), None);
     }
 }

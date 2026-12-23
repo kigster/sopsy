@@ -21,6 +21,7 @@
 //! - `time_limit` — running a command that may never end.
 //! - `user_files` — sopsy's own files in the user's config directory.
 
+pub(crate) mod access;
 pub mod age;
 pub mod brew;
 pub mod cargo;
