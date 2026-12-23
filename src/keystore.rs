@@ -254,10 +254,8 @@ pub fn restore(plan: &RestorePlan) -> Result<Option<Saved>> {
 /// starts with `identity_prefix`: `# public key: age1…`, as sopsy writes it, or
 /// a plugin's own `# Recipient: age1…`. Empty without a readable file.
 pub fn recipients_of(identity_prefix: &str) -> Vec<String> {
-    recipients_in(
-        &std::fs::read_to_string(keys_file()).unwrap_or_default(),
-        identity_prefix,
-    )
+    let contents = files::read(&keys_file()).ok().flatten().unwrap_or_default();
+    recipients_in(&String::from_utf8_lossy(&contents), identity_prefix)
 }
 
 fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {

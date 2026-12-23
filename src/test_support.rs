@@ -179,7 +179,7 @@ impl FakeTools {
             "age-plugin-yubikey",
             "0.6.0",
             "case \"$*\" in *--generate*) echo '#       Serial: 1, Slot: 2'\n\
-             echo '#    Recipient: age1yubikey1qnew'; echo AGE-PLUGIN-YUBIKEY-1NEW;; esac",
+             echo '#    Recipient: age1yubikey1qnew'; echo AGE-PLUGIN-YUBIKEY-1FEZ4WS6VRE6;; esac",
         );
         let usb = write_sh_script(dir.path(), "usb", "echo 'YubiKey OTP+FIDO+CCID'");
         let brew = write_sh_script(
@@ -260,7 +260,7 @@ impl FakeTools {
     pub(crate) fn owns(&self, public_key: &str) {
         std::fs::write(
             self.dir.path().join("keys.txt"),
-            format!("# sopsy: me\n# public key: {public_key}\nAGE-PLUGIN-YUBIKEY-1MINE\n"),
+            format!("# sopsy: me\n# public key: {public_key}\nAGE-PLUGIN-YUBIKEY-1F4Y5U3GMLTK7Q\n"),
         )
         .unwrap();
     }
