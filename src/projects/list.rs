@@ -27,8 +27,9 @@ pub(super) type ReadMounts<'a> = &'a dyn Fn() -> io::Result<MountTable>;
 ///
 /// The file is read once, and written only when a row is added or removed. The
 /// mount table is read, at most once, only to add a project or when another one
-/// is on a mounted volume.
+/// is on a mounted volume. A debug build leaves the developer's own list alone.
 pub(super) fn update(file: &Path, project: &Path, read_mounts: ReadMounts) -> io::Result<()> {
+    crate::real_home_guard::refuse_write(file).map_err(io::Error::other)?;
     let contents = read(file)?;
     let mounts = Mounts::new(read_mounts);
     let mut is_listed = false;

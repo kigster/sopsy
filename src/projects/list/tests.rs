@@ -321,6 +321,15 @@ fn a_list_that_is_not_a_file_is_an_error() {
     assert!(update(&sandbox.file, &sandbox.current, &MountTable::read).is_err());
 }
 
+/// The NUL makes the path impossible to create, should the guard fail.
+#[test]
+fn a_debug_build_leaves_the_developers_own_list_alone() {
+    let sandbox = Sandbox::new();
+    let file = crate::real_home_guard::developers_config_directory().join("a\0b/projects.csv");
+    let error = update(&file, &sandbox.current, &MountTable::read).unwrap_err();
+    assert!(error.to_string().contains("refuses to write"), "{error}");
+}
+
 /// Runs that add and drop rows at once lose at most a row, never the format.
 #[test]
 fn updates_at_once_leave_a_valid_list() {
