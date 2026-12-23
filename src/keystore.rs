@@ -344,6 +344,7 @@ pub fn configure_sops_env(cmd: &mut Command) {
     match vault_keys() {
         Ok(VaultKeys::None) => {}
         Ok(VaultKeys::FromCommand(key_command)) => {
+            vaults::check_time_limit();
             has_vault_key = true;
             cmd.env(KEY_COMMAND_ENV, key_command);
         }

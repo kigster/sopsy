@@ -13,6 +13,8 @@ pub mod keychain;
 pub mod one_password;
 mod patience;
 
+pub(crate) use self::patience::check_time_limit;
+
 use std::process::Command;
 
 use self::index::IndexEntry;
