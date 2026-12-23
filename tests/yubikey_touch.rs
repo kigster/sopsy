@@ -8,7 +8,9 @@
 
 mod support;
 
-use std::process::Command as StdCommand;
+use std::os::unix::process::CommandExt;
+use std::process::{Command as StdCommand, Stdio};
+use std::time::{Duration, Instant};
 
 use assert_cmd::Command;
 use predicates::prelude::*;
@@ -338,4 +340,121 @@ fn approve_says_how_each_member_unlocks_the_secrets() {
         // The printed command must not name the member wrongly.
         .stdout(contains("git add -A && git commit\n"))
         .stderr(contains(NOTICE));
+}
+
+/// How long one command may take. A stuck one is killed with all it started.
+const TIME_LIMIT: Duration = Duration::from_secs(20);
+
+/// Run the bash `script` in the repository, where `"$0"` is `sopsy` with the
+/// environment of `machine`. `None` when it does not end in time.
+fn bash_in_time(machine: &Machine, script: &str) -> Option<(bool, String)> {
+    let sopsy = machine.sopsy(&[]);
+    let printed = machine.0.path().join("printed");
+    let log = std::fs::File::create(&printed).unwrap();
+    let mut command = StdCommand::new("/bin/bash");
+    command
+        .args(["-c", script])
+        .arg(sopsy.get_program())
+        .current_dir(machine.0.path())
+        .stdin(Stdio::null())
+        .stdout(log.try_clone().unwrap())
+        .stderr(log)
+        .process_group(0);
+    for (name, value) in sopsy.get_envs() {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    let mut child = command.spawn().unwrap();
+    let deadline = Instant::now() + TIME_LIMIT;
+    let status = loop {
+        match child.try_wait().unwrap() {
+            Some(status) => break Some(status),
+            None if Instant::now() > deadline => break None,
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    // The group is the shell's own, and may still hold a writer nobody reads.
+    // SAFETY: kill takes no pointers.
+    unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+    let _ = child.wait();
+    let printed = std::fs::read_to_string(printed).unwrap();
+    status.map(|status| (status.success(), printed))
+}
+
+/// Make the pipe `name` in the repository.
+fn make_fifo(machine: &Machine, name: &str) {
+    let path = machine.0.path().join(name);
+    let made = StdCommand::new("mkfifo").arg(path).status();
+    assert!(made.unwrap().success());
+}
+
+/// The commands that take an encrypted file from anywhere, given as `FILE`.
+const READERS: [&str; 3] = [
+    r#""$0" decrypt --type dotenv FILE"#,
+    r#""$0" run --type dotenv -f FILE -- sh -c 'echo PASSWORD=$PASSWORD'"#,
+    r#""$0" dotenv decrypt FILE"#,
+];
+
+/// `sops` gets the data of a pipe only if nobody opened it before: that alone
+/// lets the writer go on, and its data is lost.
+#[test]
+fn a_pipe_is_left_to_sops() {
+    let machine = Machine::new("once", "cached");
+    // It needs the whole file, which is its last argument.
+    machine.sops("{ for file; do :; done; grep -q sops_mac \"$file\"; }");
+    make_fifo(&machine, "fifo");
+    // On Linux bash names its pipe with a link, which sopsy refuses.
+    let refused = "is a symlink";
+    let mut problems = Vec::new();
+    for sopsy in READERS {
+        for (file, script, other_outcomes) in [
+            ("fifo", "cat .env.encrypted > fifo & SOPSY", &[][..]),
+            ("<(cat .env.encrypted)", "SOPSY", &[refused]),
+            // sopsy gives `sops` no standard input. It has to end all the same.
+            (
+                "/dev/stdin",
+                "cat .env.encrypted | SOPSY",
+                &[refused, "status 1"],
+            ),
+            (
+                "/dev/fd/0",
+                "cat .env.encrypted | SOPSY",
+                &[refused, "status 1"],
+            ),
+        ] {
+            let script = script.replace("SOPSY", &sopsy.replace("FILE", file));
+            let outcome = bash_in_time(&machine, &script);
+            let is_expected = outcome.as_ref().is_some_and(|(is_success, printed)| {
+                if *is_success {
+                    printed.contains("hunter2")
+                } else {
+                    other_outcomes.iter().any(|text| printed.contains(text))
+                }
+            });
+            if !is_expected {
+                problems.push(format!("{script}: {outcome:?}"));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn a_keys_file_that_is_a_pipe_is_left_to_sops() {
+    let machine = Machine::new("once", "cached");
+    machine.sops("grep -q AGE-PLUGIN \"$SOPS_AGE_KEY_FILE\"");
+    make_fifo(&machine, "keys-fifo");
+    for sopsy in READERS {
+        let script = format!(
+            "export SOPSY_KEYS_FILE=\"$PWD/keys-fifo\"\ncat age-keys.txt > keys-fifo & {}",
+            sopsy.replace("FILE", ".env.encrypted")
+        );
+        let outcome = bash_in_time(&machine, &script);
+        assert!(
+            matches!(&outcome, Some((true, printed)) if printed.contains("hunter2")),
+            "{script}: {outcome:?}"
+        );
+    }
 }
