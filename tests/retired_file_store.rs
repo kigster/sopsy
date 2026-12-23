@@ -347,6 +347,21 @@ fn doctor_warns_about_a_plaintext_key_without_printing_it() {
 }
 
 #[test]
+fn doctor_says_when_it_cannot_read_the_keys_file() {
+    let sandbox = Sandbox::new();
+    std::fs::create_dir(sandbox.keys_file()).unwrap();
+    sandbox
+        .sopsy()
+        .arg("doctor")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(format!(
+            "could not read {}",
+            sandbox.keys_file().display()
+        )));
+}
+
+#[test]
 fn doctor_is_quiet_about_hardware_handles() {
     let sandbox = Sandbox::new();
     std::fs::write(
@@ -400,5 +415,33 @@ fn headless_linux_gets_every_stores_reason() {
         ))
         .stderr(predicate::str::contains("yubikey: no YubiKey"))
         .stderr(predicate::str::contains("keychain: no D-Bus session"))
+        .stderr(predicate::str::contains("No key was made"));
+}
+
+/// A login over SSH has a D-Bus session, but no keyring that answers on it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_session_without_a_keyring_is_told_why_before_a_key_is_made() {
+    let sandbox = Sandbox::new();
+    let bin = sandbox.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    write_script(
+        &bin.join("secret-tool"),
+        "echo 'secret-tool: The name org.freedesktop.secrets was not provided' >&2; exit 1\n",
+    );
+    sandbox
+        .sopsy()
+        .env_remove("SOPSY_KEYCHAIN_BIN")
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        )
+        .args(["init", "-A", "any", "--no-emergency-keys", "--skip-deps"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "keychain: the Secret Service does not answer",
+        ))
         .stderr(predicate::str::contains("No key was made"));
 }

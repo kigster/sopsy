@@ -1155,6 +1155,23 @@ esac"
         assert_eq!(id.public_key, "age1yubikey1qnewlegacy");
     }
 
+    /// Only a YubiKey could work here and it is not plugged in: sopsy waits for
+    /// it, and giving up is an error rather than a weaker key.
+    #[test]
+    #[serial]
+    fn with_no_other_store_sopsy_waits_for_the_yubikey() {
+        let dir = tempfile::tempdir().unwrap();
+        let no_usb = script(dir.path(), "usb", "exit 0");
+        let _env = Env::set(&[
+            (hardware::PRIORITY_ENV, "yubikey,keychain"),
+            (yubikey::USB_LIST_BIN_ENV, &no_usb),
+            ("SOPSY_KEYCHAIN_BIN", "/nonexistent/keyring"),
+        ]);
+        let ui = Ui::scripted(vec![Answer::Yes(false)]);
+        let err = choose_store(&ui, &StoreArgs::default(), None).unwrap_err();
+        assert!(err.to_string().contains("no YubiKey plugged in"), "{err}");
+    }
+
     #[test]
     #[serial]
     fn the_store_is_chosen_from_a_menu_when_several_are_ready() {
