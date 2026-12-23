@@ -22,12 +22,10 @@ pub use hidden_copy::{HiddenCopy, newer_homebrew_copy};
 pub use install_choice::Installers;
 pub use installer::Installer;
 pub use manifest::{record_install, record_upgrade, written_path as manifest_written};
-pub use repository::{
-    encrypting_needs, own_yubikey_needs, own_yubikey_tag_keys, rekeying_needs, requirements,
-};
+pub use repository::{encrypting_needs, own_key_needs, owns_tag_key, rekeying_needs, requirements};
 pub use requirement::{
-    AGE_POST_QUANTUM, AGE_TAG_HELPERS, ONE_PASSWORD_STORE, Requirement, SOPS_POST_QUANTUM, Status,
-    YUBIKEY_TAG, tag_helpers_for,
+    AGE_POST_QUANTUM, AGE_TAG_HELPERS, ENCLAVE_TAG, ONE_PASSWORD_STORE, Requirement,
+    SOPS_POST_QUANTUM, Status, YUBIKEY_TAG, key_requirements, tag_helpers_for,
 };
 pub use tool::{Tool, Version, version_at, version_of};
 pub use upgrade::{Upgrade, confirm, upgrade_outdated};

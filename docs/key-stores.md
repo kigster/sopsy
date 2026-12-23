@@ -46,6 +46,22 @@ Each developer owns an individual key pair. On macOS Apple Silicon the private k
 >
 > Because the private key is bound to one device, **losing that device means losing that key**. The repository stays decryptable as long as *another* recipient - a teammate or the break-glass key - can still read it. This is why a break-glass key is mandatory in `sopsy check`.
 
+### Which Secure Enclave key types sopsy makes
+
+| Flags | Public key | Key |
+| --- | --- | --- |
+| none | `age1tagpq1…` where this Mac can make it, else `age1se1…` with a warning that says why | |
+| `--pq` | `age1tagpq1…`, or an error naming what is missing | Post-quantum hybrid: ML-KEM-768 + P-256 |
+| `--no-pq` | `age1se1…` | Classic P-256 |
+
+- **What a post-quantum key takes here:** an Apple Silicon Mac with macOS 26 or newer, `age-plugin-se` 0.3.0 or newer, and `age-plugin-tagpq` on `PATH`, which comes with age. sopsy offers to upgrade the tools (see [Outdated tools](#outdated-tools)).
+- **The Enclave protects both halves.** The ML-KEM-768 key and the P-256 key are both generated and used inside the Enclave, behind the same Touch ID or passcode rule, and neither can be read out. This is unlike a [YubiKey](#which-yubikey-key-types-sopsy-makes), whose ML-KEM half can. The handle in `keys.txt` is longer because it refers to two keys.
+- **Older macOS:** the Enclave has [ML-KEM keys](https://developer.apple.com/documentation/cryptokit/secureenclave/mlkem768) only since macOS 26. Before that, `age-plugin-se` refuses to make one, so sopsy makes an `age1se1…` key.
+- **Existing `age1se1…` keys keep working** and are never replaced by themselves. A classic key cannot be turned into a post-quantum one; `sopsy recipient rotate -s enclave` swaps in a new key when you choose to.
+- **One key can have several names.** `age1se1…` and `age1tag1…` are the same P-256 key written two ways, and a post-quantum key also has an `age1se1…` name for its P-256 half. sopsy registers a post-quantum key only as `age1tagpq1…`: encrypting to the other name leaves out the ML-KEM half.
+- **Teammates and CI:** everyone who encrypts or re-keys needs `age-plugin-tagpq` for an `age1tagpq1…` key, on Linux too, and `age-plugin-se` for an `age1se1…` one. Decrypting with their own key needs neither.
+- Arguments after `--` go to the plugin and win: `-- --recipient-type=tag` makes a classic key named `age1tag1…`. That too needs `age-plugin-se` 0.3.0: an older one could not decrypt with it, so sopsy makes no such key.
+
 ### Where your identity lives
 
 When `sopsy init` or `sopsy join` generates a Secure Enclave identity, the **identity handle** (`AGE-PLUGIN-SE-1…`) is written to your per-user `sops` age keys file:
@@ -228,7 +244,8 @@ To have every member's `auto` prefer a plugged-in YubiKey over the Secure Enclav
 - `--pq` and `--no-pq` also limit which existing keys sopsy offers to reuse. With neither, any key with the same PIN and touch policies is reused, so an `age1yubikey1…` key made by 0.5.x keeps working under its own public key.
 - **Everyone who encrypts or re-keys needs age's tag plugins** once a repository lists an `age1tag1…` or `age1tagpq1…` key: sops 3.13.3 runs `age-plugin-tag` or `age-plugin-tagpq` from `PATH`. Homebrew's `age` 1.4.0 installs both. Decrypting does not need them.
 - **What a post-quantum key protects.** The P-256 half is a PIV key that never leaves the YubiKey. No YubiKey does ML-KEM yet, so the plugin keeps that half's seed on the YubiKey as data that can be read off it: encrypted behind the PIN, or in plain form with the PIN policy `never`. A touch does not protect it. Whoever copies the seed still needs the YubiKey, or a quantum computer that breaks P-256. See the plugin's [hybrid key storage](https://github.com/str4d/age-plugin-yubikey/blob/v0.6.0/README.md#hybrid-key-storage).
-- **The prefix does not name the store.** `age-plugin-se` makes `age1tag1…` and `age1tagpq1…` keys too, so sopsy goes by the `store:` in `.sopsy.yml`, which `join` records. For a key added by hand without `--store`, sopsy records `yubikey` where that is the only hardware store the repository allows, records no store where both are, and asks for `--store` where only `enclave` is.
+- **The prefix does not name the store.** `age-plugin-se` makes `age1tag1…` and `age1tagpq1…` keys too, so sopsy goes by the `store:` in `.sopsy.yml`, which `join` records. A key made elsewhere (`join -p`, `recipient add`) needs `--store enclave` or `--store yubikey` where the repository allows only one of the two, or neither: sopsy never fills in the store itself. Where it allows both, or has no restriction, the key is accepted and recorded without a store. Pass `--store` there too if you want `.sopsy.yml` to say where the key lives.
+- **Decrypting needs a recent plugin:** see [which plugin version decrypts a tag key](#which-plugin-version-decrypts-a-tag-key).
 
 ### Several keys on one YubiKey
 
@@ -416,7 +433,7 @@ sopsy checks the installed sops before every command except `doctor` and `deps`,
 - **Homebrew or Cargo installed sops:** sopsy offers to upgrade it the same way (see [Outdated tools](#outdated-tools)). It asks at a terminal, and upgrades without asking only under `-y`/`--yes` (or `SOPSY_ASSUME_YES=1`). Without a terminal and without `-y` (a pipe, direnv, a git hook) it never upgrades. The upgrade's output goes to stderr, so the output of `sopsy decrypt` stays clean for whatever reads it.
 - **sops came from elsewhere, you decline, or there is no terminal and no `-y`:** sopsy warns on stderr and carries on. New `keychain`, break-glass and CI keys are then **classic X25519** (`age-keygen -pq=false`), which every sops reads. If the repository's `.sops.yaml` already lists a post-quantum recipient, the warning says what will fail.
 
-Every command that generates a `keychain`, break-glass or CI key takes `--pq` / `--no-pq` (a YubiKey key too, with [its own rules](#which-yubikey-key-types-sopsy-makes)):
+Every command that generates a `keychain`, break-glass or CI key takes `--pq` / `--no-pq` ([Secure Enclave](#which-secure-enclave-key-types-sopsy-makes) and [YubiKey](#which-yubikey-key-types-sopsy-makes) keys too, with their own rules):
 
 | Flags | Key |
 | --- | --- |
@@ -426,7 +443,7 @@ Every command that generates a `keychain`, break-glass or CI key takes `--pq` / 
 
 **Existing repositories keep working.** Classic and post-quantum recipients mix freely in one `.sops.yaml`: sops wraps the data key for each, so a classic key still decrypts after a post-quantum member is approved. Nothing is migrated; rotate a key to post-quantum with `sopsy recipient rotate` when you choose to.
 
-`sopsy doctor` reports whether your sops reads post-quantum keys, and `sopsy deps` offers to upgrade it. `sopsy deps --check` fails on an old sops only in a repository whose `.sops.yaml` already lists a post-quantum recipient; elsewhere it warns, because an old sops still reads classic keys. The Secure Enclave makes its own key type, so `--pq` together with `--store enclave` is refused; when sopsy picks the Enclave itself, `--pq` only applies to the portable keys (`init`'s break-glass key). The same goes for a YubiKey whose `age-plugin-yubikey` is older than 0.6.0.
+`sopsy doctor` reports whether your sops reads post-quantum keys, and `sopsy deps` offers to upgrade it. `sopsy deps --check` fails on an old sops only in a repository whose `.sops.yaml` already lists a post-quantum recipient; elsewhere it warns, because an old sops still reads classic keys. `--pq` together with `--store enclave` or `--store yubikey` fails when the plugin, or the Mac, is too old for a post-quantum key. When sopsy picks that store itself, `--pq` is only a note for it and still applies to the portable keys (`init`'s break-glass key).
 
 ## Outdated tools
 
@@ -438,8 +455,27 @@ sopsy keeps working with older tools. It checks a version only when the key at h
 | `age` | making `age1pq1…` keys | 1.3.0 | new keys are classic X25519 |
 | `age-plugin-tag`, `age-plugin-tagpq` | encrypting to `age1tag1…` and `age1tagpq1…` keys | on `PATH`; age 1.4.0 ships both | `init`, `approve`, `recipient add` and other re-keying commands stop before using a YubiKey slot or changing a file; `join` and `recipient keygen` only warn |
 | `age-plugin-yubikey` | making and using `age1tag1…` and `age1tagpq1…` keys | 0.6.0 | 0.5.x makes an `age1yubikey1…` key |
+| `age-plugin-se` | making and using `age1tag1…` and `age1tagpq1…` keys (Apple Silicon, macOS 26) | 0.3.0 | new Secure Enclave keys are `age1se1…` keys |
+
+Without `age-plugin-tagpq`, a new Secure Enclave key is an `age1se1…` one too, since the Enclave has that choice.
 
 - **It upgrades the copy on `PATH` the way it was installed:** `brew upgrade` for Homebrew's, `cargo install --locked` for one Cargo built, which compiles from source and can take minutes. For any other copy it names the path and the version you need.
 - **It asks first.** `-y`/`--yes` or `SOPSY_ASSUME_YES=1` upgrades without asking; the variable counts whatever its value, so `SOPSY_ASSUME_YES=0` is a yes too. In a pipe, direnv or CI without them, sopsy only warns.
 - **No and Ctrl-C differ.** A no carries on with the older tool where that is possible. Ctrl-C or Esc stops the command before it makes a key or changes a file.
 - **One copy can hide another.** `~/.cargo/bin` often comes before Homebrew on `PATH`. `sopsy deps` and `sopsy doctor` warn when the first copy is older, and name both paths. Upgrade the first one, or remove it (`cargo uninstall …`) to use Homebrew's.
+
+### Which plugin version decrypts a tag key
+
+age 1.4.0 changed what its helpers write for `age1tag1…` and `age1tagpq1…` keys, and an older plugin cannot decrypt the new form. So a member with an old plugin can lose access to a file when **someone else** re-keys it with a newer age. Upgrading the plugin brings the access back; no data is lost.
+
+| Plugin of the key's owner | Encrypted with age 1.3.2's helper | Encrypted with age 1.4.0's helper |
+| --- | --- | --- |
+| `age-plugin-se` 0.2.x | decrypts | **does not decrypt** |
+| `age-plugin-se` 0.3.0 | decrypts | decrypts |
+| `age-plugin-yubikey` 0.5.x | does not decrypt | does not decrypt |
+| `age-plugin-yubikey` 0.6.0 | decrypts | decrypts |
+
+The answer is the same for `age1tag1…` and `age1tagpq1…`. This table was read from the tools' source code, not tried on hardware.
+
+- **Every owner of a tag key needs `age-plugin-se` 0.3.0 or `age-plugin-yubikey` 0.6.0.** Only the owner's own machine can check that: `sopsy doctor`, `sopsy deps --check` and every command that decrypts there flag an older plugin, and sopsy offers to upgrade it. The machine that re-keys cannot tell, so make sure the team has upgraded first.
+- `age1se1…` and `age1yubikey1…` keys are not affected. Their own plugins encrypt to them, in a form that has not changed.

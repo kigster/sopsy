@@ -1,6 +1,6 @@
 # Decisions on outdated tools
 
-Which versions of `sops`, `age`, `age-plugin-yubikey` and `op` sopsy needs, when it checks, and how it upgrades. The code is `src/tools/`; the key types themselves are in [decisions on post-quantum age keys](decisions-on-post-quantum-keys.md).
+Which versions of `sops`, `age`, `age-plugin-yubikey`, `age-plugin-se` and `op` sopsy needs, when it checks, and how it upgrades. The code is `src/tools/`; the key types themselves are in [decisions on post-quantum age keys](decisions-on-post-quantum-keys.md).
 
 ## What each kind of key needs
 
@@ -10,6 +10,7 @@ Which versions of `sops`, `age`, `age-plugin-yubikey` and `op` sopsy needs, when
 | `age` | making `age1pq1…` keys | version 1.3.0 | classic X25519 key |
 | `age` | encrypting to `age1tag1…` / `age1tagpq1…` | `age-plugin-tag` / `age-plugin-tagpq` on `PATH` | no other key type with plugin 0.6.0: see below |
 | `age-plugin-yubikey` | making or using `age1tag1…` / `age1tagpq1…` keys | version 0.6.0 | 0.5.x makes an `age1yubikey1…` key |
+| `age-plugin-se` | making or using `age1tag1…` / `age1tagpq1…` keys | version 0.3.0 | an `age1se1…` key |
 | `op` (`1password-cli`) | the `1password` key store | version 2.44.0 | `--store 1password` is refused |
 
 - **The helper on `PATH` decides, not the age version.** sops never runs `age`; it looks up the helper binary. The version does not tell whether it is there: age has the helpers in its source since [1.3.0](https://github.com/FiloSottile/age/tree/v1.3.0/extra) and in its release archives since [1.3.2](https://github.com/FiloSottile/age/releases/tag/v1.3.2), and Homebrew added them in a later rebuild of 1.3.2. An older age with its helpers on `PATH` is left alone.
@@ -45,7 +46,7 @@ sops on this machine would fail half way, so these stop first, and name the miss
 - sops: before every command but `doctor`, `deps` and `completion` (one `sops --version`).
 - age: before a post-quantum `keychain`, `1password`, break-glass or CI key is made.
 - The helpers: before encrypting or re-keying, when `.sops.yaml` lists a tag recipient or one is being approved or added. Looking on `PATH` comes first and starts no process.
-- `age-plugin-yubikey`: before a new YubiKey key, and before decrypting when `.sops.yaml` lists a tag key whose YubiKey identity is in the user's keys file. A teammate's tag key does not count: encrypting to it does not run the plugin.
+- `age-plugin-yubikey` and `age-plugin-se`: before a new key in that store, and before decrypting when `.sops.yaml` lists a tag key whose identity for that plugin is in the user's keys file. No other machine can check the plugin of a key's owner. `deps` and `doctor` name `age-plugin-se` only where the Enclave can make post-quantum keys. A teammate's tag key does not count: encrypting to it does not run the plugin.
 - `sopsy decrypt` in any other repository starts no extra process.
 
 ## The copy on `PATH` is upgraded the way it was installed
@@ -101,7 +102,7 @@ sops on this machine would fail half way, so these stop first, and name the miss
 - A version that cannot be read is a warning and never leads to an upgrade.
 - Every `--version` run goes through `tool_version::printed`, which turns off the online check of `sops --version` and waits at most 10 seconds. A tool that does not answer has an unreadable version, and is not asked again in the same run, unless an upgrade replaced it or a key depends on it.
 - After 2 seconds of waiting, one line on stderr says which tool sopsy waits for, only at a terminal.
-- **Silence never picks the type of a key.** Before a new `keychain`, break-glass, CI or YubiKey key, a `sops` or `age-plugin-yubikey` that did not answer is asked once more, since macOS can take long to check a new executable the first time. If it is still silent, no key is made and the error says to try again (`tool_version::ask_again_for_key`). `--no-pq` skips the question to sops, since any sops reads a classic key.
+- **Silence never picks the type of a key.** Before a new `keychain`, break-glass, CI, YubiKey or Secure Enclave key, a `sops`, `age-plugin-yubikey` or `age-plugin-se` that did not answer is asked once more, since macOS can take long to check a new executable the first time. If it is still silent, no key is made and the error says to try again (`tool_version::ask_again_for_key`). `--no-pq` skips the question to sops and `age-plugin-se`, since every version of them handles a classic key.
 
 ## Tests never reach a real installer, nor wait 10 seconds
 

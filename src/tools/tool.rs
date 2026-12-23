@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use super::catalog::Package;
 use crate::error::Result;
 use crate::hardware::vaults::one_password;
-use crate::hardware::yubikey;
+use crate::hardware::{enclave, yubikey};
 use crate::{age, sops};
 
 /// A tool's version: major, minor, patch.
@@ -22,15 +22,18 @@ pub enum Tool {
     YubikeyPlugin,
     /// `op`, the 1Password CLI.
     OnePasswordCli,
+    /// `age-plugin-se`.
+    EnclavePlugin,
 }
 
 impl Tool {
     /// Every checked tool.
-    pub const ALL: [Tool; 4] = [
+    pub const ALL: [Tool; 5] = [
         Tool::Sops,
         Tool::Age,
         Tool::YubikeyPlugin,
         Tool::OnePasswordCli,
+        Tool::EnclavePlugin,
     ];
 
     /// The tool's name, as in `sopsy deps` and the catalog. Its binary may be
@@ -41,6 +44,7 @@ impl Tool {
             Tool::Age => "age",
             Tool::YubikeyPlugin => yubikey::PLUGIN_BIN,
             Tool::OnePasswordCli => one_password::PACKAGE,
+            Tool::EnclavePlugin => enclave::PLUGIN_BIN,
         }
     }
 
@@ -56,6 +60,7 @@ impl Tool {
             Tool::Age => age::resolved_path(),
             Tool::YubikeyPlugin => yubikey::resolved_path(),
             Tool::OnePasswordCli => one_password::resolved_path(),
+            Tool::EnclavePlugin => enclave::resolved_path(),
         }
     }
 
@@ -66,6 +71,7 @@ impl Tool {
             Tool::Age => age::version(),
             Tool::YubikeyPlugin => yubikey::version(),
             Tool::OnePasswordCli => one_password::version(),
+            Tool::EnclavePlugin => enclave::version(),
         }
     }
 

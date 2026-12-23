@@ -26,7 +26,11 @@ pub const PLUGIN_BIN: &str = "age-plugin-se";
 /// Environment variable that overrides the `age-plugin-se` binary path.
 pub const PLUGIN_BIN_ENV: &str = "SOPSY_AGE_PLUGIN_SE_BIN";
 
-/// Prefix of every Secure Enclave age recipient.
+/// Prefix of every Secure Enclave identity handle.
+pub const IDENTITY_PREFIX: &str = "AGE-PLUGIN-SE-";
+
+/// Prefix of a recipient that can only be a Secure Enclave key. One may also
+/// be a [`super::tag`] recipient.
 pub const RECIPIENT_PREFIX: &str = "age1se1";
 
 /// Resolve the `age-plugin-se` binary to invoke, honoring [`PLUGIN_BIN_ENV`].
@@ -52,6 +56,28 @@ pub fn ensure_available() -> Result<()> {
         bin.to_string_lossy(),
         install_hint(&Platform::current())
     )))
+}
+
+/// The plugin sopsy runs, resolved on `PATH`; `None` when not installed.
+pub fn resolved_path() -> Option<std::path::PathBuf> {
+    which::which(plugin_bin()).ok()
+}
+
+/// The installed plugin's version. Touches no key.
+pub fn version() -> Result<crate::tools::Version> {
+    ensure_available()?;
+    crate::tool_version::version_of(PLUGIN_BIN, &plugin_bin())
+}
+
+/// Before a key whose type depends on the plugin's version is made: ask a plugin
+/// that did not answer once more. Still no answer is an error.
+pub(crate) fn ask_again_for_key() -> Result<()> {
+    crate::tool_version::ask_again_for_key(
+        PLUGIN_BIN,
+        &plugin_bin(),
+        "try again, or pass --no-pq for a classic key",
+    )
+    .map(drop)
 }
 
 /// How to install the plugin on `platform`.
@@ -228,7 +254,7 @@ pub fn generate_identity_with_args(extra_args: &[String]) -> Result<GeneratedIde
         return Err(Error::ProcessFailed {
             tool: PLUGIN_BIN.to_string(),
             code: output.status.code().unwrap_or(-1),
-            message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            message: failure_message(&output),
         });
     }
 
@@ -237,17 +263,33 @@ pub fn generate_identity_with_args(extra_args: &[String]) -> Result<GeneratedIde
     parse_keygen_output(&stdout, &stderr)
 }
 
+/// Why the plugin failed. It prints its errors on stdout.
+fn failure_message(output: &std::process::Output) -> String {
+    let printed = |stream: &[u8]| String::from_utf8_lossy(stream).trim().to_string();
+    match printed(&output.stderr) {
+        message if message.is_empty() => printed(&output.stdout),
+        message => message,
+    }
+}
+
 /// Parse the public key and identity from `age-plugin-se keygen` output.
 ///
 /// The public key is taken from the first line containing `public key:`
 /// (case-insensitive) — covering both the `# public key:` comment in the
-/// identity file and the `Public key:` summary printed to stderr. The identity
-/// is the first line beginning with `AGE-PLUGIN-SE`.
+/// identity file and the `Public key:` summary printed to stderr. A
+/// post-quantum key has two: `# public key:` with its classic name, and
+/// `# public key (post-quantum):`, which wins, since encrypting to the classic
+/// name leaves the ML-KEM half out. The identity is the first line beginning
+/// with `AGE-PLUGIN-SE`.
 fn parse_keygen_output(stdout: &str, stderr: &str) -> Result<GeneratedIdentity> {
-    let public_key = stdout
-        .lines()
-        .chain(stderr.lines())
-        .find_map(extract_public_key)
+    let named = |label: &str| {
+        stdout
+            .lines()
+            .chain(stderr.lines())
+            .find_map(|line| extract_public_key(line, label))
+    };
+    let public_key = named("public key (post-quantum):")
+        .or_else(|| named("public key:"))
         .ok_or_else(|| {
             Error::Validation("could not find a public key in age-plugin-se output".to_string())
         })?;
@@ -270,11 +312,11 @@ fn parse_keygen_output(stdout: &str, stderr: &str) -> Result<GeneratedIdentity> 
     })
 }
 
-/// Extract an `age1...` recipient from a line containing `public key:`.
-fn extract_public_key(line: &str) -> Option<String> {
+/// Extract an `age1...` recipient from a line containing the lowercase `label`.
+fn extract_public_key(line: &str, label: &str) -> Option<String> {
     let lower = line.to_ascii_lowercase();
-    let idx = lower.find("public key:")?;
-    let rest = line[idx + "public key:".len()..].trim();
+    let idx = lower.find(label)?;
+    let rest = line[idx + label.len()..].trim();
     let key = rest.split_whitespace().next()?;
     if key.starts_with("age1") {
         Some(key.to_string())
@@ -452,6 +494,19 @@ mod tests {
         assert_eq!(id.identity, "AGE-PLUGIN-SE-1QXYZ");
     }
 
+    /// What `keygen --pq` of 0.3.0 prints:
+    /// <https://github.com/remko/age-plugin-se/blob/v0.3.0/Sources/Plugin.swift>.
+    #[test]
+    fn a_post_quantum_key_is_registered_under_its_post_quantum_name() {
+        let stdout = "# created: 2026-12-23T09:00:00Z\n\
+             # access control: any biometry or passcode\n\
+             # public key: age1se1qclassic\n\
+             # public key (post-quantum): age1tagpq1qhybrid\n\
+             AGE-PLUGIN-SE-1QABC\n\n";
+        let id = parse_keygen_output(stdout, "").unwrap();
+        assert_eq!(id.public_key, "age1tagpq1qhybrid");
+    }
+
     #[test]
     fn missing_identity_is_an_error() {
         let err = parse_keygen_output("# public key: age1se1abc\n", "").unwrap_err();
@@ -476,6 +531,6 @@ mod tests {
         assert_eq!(id.public_key, "age1se1qrealkey");
 
         // And a lone non-age token yields the "no public key" validation error.
-        assert!(extract_public_key("Public key: nope").is_none());
+        assert!(extract_public_key("Public key: nope", "public key:").is_none());
     }
 }

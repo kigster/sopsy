@@ -3,7 +3,7 @@
 
 use super::tool::{Tool, Version};
 use crate::hardware::vaults::one_password;
-use crate::hardware::{tag, yubikey};
+use crate::hardware::{enclave_pq, tag, yubikey};
 use crate::sops::{POST_QUANTUM_SINCE, display_version};
 
 /// The binary sops runs to encrypt to an `age1tag1…` recipient.
@@ -70,6 +70,30 @@ pub const ONE_PASSWORD_STORE: Requirement = Requirement {
     needed_by: "the 1Password key store needs",
     helpers: &[],
 };
+
+/// `age1tag1…` and `age1tagpq1…` keys in the Secure Enclave: making them, and
+/// decrypting whatever version of age encrypted to them.
+pub const ENCLAVE_TAG: Requirement = Requirement {
+    tool: Tool::EnclavePlugin,
+    minimum: enclave_pq::TAG_KEYS_SINCE,
+    needed_by: "`age1tag1…` and `age1tagpq1…` Secure Enclave keys need",
+    helpers: &[],
+};
+
+/// What every kind of key sopsy makes on this machine needs, strictest first
+/// for each tool, and age before the plugins whose keys depend on it.
+pub fn key_requirements() -> Vec<Requirement> {
+    let mut needed = vec![
+        SOPS_POST_QUANTUM,
+        AGE_TAG_HELPERS,
+        AGE_POST_QUANTUM,
+        YUBIKEY_TAG,
+    ];
+    if enclave_pq::unsupported_here().is_none() {
+        needed.push(ENCLAVE_TAG);
+    }
+    needed
+}
 
 /// What encrypting to the tag recipients in `text` (a `.sops.yaml`, a public
 /// key) needs; `None` when it names none.

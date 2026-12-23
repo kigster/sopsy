@@ -57,7 +57,7 @@ git commit -m "Add CI recipient"
 
 ## Decrypting secrets in CI: usage
 
-Only jobs that actually consume secrets need the key. The runner needs just `sops` - no `age`, no `age-plugin-se`, no macOS (the CI identity is a plain portable key, so the Enclave plugin is never invoked):
+Only jobs that actually consume secrets need the key. The runner needs just `sops` - no `age`, no `age-plugin-se`, no macOS (the CI identity is a plain portable key, so the Enclave plugin is never invoked). A job that **encrypts or re-keys** (`sopsy encrypt`, `rotate-data-key`, `approve`) also needs `age-plugin-tag` and `age-plugin-tagpq` on its `PATH` when a member has an `age1tag1…` or `age1tagpq1…` hardware key. Both are in age's release archive since 1.3.2, next to `age`; `sopsy deps --check` tells whether they are there. The usual job only decrypts:
 
 ```yaml
 name: deploy

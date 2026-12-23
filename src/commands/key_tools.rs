@@ -7,10 +7,10 @@ use std::path::Path;
 use crate::age::KeyType;
 use crate::commands::keys::NextStep;
 use crate::error::{Error, Result};
-use crate::hardware::{tag, yubikey};
+use crate::hardware::{enclave, enclave_pq, tag, yubikey};
 use crate::sops;
 use crate::tools::{
-    self, AGE_POST_QUANTUM, AGE_TAG_HELPERS, Outcome, Requirement, Status, YUBIKEY_TAG,
+    self, AGE_POST_QUANTUM, AGE_TAG_HELPERS, ENCLAVE_TAG, Outcome, Requirement, Status, YUBIKEY_TAG,
 };
 use crate::ui::{Ui, stderr};
 
@@ -97,6 +97,88 @@ pub(crate) fn check_yubikey_key(
     }
 }
 
+/// The key type to ask `age-plugin-se` for, never
+/// [`KeyType::PreferPostQuantum`]: post-quantum when this Mac, the plugin and
+/// age's helper can all do it, after offering upgrades, and classic with a
+/// warning otherwise.
+///
+/// With `--pq` a machine that cannot is an error when `named` (`--store` was
+/// given too), and a warning when sopsy picked the store: in `init`, `--pq`
+/// still governs the break-glass key. A missing helper is an error only when
+/// this machine encrypts to the key `next`.
+pub(crate) fn enclave_key_type(
+    ui: &Ui,
+    asked: KeyType,
+    named: bool,
+    extra_args: &[String],
+    next: NextStep,
+) -> Result<KeyType> {
+    let wanted = enclave_pq::wanted_key_type(asked, extra_args)?;
+    if wanted == KeyType::Classic {
+        if enclave_pq::forwards_classic_tag(extra_args) {
+            require_helper(ui, &tag_helper(tag::CLASSIC_PREFIX), next)?;
+            require_plugin_for_classic_tag_key(ui)?;
+        }
+        return Ok(KeyType::Classic);
+    }
+    let insists = wanted == KeyType::PostQuantum;
+    let helper = tag_helper(tag::POST_QUANTUM_PREFIX);
+    let problem = match enclave_plugin_problem(ui, (!insists).then_some(&helper))? {
+        Some(problem) => problem,
+        None if insists => {
+            require_helper(ui, &helper, next)?;
+            return Ok(KeyType::PostQuantum);
+        }
+        None => return Ok(KeyType::PostQuantum),
+    };
+    if insists && (named || enclave_pq::forwarded_key_type(extra_args).is_some()) {
+        return Err(Error::Validation(format!(
+            "{problem}. No key was made; pass --no-pq for a classic Secure Enclave key"
+        )));
+    }
+    stderr::warn(format!(
+        "{problem}; this Secure Enclave key is classic P-256 (`age1se1…`)"
+    ));
+    Ok(KeyType::Classic)
+}
+
+/// Refuse a classic tag key that the installed plugin could not decrypt with:
+/// `recipient rotate` would replace a working key with it.
+fn require_plugin_for_classic_tag_key(ui: &Ui) -> Result<()> {
+    enclave::ask_again_for_key()?;
+    match tools::ensure(ui, &ENCLAVE_TAG)? {
+        Outcome::Unmet(problem) | Outcome::Unknown(problem) => Err(Error::Validation(format!(
+            "{problem}. No key was made, since that plugin may not decrypt with an `age1tag1…` \
+             key; drop `--recipient-type=tag` for an `age1se1…` one"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Why this machine makes no post-quantum Enclave key, after offering to
+/// upgrade. `helper` is checked before the plugin is upgraded, and not at all
+/// when the plugin could not make the key anyway.
+fn enclave_plugin_problem(ui: &Ui, helper: Option<&Requirement>) -> Result<Option<String>> {
+    if let Some(reason) = enclave_pq::unsupported_here() {
+        return Ok(Some(reason));
+    }
+    enclave::ask_again_for_key()?;
+    let upgradable = matches!(ENCLAVE_TAG.status(), Status::Met | Status::Outdated(_));
+    let helper = helper.filter(|_| upgradable);
+    for requirement in helper.into_iter().chain([&ENCLAVE_TAG]) {
+        if let Outcome::Unmet(problem) | Outcome::Unknown(problem) = tools::ensure(ui, requirement)?
+        {
+            return Ok(Some(problem));
+        }
+    }
+    Ok(None)
+}
+
+/// The helper that encrypts to a tag recipient with this `prefix`.
+fn tag_helper(prefix: &str) -> Requirement {
+    tools::tag_helpers_for(prefix).unwrap_or(AGE_TAG_HELPERS)
+}
+
 /// `--pq` with a plugin too old for it: offer the upgrade before the key type
 /// is settled, which refuses `--pq` when it is still too old.
 pub(crate) fn offer_post_quantum_plugin(ui: &Ui) -> Result<()> {
@@ -116,12 +198,11 @@ fn helper_for_new_key(key_type: KeyType, extra_args: &[String]) -> Requirement {
         Some(forwarded) => forwarded == "tag",
         None => key_type == KeyType::Classic,
     };
-    tools::tag_helpers_for(if classic {
+    tag_helper(if classic {
         tag::CLASSIC_PREFIX
     } else {
         tag::POST_QUANTUM_PREFIX
     })
-    .unwrap_or(AGE_TAG_HELPERS)
 }
 
 /// Offer to upgrade age for the helper `needed`. Without it, a key this machine

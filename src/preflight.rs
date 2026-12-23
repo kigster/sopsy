@@ -28,7 +28,7 @@ use crate::cli::{Command, RecipientCommand, SecretsCommand};
 use crate::commands::recipient::current_repo_root;
 use crate::error::{Error, Result};
 use crate::sops;
-use crate::tools::{self, AGE_TAG_HELPERS, Outcome, Requirement, SOPS_POST_QUANTUM};
+use crate::tools::{self, AGE_TAG_HELPERS, Outcome, Requirement, SOPS_POST_QUANTUM, Tool};
 use crate::ui::{Ui, stderr};
 
 /// Check the tools `command` depends on, upgrading one that is too old when
@@ -44,8 +44,8 @@ pub fn run(ui: &Ui, command: &Command) -> Result<()> {
     if encrypts_to_recipients(command) && !AGE_TAG_HELPERS.helpers_on_path() {
         check_encrypting(ui)?;
     }
-    if uses_private_key(command) && !tools::own_yubikey_tag_keys().is_empty() {
-        check_own_yubikey(ui)?;
+    if uses_private_key(command) && tools::owns_tag_key() {
+        check_own_keys(ui)?;
     }
     Ok(())
 }
@@ -153,34 +153,40 @@ fn warn_about_fallback(problem: &str) {
 fn check_encrypting(ui: &Ui) -> Result<()> {
     warn_unless_met(
         ui,
-        tools::encrypting_needs,
-        "until then, encrypting and re-keying fail for the `age1tag1…` and `age1tagpq1…` \
-         recipients",
+        |root| Ok(tools::encrypting_needs(root)?.into_iter().collect()),
+        |_| {
+            "until then, encrypting and re-keying fail for the `age1tag1…` and `age1tagpq1…` \
+             recipients"
+                .to_string()
+        },
     )
 }
 
-/// Check the plugin when the user's own key here is a YubiKey tag key.
-fn check_own_yubikey(ui: &Ui) -> Result<()> {
-    warn_unless_met(
-        ui,
-        tools::own_yubikey_needs,
-        "until then, decrypting with your YubiKey may fail",
-    )
+/// Check the plugin of each tag key of the user's own that is listed here.
+fn check_own_keys(ui: &Ui) -> Result<()> {
+    warn_unless_met(ui, tools::own_key_needs, |requirement| {
+        format!(
+            "until then, decrypting with your {} may fail",
+            match requirement.tool {
+                Tool::EnclavePlugin => "Secure Enclave key",
+                _ => "YubiKey",
+            }
+        )
+    })
 }
 
 /// Find what the current repository needs, try to meet it, and warn with the
 /// `consequence` when that fails. The command still runs.
 fn warn_unless_met(
     ui: &Ui,
-    needs: impl FnOnce(&Path) -> Result<Option<Requirement>>,
-    consequence: &str,
+    needs: impl FnOnce(&Path) -> Result<Vec<Requirement>>,
+    consequence: impl Fn(&Requirement) -> String,
 ) -> Result<()> {
     let Ok(root) = current_repo_root() else {
         return Ok(());
     };
-    let requirement = match needs(&root) {
-        Ok(Some(requirement)) => requirement,
-        Ok(None) => return Ok(()),
+    let requirements = match needs(&root) {
+        Ok(requirements) => requirements,
         Err(err) => {
             stderr::warn(format!(
                 "could not check which tools the recipients need: {err}"
@@ -188,8 +194,11 @@ fn warn_unless_met(
             return Ok(());
         }
     };
-    if let Outcome::Unmet(problem) | Outcome::Unknown(problem) = tools::ensure(ui, &requirement)? {
-        stderr::warn(format!("{problem}; {consequence}"));
+    for requirement in &requirements {
+        if let Outcome::Unmet(problem) | Outcome::Unknown(problem) = tools::ensure(ui, requirement)?
+        {
+            stderr::warn(format!("{problem}; {}", consequence(requirement)));
+        }
     }
     Ok(())
 }

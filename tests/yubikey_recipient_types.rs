@@ -313,42 +313,105 @@ fn with_undeclared_request(allowed: &[&str], key: &str) -> Sandbox {
     sandbox
 }
 
+/// Every way to bring in a key made elsewhere, with `store` declared or not:
+/// `approve` reads it from the request, which has no `--store`.
+fn bring_in(
+    command: &str,
+    allowed: &[&str],
+    key: &str,
+    store: Option<&str>,
+) -> (Sandbox, assert_cmd::assert::Assert) {
+    if command == "approve" {
+        let sandbox = with_undeclared_request(allowed, key);
+        if let Some(store) = store {
+            let config = sandbox.read(".sopsy.yml").replacen(
+                "    state: pending\n",
+                &format!("    state: pending\n    store: {store}\n"),
+                1,
+            );
+            std::fs::write(sandbox.path().join(".sopsy.yml"), config).unwrap();
+        }
+        let run = sandbox.sopsy(&["approve", "carol", "--allow-expired"]);
+        return (sandbox, run);
+    }
+    let sandbox = Sandbox::new(allowed);
+    let mut arguments: Vec<&str> = command.split(' ').collect();
+    arguments.extend(["carol", "-p", key]);
+    arguments.extend(store.iter().flat_map(|store| ["--store", *store]));
+    let run = sandbox.sopsy(&arguments);
+    (sandbox, run)
+}
+
+const BRING_IN: [&str; 3] = ["join", "recipient add", "approve"];
+
+/// Both plugins make tag keys, so sopsy never fills in the store itself. Where
+/// the policy tells the two apart, it asks.
 #[test]
-fn an_undeclared_tag_key_is_a_yubikey_where_that_is_the_only_hardware_store() {
-    for allowed in [&["yubikey"][..], &["yubikey", "keychain"]] {
+fn an_undeclared_tag_key_is_refused_where_the_store_decides() {
+    for allowed in [
+        &["enclave"][..],
+        &["yubikey"],
+        &["keychain"],
+        &["yubikey", "keychain"],
+    ] {
         for key in [TAG, HYBRID] {
-            let added = Sandbox::new(allowed);
-            added
-                .sopsy(&["recipient", "add", "carol", "-p", key])
-                .success();
-            let approved = with_undeclared_request(allowed, key);
-            approved
-                .sopsy(&["approve", "carol", "--allow-expired"])
-                .success();
-            for sandbox in [added, approved] {
-                let config = sandbox.read(".sopsy.yml");
-                assert!(config.contains("store: yubikey"), "{config}");
-                assert!(sandbox.read(".sops.yaml").contains(key));
+            for command in BRING_IN {
+                let (sandbox, run) = bring_in(command, allowed, key, None);
+                let how = predicate::str::contains("--store enclave or --store yubikey");
+                let entry = predicate::str::contains("set `store:` on their .sopsy.yml entry");
+                if command == "approve" {
+                    run.failure().stderr(how.and(entry));
+                } else {
+                    run.failure().stderr(how.and(entry.not()));
+                    assert!(!sandbox.read(".sopsy.yml").contains(key));
+                }
+                assert!(!sandbox.read(".sops.yaml").contains(key), "{command}");
             }
         }
     }
 }
 
-/// Where only `enclave` is allowed the store must be declared, and each
-/// command says how in its own terms: `approve` has no `--store`.
 #[test]
-fn an_undeclared_tag_key_is_refused_where_only_the_enclave_is_allowed() {
-    Sandbox::new(&["enclave"])
-        .sopsy(&["recipient", "add", "carol", "-p", TAG])
-        .failure()
-        .stderr(predicate::str::contains("pass --store to declare it"));
-    with_undeclared_request(&["enclave"], TAG)
-        .sopsy(&["approve", "carol", "--allow-expired"])
-        .failure()
-        .stderr(
-            predicate::str::contains("set `store:` on their .sopsy.yml entry")
-                .and(predicate::str::contains("pass --store").not()),
-        );
+fn an_undeclared_tag_key_is_recorded_without_a_store_where_either_will_do() {
+    for (allowed, hints) in [
+        (&[][..], 0),
+        (&["enclave", "yubikey"], 1),
+        (&["yubikey", "enclave", "keychain"], 1),
+    ] {
+        for key in [TAG, HYBRID] {
+            for command in BRING_IN {
+                let (sandbox, run) = bring_in(command, allowed, key, None);
+                run.success().stderr(
+                    predicate::str::contains("--store enclave or --store yubikey").count(hints),
+                );
+                let config = sandbox.read(".sopsy.yml");
+                assert!(config.contains(key), "{config}");
+                assert!(!config.contains("store:"), "{config}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_declared_tag_key_is_held_to_the_policy() {
+    for key in [TAG, HYBRID] {
+        for command in BRING_IN {
+            for allowed in ["enclave", "yubikey"] {
+                for declared in ["enclave", "yubikey"] {
+                    let (sandbox, run) = bring_in(command, &[allowed], key, Some(declared));
+                    if declared == allowed {
+                        run.success();
+                        let config = sandbox.read(".sopsy.yml");
+                        assert!(config.contains(&format!("store: {declared}")), "{config}");
+                    } else {
+                        run.failure().stderr(predicate::str::contains(format!(
+                            "key store `{declared}` is not allowed"
+                        )));
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -397,19 +460,6 @@ fn a_touch_is_announced_only_when_the_plugin_asks_for_one() {
         let out = String::from_utf8_lossy(&assert.get_output().stdout).into_owned();
         assert_eq!(out.contains("you must touch the YubiKey"), touch, "{out}");
     }
-}
-
-#[test]
-fn a_tag_key_without_a_store_is_recorded_without_one_where_both_are_allowed() {
-    let both = Sandbox::new(&["onchip", "exthardware"]);
-    both.sopsy(&["recipient", "add", "carol", "-p", TAG])
-        .success();
-    assert!(!both.read(".sopsy.yml").contains("store:"));
-
-    let one = Sandbox::new(&["yubikey"]);
-    one.sopsy(&["recipient", "add", "carol", "-p", TAG, "--store", "enclave"])
-        .failure()
-        .stderr(predicate::str::contains("allows only: yubikey"));
 }
 
 /// An entry written without a `store:` still loads and can be approved.

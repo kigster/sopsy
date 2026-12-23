@@ -21,6 +21,7 @@
 //! this machine can use. It never picks `1password`: only `--store` does. See `.plans/001-yubikey-support/plan.md`.
 
 pub mod enclave;
+pub mod enclave_pq;
 pub mod retired;
 pub mod tag;
 pub mod vaults;
@@ -530,7 +531,9 @@ pub struct KeyOptions {
     pub yubikey: yubikey::GenerateOptions,
     /// Always generate a new YubiKey key rather than reuse a matching one.
     pub new_slot: bool,
-    /// Post-quantum or classic, for the software vaults.
+    /// Post-quantum or classic, for the software vaults and the Enclave. An
+    /// Enclave key is post-quantum only for [`age::KeyType::PostQuantum`]: the
+    /// caller settles [`age::KeyType::PreferPostQuantum`] first.
     pub key_type: age::KeyType,
 }
 
@@ -552,8 +555,25 @@ pub fn generate(
             if options.without_touch {
                 args.push("--access-control=none".to_string());
             }
+            let post_quantum = options.key_type == age::KeyType::PostQuantum;
+            if post_quantum && !extra_args.iter().any(|arg| arg == enclave_pq::PLUGIN_FLAG) {
+                args.push(enclave_pq::PLUGIN_FLAG.to_string());
+            }
             args.extend(extra_args.iter().cloned());
-            Ok((enclave::generate_identity_with_args(&args)?, false))
+            let identity =
+                enclave::generate_identity_with_args(&args).map_err(|err| match err {
+                    Error::ProcessFailed {
+                        tool,
+                        code,
+                        message,
+                    } if post_quantum => Error::ProcessFailed {
+                        tool,
+                        code,
+                        message: format!("{message} (pass --no-pq for a classic key)"),
+                    },
+                    other => other,
+                })?;
+            Ok((identity, false))
         }
         Store::YubiKey => {
             let mut opts = options.yubikey.clone();

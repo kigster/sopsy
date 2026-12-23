@@ -29,9 +29,7 @@ use crate::error::{Error, Result};
 use crate::git;
 use crate::hardware::vaults::{Finding, VaultKind};
 use crate::key_command;
-use crate::tools::{
-    self, AGE_TAG_HELPERS, Requirement, SOPS_POST_QUANTUM, Status, Tool, YUBIKEY_TAG,
-};
+use crate::tools::{self, AGE_POST_QUANTUM, Requirement, SOPS_POST_QUANTUM, Status, Tool};
 use crate::ui::Ui;
 
 mod keys_file;
@@ -212,8 +210,11 @@ fn tool_checks(ui: &Ui) {
         }
     }
     sops_version_check(ui);
-    for requirement in [AGE_TAG_HELPERS, YUBIKEY_TAG] {
-        tool_version_check(ui, &requirement);
+    for requirement in tools::key_requirements() {
+        // sops has its own line, and age's helpers are the stricter need.
+        if ![SOPS_POST_QUANTUM, AGE_POST_QUANTUM].contains(&requirement) {
+            tool_version_check(ui, &requirement);
+        }
     }
 }
 

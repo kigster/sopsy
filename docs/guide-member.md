@@ -87,7 +87,7 @@ From inside the cloned repo:
 sopsy join alice          # use your own handle instead of "alice"
 ```
 
-This generates your Secure Enclave identity (Touch ID may prompt; the private key never leaves the chip), shows your public key, and records a **pending** entry in `.sopsy.yml` with a timestamp. A pending entry is *not* in `.sops.yaml`, so it grants nothing yet — it is purely a request.
+This generates your Secure Enclave identity (Touch ID may prompt; the private key never leaves the chip, and on macOS 26 it is [post-quantum](key-stores.md#which-secure-enclave-key-types-sopsy-makes)), shows your public key, and records a **pending** entry in `.sopsy.yml` with a timestamp. A pending entry is *not* in `.sops.yaml`, so it grants nothing yet — it is purely a request.
 
 > [!TIP]
 >
@@ -204,7 +204,8 @@ flowchart TD
 | `.sopsy.yml not found — run sopsy init`    | The repo wasn't bootstrapped with sopsy; the owner should run `sopsy init`. |
 | *sops X is older than 3.12.0, which post-quantum age keys need* | Your sops cannot read post-quantum (`age1pq1…`) keys, so your new keys are classic. If `.sops.yaml` already lists an `age1pq1…` recipient, encrypting, editing and re-keying fail until you upgrade. Run `sopsy deps` (or `brew upgrade sops`). |
 | *`sops --version` did not answer within 10 seconds, twice* | The first start of a new `sops` can be slow, and sopsy makes no key until it knows which keys your sops reads. Try again. If it stays silent, run `sops --version` yourself to see why. |
-| *`age-plugin-tag` (or `age-plugin-tagpq`) is not on PATH* | sops runs it to encrypt to a hardware `age1tag…` key. Run `sopsy deps`; age 1.4.0 ships both. If you are joining, this is only a warning: whoever approves you needs it. Decrypting works without them. |
+| *`age-plugin-tag` (or `age-plugin-tagpq`) is not on PATH* | sops runs it to encrypt to a hardware `age1tag…` key: a YubiKey's, or a Secure Enclave one. Run `sopsy deps`; age 1.4.0 ships both. If you are joining, this is only a warning: whoever approves you needs it. Decrypting works without them. |
+| *age-plugin-se (or age-plugin-yubikey) X is older than Y, which … keys need* | Your key is an `age1tag…` one, and your plugin may not decrypt files that a teammate re-keys with age 1.4.0. Run `sopsy deps`; see [which plugin version decrypts a tag key](key-stores.md#which-plugin-version-decrypts-a-tag-key). |
 
 ## FAQ
 

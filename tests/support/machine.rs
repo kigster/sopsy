@@ -145,6 +145,18 @@ impl Machine {
                    *) echo '#    Recipient: age1tagpq1qnew';; esac\n\
                    echo AGE-PLUGIN-YUBIKEY-1FEZ4WS6VRE6;;\nesac"
             }
+            // `keygen` as 0.3.0 prints it: a post-quantum key has two names.
+            // https://github.com/remko/age-plugin-se/blob/v0.3.0/Sources/Plugin.swift
+            "age-plugin-se" => {
+                "case \"$*\" in\n\
+                 *--recipient-type=tag*) name=age1tag1qnew;;\n\
+                 *) name=age1se1qnew;;\nesac\n\
+                 echo '# created: 2026-12-23T09:00:00Z'\n\
+                 echo '# access control: any biometry or passcode'\n\
+                 echo \"# public key: $name\"\n\
+                 case \"$*\" in *--pq*) echo '# public key (post-quantum): age1tagpq1qnew';; esac\n\
+                 echo AGE-PLUGIN-SE-1VESKKEGWFK8LM"
+            }
             _ => "",
         };
         format!(
@@ -186,6 +198,12 @@ impl Machine {
         binary
     }
 
+    /// Give the machine a Secure Enclave, with Homebrew's plugin at `version`.
+    pub fn enclave(&self, version: &str) {
+        self.homebrew("age-plugin-se", "age-plugin-se", version);
+        std::fs::write(self.path("has-enclave"), "").unwrap();
+    }
+
     /// Install `executable` at `version` by hand, ahead of Homebrew's.
     pub fn by_hand(&self, executable: &str, version: &str) -> PathBuf {
         let version_file = self.path(&format!("{executable}.version"));
@@ -223,6 +241,15 @@ impl Machine {
         std::fs::write(
             self.path("keys.txt"),
             format!("# sopsy: me\n# public key: {recipient}\nAGE-PLUGIN-YUBIKEY-1F4Y5U3GMLTK7Q\n"),
+        )
+        .unwrap();
+    }
+
+    /// Put a Secure Enclave handle for `recipient` in the user's keys file.
+    pub fn owns_enclave_key(&self, recipient: &str) {
+        std::fs::write(
+            self.path("keys.txt"),
+            format!("# sopsy: me\n# public key: {recipient}\nAGE-PLUGIN-SE-1VESKKEGWFK8LM\n"),
         )
         .unwrap();
     }
@@ -285,6 +312,14 @@ impl Machine {
             .env("SOPSY_USB_LIST_BIN", self.path("usb"))
             .env("SOPSY_KEYCHAIN_BIN", self.path("fake-keyring"))
             .args(arguments);
+        // The override stands for a Mac that makes post-quantum keys, so the
+        // tests run on Linux too.
+        if self.path("has-enclave").exists() {
+            command.env(
+                "SOPSY_AGE_PLUGIN_SE_BIN",
+                self.path("homebrew/bin/age-plugin-se"),
+            );
+        }
         command
     }
 

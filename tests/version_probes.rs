@@ -260,6 +260,41 @@ fn a_silent_yubikey_plugin_is_asked_again_before_a_key_is_made() {
         .stdout(contains("age1tagpq1qnew"));
 }
 
+#[test]
+fn a_silent_enclave_plugin_is_asked_again_before_a_key_is_made() {
+    const NEW_ENCLAVE_KEY: [&str; 4] = ["recipient", "keygen", "--store", "enclave"];
+    let plugin = "homebrew/opt/age-plugin-se/bin/age-plugin-se";
+    for flags in [&[][..], &["--pq"], &["--", "--recipient-type=tag"]] {
+        let machine = Machine::new();
+        machine.enclave("0.3.0");
+        hangs_when(&machine.path(plugin), "--version", "true");
+        impatient(&machine, &[&NEW_ENCLAVE_KEY[..], flags].concat())
+            .assert()
+            .failure()
+            .stderr(contains(
+                "`age-plugin-se --version` did not answer within 3 seconds, twice. \
+                 No key was made; try again, or pass --no-pq for a classic key",
+            ));
+        assert!(!machine.log("age-plugin-se").contains("keygen"));
+    }
+    // A slow first start does not weaken the key.
+    let machine = Machine::new();
+    machine.enclave("0.3.0");
+    hangs_when(&machine.path(plugin), "--version", &first_time(&machine));
+    impatient(&machine, &NEW_ENCLAVE_KEY)
+        .assert()
+        .success()
+        .stdout(contains("age1tagpq1qnew"));
+    // An `age1se1…` key does not depend on the version.
+    let machine = Machine::new();
+    machine.enclave("0.3.0");
+    hangs_when(&machine.path(plugin), "--version", "true");
+    impatient(&machine, &[&NEW_ENCLAVE_KEY[..], &["--no-pq"]].concat())
+        .assert()
+        .success()
+        .stdout(contains("age1se1qnew"));
+}
+
 const WAITING: &str = "waiting for `sops --version`";
 
 #[test]

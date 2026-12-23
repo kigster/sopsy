@@ -39,7 +39,7 @@ OPENAI_API_KEY
 
 - Private keys are created in the Secure Enclave chip of an Apple Silicon Mac, or on a YubiKey
 - Software storage, such as the macOS Keychain or 1Password, is also supported
-- New software and portable keys are post-quantum (ML-KEM-768 + X25519) by default; `--no-pq` makes a classic one
+- New keys are post-quantum by default, in every store that can make them (ML-KEM-768 with X25519 or P-256); `--no-pq` makes a classic one
 - New teammates run `sopsy join`, and any active member approves them with `sopsy approve`
 - `sopsy run` hands secrets to your app without a plaintext file on disk
 - `sopsy dotenv decrypt` prints safe `export` lines for direnv, and `sopsy dotenv run` runs a shell command line that can expand `$NAME`
@@ -71,13 +71,18 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 >
 > **Breaking changes between 2.3.0 → the next release**
 >
+> - **New hardware keys are `age1tagpq1…` keys, and encrypting to one needs `age-plugin-tagpq`,** which comes with age (1.4.0 from Homebrew, 1.3.2 or newer from its release archive). This holds for a Secure Enclave key on macOS 26 and a YubiKey key with `age-plugin-yubikey` 0.6.0. Existing `age1se1…` and `age1yubikey1…` keys keep working unchanged.
+>   - **A teammate or CI image without the helper** can still decrypt, `edit` and `set`. `encrypt`, `approve`, `recipient add` / `remove` and `rotate-data-key` fail there: this version names the missing helper, and sopsy 2.3.0 shows sops's own error.
+>   - **sopsy 2.3.0 also refuses to `approve` or `recipient add` such a key.** Upgrade the approver first, or make the key with `--no-pq`: that gives an `age1se1…` Secure Enclave key, which 2.3.0 accepts. A YubiKey has no such choice with plugin 0.6.0.
+>   - **The owner of an `age1tag1…` or `age1tagpq1…` key needs `age-plugin-se` 0.3.0 or `age-plugin-yubikey` 0.6.0,** or files that others re-key with age 1.4.0 stop decrypting for them. See [which plugin version decrypts a tag key](docs/key-stores.md#which-plugin-version-decrypts-a-tag-key).
 > - **A repository that uses the new `1password` store needs sopsy 2.4.0 or newer for every member.** Once `.sopsy.yml` records a `1password` key or lists `1password` in `key_policy.allowed`, an older sopsy cannot use the file. Repositories that do not use it are not affected.
 > - **`key_policy.allowed: software` now also allows `1password`.** To keep members to the OS keychain, list `keychain` instead.
+> - **An `age1tag1…` or `age1tagpq1…` key made elsewhere needs a declared store** where `key_policy.allowed` lists only one of `enclave` and `yubikey`, or neither: pass `--store enclave` or `--store yubikey` to `join -p`, `recipient add -p` or `init -p`. The Secure Enclave and a YubiKey both make such keys. 2.3.0 took every `age1tag1…` key for a YubiKey one. Where both are allowed, as `init` records by default, the key is accepted and recorded without a store. `approve` refuses a request without a store; the member joins again with `--store`, or sets `store:` on the entry. Members recorded with a store are not affected.
 > - **The plaintext `file` key store is removed.** sopsy no longer writes a member's private key to disk: `--store file`, `file` in `--allow-stores` and `file` in `SOPSY_PRIVATE_KEY_STORE_PRIORITY` are errors that name the other stores, and the `software` group means `keychain` and the new `1password`.
 >   - **A key already in your `keys.txt` still decrypts.** `sopsy doctor` points it out. Move off it with `sopsy recipient rotate`, then remove the old line yourself: see [Moving off the `file` store](docs/key-stores.md#moving-off-the-file-store).
 >   - **A `.sopsy.yml` that names `file` still loads, with a warning.** In a list with other stores, `file` is ignored and the others keep their meaning. A list of only `file` admits no new member key until you replace it with other stores in `key_policy.allowed`. Do not leave the list empty: that allows every store. A pending request with a `file` key cannot be approved: the member joins again.
 >   - **A machine with no Secure Enclave, YubiKey or keyring** (headless Linux) has no store for a member key but 1Password with a service account, and sopsy says so before making one.
-> - **`-y`/`--yes` and `SOPSY_ASSUME_YES` now also upgrade `age` and `age-plugin-yubikey`,** not only `sops`, and with Cargo as well as Homebrew. This happens only when the tool is too old for the key at hand, or in `sopsy deps`. `cargo install` compiles from source and can take minutes. Any value of the variable counts, `SOPSY_ASSUME_YES=0` included. Without them, a run with no terminal still only warns. See [Outdated tools](docs/key-stores.md#outdated-tools).
+> - **`-y`/`--yes` and `SOPSY_ASSUME_YES` now also upgrade `age`, `age-plugin-yubikey` and `age-plugin-se`,** not only `sops`, and with Cargo as well as Homebrew. This happens only when the tool is too old for the key at hand, or in `sopsy deps`. `cargo install` compiles from source and can take minutes. Any value of the variable counts, `SOPSY_ASSUME_YES=0` included. Without them, a run with no terminal still only warns. See [Outdated tools](docs/key-stores.md#outdated-tools).
 > - **`--store auto` stops on a Mac whose Secure Enclave needs `age-plugin-se` installed by hand,** instead of using the keychain with a warning: Apple Silicon on macOS 13 to 15, and Intel Macs with a T2 chip. The error says which release to install. **This includes CI runners and virtual machines** with such a macOS: `sopsy init -y --allow-stores any` now also needs `--store keychain` there (or the plugin, or a YubiKey). See [Installing the plugin by hand](docs/key-stores.md#installing-the-plugin-by-hand).
 > - **A Mac that lacks only `age-plugin-se` is no longer offered the keychain first.** Where Homebrew has the plugin (Apple Silicon, macOS 26 or newer), `init`, `join`, `recipient keygen` and `recipient rotate` at a terminal now offer to install it. After a no, ENTER stops, and the keychain is a choice you pick by name.
 > - **`sopsy deps --dry-run` fails where the real run would,** for example when a tool is missing and there is no Homebrew to install it with. It used to exit 0.
@@ -153,6 +158,8 @@ Each member's private key lives in one of four **key stores**, strongest first. 
 | `1password` | Your own 1Password vault. Only `--store 1password` picks it, never `auto`. Not yet tried on a real account | The 1Password app (Touch ID)  | [1Password keys](docs/key-stores.md#1password-keys)                    |
 
 The hardware stores never let the private key out, with one exception: an `age1tagpq1…` YubiKey key has a P-256 half that never leaves, but the seed of its post-quantum half can be read off the YubiKey, with the PIN, or without one if the PIN policy is `never` ([details](docs/key-stores.md#which-yubikey-key-types-sopsy-makes)). The keychain is for machines with neither, and sopsy warns when it uses it. No store writes your private key to disk in plaintext.
+
+A new Secure Enclave key is **post-quantum** too, on macOS 26 with `age-plugin-se` 0.3.0: hybrid ML-KEM-768 + P-256, with both halves inside the Enclave. See [its key types](docs/key-stores.md#which-secure-enclave-key-types-sopsy-makes).
 
 Software and portable keys (`keychain`, `1password`, break-glass and CI) are **post-quantum** by default: hybrid ML-KEM-768 + X25519, which needs sops 3.12.0 or newer. sopsy checks sops before most commands and can upgrade it with `brew upgrade sops`; `--no-pq` makes a classic X25519 key. See [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
 
@@ -296,7 +303,7 @@ git commit -m "Add encrypted secrets managed by sopsy"
 >
 > Never `git add .env` or any plaintext secret. `sopsy init` configures `.gitignore` to prevent this, and `sopsy check` will fail the build if a plaintext secret is ever tracked - but the first line of defense is you.
 
-The `sopsy init` run prints your **public recipient** prominently. That string (`age1se1...` for a Secure Enclave key, `age1tagpq1...` or `age1yubikey1...` for a YubiKey) is what your teammates and admins need to grant you access - it is safe to share. The matching private key of an `age1se1...` or `age1yubikey1...` key **never leaves the hardware**. The same is true of the P-256 half of an `age1tagpq1...` key, but the seed of its post-quantum half can be read off the YubiKey, with the PIN, or without one if the PIN policy is `never`.
+The `sopsy init` run prints your **public recipient** prominently. That string (`age1tagpq1...` for a Secure Enclave or YubiKey key, `age1se1...` or `age1yubikey1...` for a classic one) is what your teammates and admins need to grant you access - it is safe to share. The matching private key **never leaves the hardware**, with one exception: of a YubiKey's `age1tagpq1...` key only the P-256 half never leaves. The seed of its post-quantum half can be read off the YubiKey, with the PIN, or without one if the PIN policy is `never`.
 
 > [!TIP]
 >

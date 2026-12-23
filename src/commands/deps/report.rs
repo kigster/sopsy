@@ -3,20 +3,8 @@
 use std::path::Path;
 
 use crate::sops::display_version;
-use crate::tools::{
-    self, AGE_POST_QUANTUM, AGE_TAG_HELPERS, ONE_PASSWORD_STORE, Package, Requirement,
-    SOPS_POST_QUANTUM, Status, Tool, Version, YUBIKEY_TAG,
-};
+use crate::tools::{self, ONE_PASSWORD_STORE, Package, Requirement, Status, Tool, Version};
 use crate::ui::Ui;
-
-/// What every kind of key sopsy makes needs, strictest first for each tool, and
-/// age before the YubiKey plugin whose keys depend on it.
-const KEY_REQUIREMENTS: [Requirement; 4] = [
-    SOPS_POST_QUANTUM,
-    AGE_TAG_HELPERS,
-    AGE_POST_QUANTUM,
-    YUBIKEY_TAG,
-];
 
 /// A tool too old for `requirement`, at version `found`.
 pub(super) struct Outdated {
@@ -44,7 +32,7 @@ pub(super) fn report_and_collect_missing(ui: &Ui) -> Vec<&'static Package> {
 pub(super) fn report_outdated(ui: &Ui) -> Vec<Outdated> {
     let mut outdated: Vec<Outdated> = Vec::new();
     let mut reported: Vec<Tool> = Vec::new();
-    for requirement in KEY_REQUIREMENTS {
+    for requirement in tools::key_requirements() {
         if reported.contains(&requirement.tool) {
             continue;
         }
@@ -74,7 +62,7 @@ pub(super) fn report_unmet(ui: &Ui, requirement: Requirement, status: &Status) -
 /// The least version of `tool` that serves every kind of key. A requirement
 /// that a helper on `PATH` decides sets none.
 fn minimum_version(tool: Tool) -> Option<Version> {
-    KEY_REQUIREMENTS
+    tools::key_requirements()
         .iter()
         .chain([&ONE_PASSWORD_STORE])
         .filter(|requirement| requirement.tool == tool && !requirement.is_decided_by_helpers())
