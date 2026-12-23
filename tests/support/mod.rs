@@ -74,6 +74,12 @@ pub fn write_executable(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
     );
 }
 
+/// Copy the program `from` to `to`, for a test that runs the copy. A child `cp`
+/// does it, for the same reason as in [`write_executable`].
+pub fn copy_executable(from: impl AsRef<Path>, to: impl AsRef<Path>) {
+    std::fs::copy(from, to).unwrap();
+}
+
 /// A temp dir with an age key (`key.txt`), a `.sops.yaml` and
 /// `.env.encrypted` holding `dotenv`, made with the real `sops` and `age`.
 pub fn encrypted_dotenv(dotenv: &str) -> TempDir {
