@@ -59,6 +59,12 @@ pub(crate) fn example_variables() -> impl Iterator<Item = &'static str> {
 /// Run repository initialization.
 pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     ui.header("sopsy init — bootstrapping your encrypted repository");
+    if wants_break_glass(ui, args) && !ui.assumes_yes() && !ui.can_wait_for_a_word() {
+        return Err(Error::NonInteractive {
+            prompt: "type `stored` once the emergency key is stored safely".into(),
+            flag: "--no-emergency-keys (or run sopsy with a terminal for input)".into(),
+        });
+    }
 
     // 1. Resolve the repository root from the current directory.
     let cwd = std::env::current_dir()?;
@@ -1117,7 +1123,7 @@ mod tests {
 
         // A no is asked for once, and the emergency key is classic.
         run(
-            &Ui::scripted(vec![Answer::Yes(false), Answer::Enter]),
+            &Ui::scripted(vec![Answer::Yes(false), Answer::Text("stored".into())]),
             &args,
         )
         .unwrap();
@@ -1152,13 +1158,13 @@ mod tests {
             "--allow-stores=any",
             "--skip-deps",
         ]);
-        // No to the upgrade, yes to a new identity, its owner, and ENTER once
+        // No to the upgrade, yes to a new identity, its owner, and `stored` once
         // the emergency key is stored.
         let ui = Ui::scripted(vec![
             Answer::Yes(false),
             Answer::Yes(true),
             Answer::Text("me".into()),
-            Answer::Enter,
+            Answer::Text("stored".into()),
         ]);
         run(&ui, &args).unwrap();
         assert_eq!(tools.runs_of("age-keygen"), "-pq=false\n-pq=false\n");

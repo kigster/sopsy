@@ -48,7 +48,7 @@ Decided 2026-12-23, issue #109. The owner's rule: "The only plaintext keys ever 
 
 ## Portable keys
 
-- Only a break-glass key is written to disk, because the owner stores those files by hand. `recipient break-glass` deletes them once their storage is confirmed.
+- Only a break-glass key is written to disk, because the owner stores those files by hand. `recipient break-glass` deletes them once a person typed `stored`. A bare ENTER or anything typed ahead does not count, because the files are the only copy. It deletes only files that still hold the key it made.
 - `recipient ci` keeps the private key in memory. It goes to a command's standard input (`--pipe-to`), or onto the screen once. Never an argument, an environment variable or a file, which other programs can read.
 - A public key is registered only after the private key was stored. For `--pipe-to` that means exit status 0 and all of the input read. For the screen it means that a person typed `stored` after the key was shown. Neither `SOPSY_ASSUME_YES`, a pipe, a bare ENTER nor anything typed ahead stands in for that.
 - Whatever can be known to fail fails before a CI key is made, because the new key may replace a secret that works.

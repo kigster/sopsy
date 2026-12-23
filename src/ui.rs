@@ -36,6 +36,7 @@ mod fatal;
 mod printable;
 mod secret_screen;
 pub mod stderr;
+mod typed_word;
 
 pub use fatal::{print_fatal, set_color_flag};
 
@@ -111,8 +112,6 @@ pub(crate) enum Answer {
     Yes(bool),
     /// Typed text (an empty string takes the default, if there is one).
     Text(String),
-    /// ENTER for [`Ui::press_enter`].
-    Enter,
     /// Ctrl-C or Esc, at any prompt.
     Cancel,
     /// The prompt cannot be shown (no controlling terminal).
@@ -508,37 +507,6 @@ impl Ui {
         }
     }
 
-    /// Wait for the user to press ENTER, displaying `prompt` first.
-    ///
-    /// Returns [`Error::NonInteractive`] when prompting is disabled: this is a
-    /// blocking confirmation that cannot be satisfied without a terminal.
-    pub fn press_enter(&self, prompt: &str) -> Result<()> {
-        if !self.interactive {
-            return Err(Error::NonInteractive {
-                prompt: prompt.to_string(),
-                flag: "an interactive terminal (this step cannot be scripted)".to_string(),
-            });
-        }
-        if !AT_BLANK_LINE.load(Ordering::Relaxed) {
-            out!();
-        }
-        print!("{} ", self.paint(prompt, Style::new().green()));
-        let _ = std::io::stdout().flush();
-        #[cfg(test)]
-        if let Some(answer) = self.scripted_answer(prompt) {
-            let answer = answer?;
-            assert!(
-                matches!(answer, Answer::Enter),
-                "`{prompt}` expects Enter, got {answer:?}"
-            );
-            out!();
-            return Ok(());
-        }
-        let confirmed = confirm_enter(&mut std::io::stdin().lock());
-        out!();
-        confirmed
-    }
-
     /// Show `prompt` and wait for one keypress: ENTER returns `None`, one of
     /// `keys` returns `Some(key)`, Esc or Ctrl-C cancels. Other keys are ignored.
     ///
@@ -875,20 +843,6 @@ fn prompt_error(error: InquireError) -> Error {
     }
 }
 
-/// Read the line that answers a [`Ui::press_enter`] prompt from `input`.
-///
-/// End of input (a closed stdin, `</dev/null`, Ctrl-D on an empty line) is not
-/// a confirmation: nobody pressed ENTER, so the prompt counts as canceled. The
-/// portable-key ceremony relies on this, because what follows the prompt is the
-/// deletion of the only local copy of a private key.
-fn confirm_enter(input: &mut impl std::io::BufRead) -> Result<()> {
-    let mut line = String::new();
-    if input.read_line(&mut line)? == 0 {
-        return Err(Error::Canceled);
-    }
-    Ok(())
-}
-
 /// A scripted text answer, with an empty one taking `default`.
 #[cfg(test)]
 fn scripted_text(prompt: &str, answer: Answer, default: &str) -> String {
@@ -1039,11 +993,6 @@ mod tests {
         assert!(matches!(
             ui.text_with_default("Name?", "--name", "default")
                 .expect_err("text_with_default should refuse to prompt"),
-            Error::NonInteractive { .. }
-        ));
-        assert!(matches!(
-            ui.press_enter("Press ENTER:")
-                .expect_err("press_enter should refuse without a terminal"),
             Error::NonInteractive { .. }
         ));
         assert!(matches!(
@@ -1209,7 +1158,6 @@ mod tests {
             Answer::Yes(true),
             Answer::Text("typed".into()),
             Answer::Text(String::new()),
-            Answer::Enter,
             Answer::Text("hidden".into()),
         ]);
         assert_eq!(ui.select("pick one", "--x", opts()).unwrap(), "b");
@@ -1236,21 +1184,8 @@ mod tests {
             ui.text_with_default("name?", "--x", "dflt").unwrap(),
             "dflt"
         );
-        ui.press_enter("press ENTER").unwrap();
         ui.pause(Duration::from_millis(1));
         assert_eq!(ui.secret("Secret?", "--value").unwrap(), "hidden");
-    }
-
-    #[test]
-    fn enter_confirms_a_press_enter_prompt() {
-        assert!(confirm_enter(&mut "\n".as_bytes()).is_ok());
-        assert!(confirm_enter(&mut "done\n".as_bytes()).is_ok());
-    }
-
-    #[test]
-    fn end_of_input_cancels_a_press_enter_prompt() {
-        let err = confirm_enter(&mut "".as_bytes()).unwrap_err();
-        assert!(err.to_string().contains("prompt canceled"), "{err}");
     }
 
     #[test]
@@ -1274,11 +1209,5 @@ mod tests {
         let err = ui.select("pick", "--x", vec!["a".into()]).unwrap_err();
         assert!(err.to_string().contains("prompt canceled"), "{err}");
         assert!(ui.select("pick", "--x", Vec::new()).is_err());
-    }
-
-    #[test]
-    fn press_enter_needs_a_terminal() {
-        let err = noninteractive_ui().press_enter("press ENTER").unwrap_err();
-        assert!(matches!(err, Error::NonInteractive { .. }));
     }
 }

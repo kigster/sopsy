@@ -18,7 +18,7 @@ sopsy init -A onchip,exthardware     # hardware only: Enclave or YubiKey (unatte
 ```
 
 - Ada's own key goes in the best store her Mac has (`-s yubikey` to choose hers).
-- Interactive `init` also creates the **break-glass** key. Ada saves it in the team vault (for example 1Password) and presses ENTER; sopsy deletes the local copy.
+- Interactive `init` also creates the **break-glass** key. Ada saves it in the team vault (for example 1Password) and types `stored`; sopsy deletes the local copy.
 - CI never runs `init`. It gets its own portable key, stored as the `SOPS_AGE_KEY` CI secret: `sopsy recipient ci`.
 - She commits `.sops.yaml`, `.sopsy.yml`, `.sopsy.sha` and `.env.encrypted`.
 

@@ -28,7 +28,7 @@ impl<'a> Handover<'a> {
     fn choose(ui: &Ui, pipe_to: Option<&'a str>) -> Result<Self> {
         match pipe_to {
             Some(command) => Ok(Self::Pipe(command)),
-            None if ui.can_show_a_secret() => Ok(Self::Screen),
+            None if ui.can_wait_for_a_word() => Ok(Self::Screen),
             None => Err(Error::NonInteractive {
                 prompt: "show the private CI key once".into(),
                 flag: "--pipe-to '<command>' (for example --pipe-to 'gh secret set SOPS_AGE_KEY')"

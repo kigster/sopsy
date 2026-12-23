@@ -262,23 +262,16 @@ fn the_key_is_shown_once_cleared_and_then_registered() {
 
 #[test]
 fn an_interrupted_run_clears_the_screen_and_registers_nothing() {
-    let name = format!("interrupted-{}", std::process::id());
-    let terminate = || {
-        let status = std::process::Command::new("pkill")
-            .args(["-TERM", "-f", &format!("recipient ci --name {name}")])
-            .status();
-        assert!(status.unwrap().success());
-    };
     let machine = repository();
     let before = machine.repository_files();
     // Ctrl-C, Ctrl-D, Ctrl-\, Ctrl-Z and a signal from elsewhere.
     for keys in [Some("\x03"), Some("\x04"), Some("\x1c"), Some("\x1a"), None] {
-        let mut terminal = showing(&machine, &name);
+        let mut terminal = showing(&machine, "ci");
         match keys {
             Some(keys) => {
                 terminal.send(keys);
             }
-            None => terminate(),
+            None => terminal.signal(libc::SIGTERM),
         }
         terminal.expect(CLEARED);
         assert!(!terminal.finish().success(), "{}", terminal.output);

@@ -319,7 +319,7 @@ Only your own key can be rotated (`username` must match `$USER`; when either is 
 
 ### `recipient break-glass`
 
-Generate the offline emergency key in one guided ceremony: write `<output>.private` / `<output>.public`, prompt you to copy them into a secure store, wait for ENTER, then delete the local files and register the key as the break-glass recipient (re-keying every secret).
+Generate the offline emergency key in one guided ceremony: write `<output>.private` / `<output>.public`, prompt you to copy them into a secure store, wait until you type `stored`, then delete the local files and register the key as the break-glass recipient (re-keying every secret).
 
 | Argument / Flag       | Description                                                       |
 | --------------------- | ----------------------------------------------------------------- |
@@ -335,7 +335,9 @@ sopsy recipient break-glass -o break-glass
 
 > [!IMPORTANT]
 >
-> This step is interactive by design (it waits for you to confirm the key is stored safely before deleting it). For automation set `SOPSY_ASSUME_YES`, which assumes the confirmation - use it only when something else handles secure storage.
+> This step is interactive by design: it waits for you to type `stored` before it deletes the only local copy. A bare ENTER, or anything typed before the question, does not count, and input must be a terminal. sopsy deletes the files only if they still hold the key it made. Otherwise it leaves the changed file there and registers nothing.
+>
+> For automation set `SOPSY_ASSUME_YES`, which assumes the confirmation - use it only when something else handles secure storage.
 
 ### `recipient ci`
 
@@ -751,4 +753,4 @@ eval "$(sopsy completion zsh)"
 | `SOPSY_AGE_KEYGEN_BIN`             | Override the `age-keygen` binary path (used by break-glass; for testing).                                                             |
 | `SOPSY_BREW_BIN`                   | Override the `brew` binary that `sopsy deps`, `init` and the tool checks run (for testing). |
 | `SOPSY_CARGO_BIN`                  | Override the `cargo` binary that upgrades a tool installed with Cargo (for testing). |
-| `SOPSY_ASSUME_YES`                 | Assume interactive confirmations (break-glass press-ENTER, but not the one of `recipient ci`; `approve` vouch, upgrading an outdated tool). Any value counts, `0` included; unset it to be asked. For automation/CI only. |
+| `SOPSY_ASSUME_YES`                 | Assume interactive confirmations (the `stored` of break-glass, but not the one of `recipient ci`; `approve` vouch, upgrading an outdated tool). Any value counts, `0` included; unset it to be asked. For automation/CI only. |

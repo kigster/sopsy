@@ -100,6 +100,12 @@ impl Terminal {
         self
     }
 
+    /// Send the child `signal`, by its process id.
+    pub fn signal(&self, signal: libc::c_int) {
+        // SAFETY: kill takes no pointers, and `child` was not waited for yet.
+        assert_eq!(unsafe { libc::kill(self.child.id() as _, signal) }, 0);
+    }
+
     /// Wait for the child to end.
     pub fn finish(&mut self) -> ExitStatus {
         let deadline = Instant::now() + PATIENCE;
