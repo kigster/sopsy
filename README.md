@@ -320,7 +320,7 @@ The CLI is `clap`-based, so `sopsy --help` and `sopsy <command> --help` are alwa
 | --- | --- |
 | [How sopsy works](docs/how-it-works.md) | The [encryption and team onboarding flow](docs/how-it-works.md#encryption--team-onboarding-flow), the architecture, the `init` bootstrap flow, how encryption flows, the files sopsy manages, and why it works on real files only. |
 | [Key stores](docs/key-stores.md) | How sopsy picks a key store; Secure Enclave, YubiKey and keychain keys; moving off the old `file` store; break-glass keys; post-quantum keys. |
-| [Team scenarios](docs/team-scenarios.md) | One team, four key stores: the repository's store policy, and cutting down Touch ID and PIN prompts across worktrees with direnv. |
+| [Team scenarios](docs/team-scenarios.md) | One team, several key stores: the repository's store policy, and cutting down Touch ID and PIN prompts across worktrees with direnv. |
 | [Command reference](docs/commands.md) | Every command and flag, the global flags and the environment variables. |
 | [Using sopsy in CI](docs/ci.md) | The `sopsy check` gate, and decrypting secrets in a pipeline with `sopsy recipient ci`. |
 | [Member guide](docs/guide-member.md) | Joining a sopsy-managed repo with `sopsy join`, day-to-day workflow, and troubleshooting. |
