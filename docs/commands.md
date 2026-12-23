@@ -577,7 +577,7 @@ sopsy enclave --help        # age-plugin-se's own help
 
 ## `sopsy deps`
 
-Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se` on Apple Silicon, `age-plugin-yubikey` and `ykman`) with [Homebrew](https://brew.sh). It probes for each tool first and only installs the ones that are missing, so it is safe to run repeatedly. A sops older than 3.12.0 counts as outdated: `deps` offers to upgrade it with `brew upgrade sops`, asking first at a terminal and upgrading unasked only under `--yes` (see [Post-quantum keys need sops 3.12.0](key-stores.md#post-quantum-keys-need-sops-3120)). One Homebrew did not install gets a warning to upgrade it yourself; `deps` still succeeds. This is the *remedy* that pairs with `sopsy doctor`'s *diagnosis*.
+Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se`, `age-plugin-yubikey` and `ykman`) with [Homebrew](https://brew.sh). `age-plugin-se` is left out where Homebrew has no build of it: Intel Macs, and Apple Silicon before macOS 26. On Linux it only encrypts to a teammate's Secure Enclave key; it does not give the machine an Enclave. It probes for each tool first and only installs the ones that are missing, so it is safe to run repeatedly. A sops older than 3.12.0 counts as outdated: `deps` offers to upgrade it with `brew upgrade sops`, asking first at a terminal and upgrading unasked only under `--yes` (see [Post-quantum keys need sops 3.12.0](key-stores.md#post-quantum-keys-need-sops-3120)). One Homebrew did not install gets a warning to upgrade it yourself; `deps` still succeeds. This is the *remedy* that pairs with `sopsy doctor`'s *diagnosis*.
 
 | Flag        | Effect                                                        |
 | ----------- | ------------------------------------------------------------- |
@@ -634,7 +634,7 @@ eval "$(sopsy completion zsh)"
 | `SOPS_AGE_KEY`                     | Standard `sops` var holding a literal age identity - how CI decrypts (see [`recipient ci`](#recipient-ci)). sopsy never overrides it. |
 | `SOPSY_SOPS_BIN`                   | Override the `sops` binary path (primarily for testing).                                                                              |
 | `SOPSY_GIT_BIN`                    | Override the `git` binary path (for testing).                                                                                         |
-| `SOPSY_AGE_PLUGIN_SE_BIN`          | Override the `age-plugin-se` binary path (primarily for testing).                                                                     |
+| `SOPSY_AGE_PLUGIN_SE_BIN`          | Override the `age-plugin-se` binary path (for testing). A binary set here is taken as a working Secure Enclave, on any platform.      |
 | `SOPSY_AGE_PLUGIN_YUBIKEY_BIN`     | Override the `age-plugin-yubikey` binary path (for testing).                                                                          |
 | `SOPSY_YKMAN_BIN`                  | Override the `ykman` binary that sets a separate YubiKey PUK (for testing).                                                           |
 | `SOPSY_USB_LIST_BIN`               | Override the USB device listing used to count plugged-in YubiKeys (for testing).                                                      |

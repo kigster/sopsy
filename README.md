@@ -176,7 +176,7 @@ ______________________________________________________________________
 ```bash
 sopsy deps
 # or by hand:
-brew install sops age age-plugin-se age-plugin-yubikey ykman   # age-plugin-se: Apple Silicon only
+brew install sops age age-plugin-se age-plugin-yubikey ykman   # age-plugin-se: Linux, or Apple Silicon on macOS 26+
 ```
 
 > [!TIP]
@@ -187,7 +187,7 @@ brew install sops age age-plugin-se age-plugin-yubikey ykman   # age-plugin-se: 
 | -------------------- | ---------------------------------------------------------------- |
 | `sops`               | The encryption engine sopsy drives for every crypto op.          |
 | `age`                | The modern encryption library SOPS uses under the hood.          |
-| `age-plugin-se`      | Secure Enclave-backed `age` identities (Apple Silicon).          |
+| `age-plugin-se`      | Secure Enclave keys (Apple Silicon); on Linux, encrypts to them. |
 | `age-plugin-yubikey` | YubiKey-backed `age` identities (PIV slot, PIN + touch).         |
 | `ykman`              | YubiKey Manager; sets a PUK separate from the PIN.               |
 | `git`                | sopsy is repository-aware (already present on most Macs).        |

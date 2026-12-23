@@ -18,7 +18,10 @@ Decided 2026-11-03, PR #25.
 3. The repository's `key_policy.allowed`, in the order given to `init` **within each tier**: hardware stores always come before software, software before plaintext. Added after the security review: a committed list must not steer members onto a weaker store while a stronger one is allowed.
 4. Without a restriction: `enclave, yubikey, keychain, file`.
 
-Stores the machine cannot support (no Enclave on Linux or Intel Macs, no YubiKey plugged in) are skipped at run time; the committed list is never rewritten per machine.
+Stores the machine cannot support (no Enclave on Linux, no YubiKey plugged in) are skipped at run time; the committed list is never rewritten per machine.
+
+- `age-plugin-se` proves an Enclave on a Mac only. On Linux it is an encryption tool.
+- A Mac without the plugin stops and asks for it only where Homebrew can install it. Intel Macs, and Apple Silicon before macOS 26, move on to the next store.
 
 Rejected: a special rule that a plugged-in YubiKey always wins. It would silently override the order the admin chose; listing `yubikey` first expresses the same intent explicitly.
 
@@ -31,7 +34,7 @@ Rejected: a special rule that a plugged-in YubiKey always wins. It would silentl
 ## `init` installs supporting tools
 
 - `init` runs the `sopsy deps` install step first. Interactive runs ask; `-y` installs without asking; without Homebrew it warns and carries on. `--skip-deps` turns the step off (added after review, for shared or managed machines).
-- `sopsy deps` installs the full set, including `age-plugin-yubikey` and `ykman`, on every platform (`age-plugin-se` on Apple Silicon only).
+- `sopsy deps` installs the full set, including `age-plugin-yubikey` and `ykman`, on every platform. `age-plugin-se` is installed wherever Homebrew has a build of it: Linux, and Apple Silicon from macOS 26 on. `sops` needs it on Linux to encrypt to a teammate's Enclave key.
 
 ## Emergency (break-glass) key
 
