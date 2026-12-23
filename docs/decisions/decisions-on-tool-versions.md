@@ -56,12 +56,30 @@ sops on this machine would fail half way, so these stop first, and name the miss
 - The version (or the helper) is checked again after the upgrade.
 - An old `age-plugin-yubikey` is upgraded only once the helpers are on `PATH`. Without them, the `age1yubikey1…` keys of 0.5.x are the only ones that work, and the upgrade would take them away.
 
+## A missing tool comes from the package manager first on `PATH`
+
+- sopsy compares where Homebrew's `bin` (`brew --prefix`) and Cargo's (`CARGO_INSTALL_ROOT`, `CARGO_HOME`, then `~/.cargo`) are on `PATH`, symlinks resolved. The first one installs, so the copy just installed is the one that runs.
+- Homebrew has every tool. Cargo is a choice only for a tool with a `crate_name` in `src/tools/catalog.rs`: today `age-plugin-yubikey`.
+- Only one of them on `PATH`, or only one installed: that one, where it has the tool. Neither on `PATH`: Homebrew.
+- `ykman` comes from Homebrew even when Cargo is first: its crate, `ykman-cli`, has only pre-releases. Flip `crate_name` once a stable one is out.
+- After installing, sopsy checks that the new copy is the one on `PATH`, and warns when it is not.
+- `init` offers the same commands.
+
+## `deps --upgrade` brings every tool to its latest release
+
+- The flag is the consent, with or without a terminal. `--check` with it is a usage error.
+- Each copy is upgraded by the table above. One failure does not stop the others; `deps` lists them and exits non-zero.
+- `--dry-run` prints every command, then fails with what the real run could not do.
+- A Cargo pre-release is left alone. Cargo picks stable versions only, so it would fail or go backwards.
+- It upgrades `age-plugin-yubikey` even without age's helpers on `PATH`, unlike the offers: the user asked for the latest. Existing `age1yubikey1…` keys keep working.
+
 ## Consent
 
 - `-y`/`--yes` or `SOPSY_ASSUME_YES`, or a yes at a terminal (`tools::confirm`). With neither, sopsy never upgrades: a missing terminal is not consent to change the system.
 - A no at the prompt carries on without the upgrade, as a run without a terminal does. Ctrl-C or Esc (`Error::Canceled`) ends the command with a non-zero exit, before it makes a key or changes a file. `init` therefore settles the type of its emergency key before it writes anything.
 - A prompt that cannot be shown is a failed upgrade, not a cancel: it is a warning, so `sopsy decrypt` still runs.
 - `SOPSY_ASSUME_YES` counts as a yes whenever it is set, whatever its value: `SOPSY_ASSUME_YES=0` consents too. Unset it to be asked.
+- One question at most: Homebrew runs with no terminal on stdin and with `HOMEBREW_NO_ASK=1`, since sopsy already has consent.
 - The prompt names the tool, its version, the version needed, why, and the exact command. For Cargo it adds that compiling can take minutes.
 - Notices and the package manager's output go to stderr, so the stdout of `sopsy decrypt` stays clean.
 - A version that cannot be read is a warning and never leads to an upgrade.

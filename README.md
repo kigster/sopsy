@@ -76,7 +76,9 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 >   - **A `.sopsy.yml` that names `file` still loads, with a warning.** In a list with other stores, `file` is ignored and the others keep their meaning. A list of only `file` admits no new member key until you replace it with other stores in `key_policy.allowed`. Do not leave the list empty: that allows every store. A pending request with a `file` key cannot be approved: the member joins again.
 >   - **A machine with no Secure Enclave, YubiKey or keyring** (headless Linux) has no store for a member key, and sopsy says so before making one.
 > - **`-y`/`--yes` and `SOPSY_ASSUME_YES` now also upgrade `age` and `age-plugin-yubikey`,** not only `sops`, and with Cargo as well as Homebrew. This happens only when the tool is too old for the key at hand, or in `sopsy deps`. `cargo install` compiles from source and can take minutes. Any value of the variable counts, `SOPSY_ASSUME_YES=0` included. Without them, a run with no terminal still only warns. See [Outdated tools](docs/key-stores.md#outdated-tools).
+> - **`sopsy deps --dry-run` fails where the real run would,** for example when a tool is missing and there is no Homebrew to install it with. It used to exit 0.
 > - **Ctrl-C or Esc at an upgrade prompt now ends the command** with a non-zero exit. Until 2.3.0 it counted as a no. Answer no to carry on with the older tool.
+> - **`sopsy deps` and `init` may install `age-plugin-yubikey` with Cargo,** when Cargo's `bin` comes before Homebrew's on `PATH`, so the new copy is the one that runs. It compiles from source and can take minutes.
 >
 > **Breaking changes between 2.2.0 → 2.3.0**
 >
@@ -314,7 +316,7 @@ The CLI is `clap`-based, so `sopsy --help` and `sopsy <command> --help` are alwa
 | [`sopsy set` / `unset`](docs/commands.md#sopsy-set--sopsy-unset) | Change or remove one value without an editor. |
 | [`sopsy rotate-data-key`](docs/commands.md#sopsy-rotate-data-key) | Re-encrypt files under a new data key, for the same recipients. |
 | [`sopsy yubikey` / `enclave`](docs/commands.md#sopsy-yubikey--sopsy-enclave) | Pass arguments straight to `age-plugin-yubikey` or `age-plugin-se`. |
-| [`sopsy deps`](docs/commands.md#sopsy-deps) | Install the external tools with Homebrew, and upgrade outdated ones. |
+| [`sopsy deps`](docs/commands.md#sopsy-deps) | Install the external tools with Homebrew or Cargo; `--upgrade` brings them all to their latest release. |
 | [`sopsy completion`](docs/commands.md#sopsy-completion) | Print a shell completion script. |
 
 ## Documentation

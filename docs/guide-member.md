@@ -44,7 +44,7 @@ brew install kigster/tap/sopsy
 
 # Requires Rust toolchain
 cargo install sopsy
-sopsy deps # installs additional binaries
+sopsy deps # installs the tools sopsy needs; `--upgrade` later brings them up to date
 ```
 
 Confirm your machine is ready:

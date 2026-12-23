@@ -5,6 +5,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use super::catalog::Package;
 use super::tool::Version;
 use crate::brew;
 use crate::error::Result;
@@ -18,23 +19,24 @@ pub struct HiddenCopy {
     homebrew: (PathBuf, Version),
 }
 
-/// Look for a Homebrew copy of formula `name` newer than the one at `path`,
+/// Look for a Homebrew copy of `package` newer than the one at `path`,
 /// which is at `version`. `None` without Homebrew. A copy that is Homebrew's
 /// own is recognized by its path, without running `brew`.
 pub fn newer_homebrew_copy(
-    name: &str,
+    package: &Package,
     path: &Path,
     version: Version,
 ) -> Result<Option<HiddenCopy>> {
     let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    if is_in_cellar(&resolved, name) || !brew::is_available() {
+    if is_in_cellar(&resolved, package.formula) || !brew::is_available() {
         return Ok(None);
     }
-    let Some(newer) = brew::installed_version(name)?.filter(|installed| *installed > version)
+    let Some(newer) =
+        brew::installed_version(package.formula)?.filter(|installed| *installed > version)
     else {
         return Ok(None);
     };
-    let prefix = brew::formula_prefix(name)?;
+    let prefix = brew::formula_prefix(package.formula)?;
     let real_prefix = prefix.canonicalize().unwrap_or_else(|_| prefix.clone());
     let Some(executable) = path
         .file_name()
@@ -43,7 +45,7 @@ pub fn newer_homebrew_copy(
         return Ok(None);
     };
     Ok(Some(HiddenCopy {
-        name: name.to_string(),
+        name: package.name.to_string(),
         on_path: (path.to_path_buf(), version),
         homebrew: (prefix.join("bin").join(executable), newer),
     }))

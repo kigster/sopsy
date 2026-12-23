@@ -211,13 +211,18 @@ mod tests {
     #[serial_test::serial]
     fn dispatch_deps_and_completion_are_ok() {
         let ui = test_ui();
-        // `--dry-run` only prints the would-be `brew install` line.
+        // `--dry-run` only prints the would-be `brew install` line. Without
+        // Homebrew it fails where a tool is missing, as the real run would.
+        let dir = tempfile::tempdir().unwrap();
+        let brew = crate::test_support::write_sh_script(dir.path(), "brew", "exit 0");
+        let _env = crate::test_support::EnvGuard::new().set(crate::brew::BREW_BIN_ENV, brew);
         assert!(
             dispatch(
                 &ui,
                 Command::Deps(DepsArgs {
                     check: false,
                     dry_run: true,
+                    upgrade: false,
                 })
             )
             .is_ok()

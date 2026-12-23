@@ -67,7 +67,9 @@ fn generate_age_key(dir: &Path) -> (String, PathBuf) {
 /// Build a `Command` for the compiled `sopsy` binary rooted at `dir`.
 fn sopsy_in(dir: &Path) -> Command {
     let mut cmd = support::sopsy();
-    cmd.env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew"); // never run a real `brew` from tests
+    // Without Homebrew or Cargo, `init` installs nothing.
+    cmd.env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew");
+    cmd.env("SOPSY_CARGO_BIN", "/nonexistent/sopsy-test-cargo");
     cmd.current_dir(dir);
     cmd
 }

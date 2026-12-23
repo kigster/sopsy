@@ -39,7 +39,7 @@ These apply to **every** subcommand (they are global and may appear before or af
 
 Bootstrap an encrypted repository. Verifies the toolchain, acquires an `age` recipient (an identity generated in your key store: Secure Enclave, YubiKey or keychain, see `--store`; or a supplied public key), and writes `.sops.yaml`, `.env.example`, an encrypted `.env.encrypted`, `.gitignore` safety rules, and `.sopsy.yml`.
 
-Before anything else, `init` installs missing supporting tools (the `sopsy deps` step): it asks first, or installs straight away with `-y`; without Homebrew it warns and carries on. `--skip-deps` turns the step off.
+Before anything else, `init` installs missing supporting tools (the `sopsy deps` step, with the same choice between Homebrew and Cargo): it shows the commands and asks first, or installs straight away with `-y`; it warns about a tool it cannot install and carries on. `--skip-deps` turns the step off.
 
 **Repository options** are recorded for everyone using the repository:
 
@@ -581,23 +581,35 @@ sopsy enclave --help        # age-plugin-se's own help
 
 ## `sopsy deps`
 
-Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se`, `age-plugin-yubikey` and `ykman`) with [Homebrew](https://brew.sh). `age-plugin-se` is left out where Homebrew has no build of it: Intel Macs, and Apple Silicon before macOS 26. On Linux it only encrypts to a teammate's Secure Enclave key; it does not give the machine an Enclave. It probes for each tool first and only installs the ones that are missing, so it is safe to run repeatedly. It also shows each tool's version, and offers to upgrade a `sops`, `age` or `age-plugin-yubikey` that is too old for a kind of key sopsy makes, the way it was installed: `brew upgrade` or `cargo install --locked`. It asks first at a terminal and upgrades unasked only under `--yes`. A copy neither of them installed gets a warning with its path and the version needed; `deps` still succeeds. It warns when an old copy on `PATH` hides a newer Homebrew one. See [Outdated tools](key-stores.md#outdated-tools). This is the *remedy* that pairs with `sopsy doctor`'s *diagnosis*.
+Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se`, `age-plugin-yubikey` and `ykman`), and upgrade them. It installs only what is missing, so it is safe to run repeatedly. This is the *remedy* that pairs with `sopsy doctor`'s *diagnosis*. `age-plugin-se` is left out where Homebrew has no build of it: Intel Macs, and Apple Silicon before macOS 26. On Linux it only encrypts to a teammate's Secure Enclave key; it does not give the machine a key store.
 
 | Flag        | Effect                                                        |
 | ----------- | ------------------------------------------------------------- |
-| `--check`   | Report status only; exit **non-zero** if anything is missing, or too old for a recipient this repository's `.sops.yaml` lists. |
-| `--dry-run` | Print the install and upgrade commands without running them. |
+| `--upgrade` | Also upgrade every installed tool to its latest release, even one that is new enough. |
+| `--check`   | Report status only; exit **non-zero** if anything is missing, or too old for a recipient this repository's `.sops.yaml` lists. Not together with `--upgrade`. |
+| `--dry-run` | Print the install and upgrade commands without running them. Exits **non-zero** where the real run would, for example when a tool's installer cannot be determined. |
 
 ```bash
-sopsy deps              # install whatever is missing; asks before upgrading a tool
-sopsy deps --yes        # the same, upgrading outdated tools without asking
-sopsy deps --check      # CI / pre-flight: fail if a dependency is absent, or too old for this repository's keys
-sopsy deps --dry-run    # preview the commands without touching the system
+sopsy deps                      # install whatever is missing; asks before upgrading a tool that is too old
+sopsy deps --yes                # the same, without asking
+sopsy deps --upgrade            # and bring every tool to its latest release; never asks
+sopsy deps --upgrade --dry-run  # print those commands
+sopsy deps --check              # CI / pre-flight: fail if a dependency is absent, or too old for this repository's keys
 ```
+
+**Which package manager installs a missing tool.** The one whose `bin` directory comes first on your `PATH`, so the copy just installed is the one that runs. [Homebrew](https://brew.sh) has every tool. Cargo is used for `age-plugin-yubikey` only, when its `bin` (`~/.cargo/bin`, or under `CARGO_INSTALL_ROOT` or `CARGO_HOME`) comes before Homebrew's or there is no Homebrew; it compiles from source and can take minutes. `ykman` always comes from Homebrew, because its crate has only pre-releases. sopsy warns when a tool it installed is not on `PATH`, or another copy comes before it.
+
+**How a tool is upgraded.** The way the copy on `PATH` was installed: `brew upgrade` or `cargo install --locked`.
+
+- Without `--upgrade`, sopsy offers this only for a `sops`, `age` or `age-plugin-yubikey` that is too old for a kind of key sopsy makes. It asks first at a terminal, and goes ahead unasked only under `--yes`. See [Outdated tools](key-stores.md#outdated-tools).
+- With `--upgrade`, one failure does not stop the others: `deps` lists the failures at the end and exits non-zero.
+- Homebrew never asks a question of its own: sopsy already has your consent.
+- A copy is skipped, with a warning that says where it is, when Cargo built it from a git repository or a local path, or when sopsy cannot tell how it was installed. A pre-release installed with Cargo is left alone.
+- An old copy on `PATH` that hides a newer Homebrew one gets a warning naming both.
 
 > [!NOTE]
 >
-> `git` is intentionally **not** installed here - it ships with macOS / the Xcode Command Line Tools. If `brew` itself is missing, `deps` points you to <https://brew.sh>.
+> `git` is intentionally **not** installed here - it ships with macOS / the Xcode Command Line Tools. If a tool needs `brew` and it is missing, `deps` points you to <https://brew.sh>.
 
 > [!TIP]
 >
