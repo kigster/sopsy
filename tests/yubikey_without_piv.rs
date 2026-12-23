@@ -203,3 +203,13 @@ fn a_name_with_otp_needs_no_question() {
         assert_eq!(fixture.ykman_calls(), [] as [String; 0]);
     }
 }
+
+#[test]
+fn two_yubikeys_of_one_model_give_the_reason_once() {
+    let second = BIO_ON_MACOS.replace("01100000", "01300000");
+    let other = BIO_LISTED.replace("11111111", "44444444");
+    let fixture = Fixture::new(&[BIO_ON_MACOS, &second], &[BIO_LISTED, &other]);
+    let output = fixture.sopsy(&NEW_YUBIKEY_KEY).assert().failure();
+    let error = String::from_utf8_lossy(&output.get_output().stderr).into_owned();
+    assert_eq!(error.matches(NO_PIV).count(), 1, "{error}");
+}

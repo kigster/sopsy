@@ -367,7 +367,9 @@ pub fn absence() -> Option<Absence> {
     let mut reasons = Vec::new();
     for device in piv::connected() {
         match device.piv {
-            Piv::Missing(why) => reasons.push(why),
+            // Two of one model give one reason.
+            Piv::Missing(why) if !reasons.contains(&why) => reasons.push(why),
+            Piv::Missing(_) => {}
             Piv::Present | Piv::Unknown(_) => return None,
         }
     }
