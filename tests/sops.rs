@@ -17,6 +17,7 @@ use std::process::Command;
 use assert_fs::TempDir;
 use serial_test::serial;
 use sopsy::sops::{self, FileType};
+use support::cwd_env::CwdEnvGuard;
 
 /// Generate an age keypair, returning `(public_key, key_file_path)`.
 fn generate_age_key(dir: &Path) -> (String, std::path::PathBuf) {
@@ -66,20 +67,17 @@ fn ensure_available_succeeds_when_sops_present() {
 #[serial]
 fn roundtrips_all_file_types() {
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
     let (public_key, key_file) = generate_age_key(dir.path());
     write_sops_config(dir.path(), &public_key);
 
     // sops discovers `.sops.yaml` by walking up from the current working
     // directory (its real-world behavior: sopsy runs inside the repo). Point
     // cwd at the temp repo for the duration of this serialized test.
-    let original_cwd = std::env::current_dir().unwrap();
-    std::env::set_current_dir(dir.path()).unwrap();
+    guard.set_current_dir(dir.path());
 
     // sops reads the age private key from SOPS_AGE_KEY_FILE for decryption.
-    // SAFETY: serialized via `#[serial]`; no other test mutates env concurrently.
-    unsafe {
-        std::env::set_var("SOPS_AGE_KEY_FILE", &key_file);
-    }
+    guard.set_var("SOPS_AGE_KEY_FILE", &key_file);
 
     let cases: &[(&str, FileType, &str, &[&str])] = &[
         (
@@ -139,12 +137,6 @@ fn roundtrips_all_file_types() {
     let env_path = dir.path().join(".env");
     let decrypted_env = sops::decrypt(&env_path, FileType::Dotenv).unwrap();
     assert_eq!(decrypted_env, "PASSWORD=hunter2\nAPI_KEY=abc123\n"); // pragma: allowlist secret
-
-    // SAFETY: see above; restore a clean environment for any later test.
-    unsafe {
-        std::env::remove_var("SOPS_AGE_KEY_FILE");
-    }
-    std::env::set_current_dir(original_cwd).unwrap();
 }
 
 /// Write an executable fake `sops` script to `dir` and return its path.
@@ -157,27 +149,19 @@ fn write_fake_sops(dir: &Path, body: &str) -> std::path::PathBuf {
 #[test]
 #[serial]
 fn ensure_available_fails_for_missing_binary() {
-    // SAFETY: serialized via `#[serial]`.
-    unsafe {
-        std::env::set_var(sops::SOPS_BIN_ENV, "/nonexistent/sops-does-not-exist");
-    }
+    let mut guard = CwdEnvGuard::new();
+    guard.set_var(sops::SOPS_BIN_ENV, "/nonexistent/sops-does-not-exist");
     let err = sops::ensure_available().unwrap_err();
     assert!(matches!(err, sopsy::error::Error::ToolNotFound(_)));
-    // SAFETY: see above.
-    unsafe {
-        std::env::remove_var(sops::SOPS_BIN_ENV);
-    }
 }
 
 #[test]
 #[serial]
 fn encrypt_maps_nonzero_exit_to_process_failed() {
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
     let fake = write_fake_sops(dir.path(), "echo 'encrypt boom' 1>&2\nexit 7\n");
-    // SAFETY: serialized via `#[serial]`.
-    unsafe {
-        std::env::set_var(sops::SOPS_BIN_ENV, &fake);
-    }
+    guard.set_var(sops::SOPS_BIN_ENV, &fake);
 
     let file = dir.path().join("secrets.yaml");
     std::fs::write(&file, "k: v\n").unwrap();
@@ -194,26 +178,19 @@ fn encrypt_maps_nonzero_exit_to_process_failed() {
         }
         other => panic!("expected ProcessFailed, got {other:?}"),
     }
-
-    // SAFETY: see above.
-    unsafe {
-        std::env::remove_var(sops::SOPS_BIN_ENV);
-    }
 }
 
 #[test]
 #[serial]
 fn decrypt_maps_nonzero_exit_to_process_failed() {
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
     let fake = write_fake_sops(
         dir.path(),
         "if [ \"$1\" = filestatus ]; then echo '{\"encrypted\":true}'; exit 0; fi\n\
          echo 'decrypt nope' 1>&2\nexit 5\n",
     );
-    // SAFETY: serialized via `#[serial]`.
-    unsafe {
-        std::env::set_var(sops::SOPS_BIN_ENV, &fake);
-    }
+    guard.set_var(sops::SOPS_BIN_ENV, &fake);
 
     let file = dir.path().join("secrets.json");
     std::fs::write(&file, "{}").unwrap();
@@ -225,17 +202,13 @@ fn decrypt_maps_nonzero_exit_to_process_failed() {
         }
         other => panic!("expected ProcessFailed, got {other:?}"),
     }
-
-    // SAFETY: see above.
-    unsafe {
-        std::env::remove_var(sops::SOPS_BIN_ENV);
-    }
 }
 
 #[test]
 #[serial]
 fn edit_forwards_editor_and_args() {
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
     let record = dir.path().join("edit.log");
     let fake = write_fake_sops(
         dir.path(),
@@ -244,10 +217,7 @@ fn edit_forwards_editor_and_args() {
             record.display()
         ),
     );
-    // SAFETY: serialized via `#[serial]`.
-    unsafe {
-        std::env::set_var(sops::SOPS_BIN_ENV, &fake);
-    }
+    guard.set_var(sops::SOPS_BIN_ENV, &fake);
 
     let file = dir.path().join("secrets.env");
     std::fs::write(&file, "K=V\n").unwrap();
@@ -259,22 +229,15 @@ fn edit_forwards_editor_and_args() {
         "editor not forwarded: {log}"
     );
     assert!(log.contains("--idempotent"), "args not forwarded: {log}");
-
-    // SAFETY: see above.
-    unsafe {
-        std::env::remove_var(sops::SOPS_BIN_ENV);
-    }
 }
 
 #[test]
 #[serial]
 fn edit_maps_nonzero_exit_to_process_failed() {
     let dir = TempDir::new().unwrap();
+    let mut guard = CwdEnvGuard::new();
     let fake = write_fake_sops(dir.path(), "exit 4\n");
-    // SAFETY: serialized via `#[serial]`.
-    unsafe {
-        std::env::set_var(sops::SOPS_BIN_ENV, &fake);
-    }
+    guard.set_var(sops::SOPS_BIN_ENV, &fake);
 
     let file = dir.path().join("secrets.env");
     std::fs::write(&file, "K=V\n").unwrap();
@@ -285,10 +248,5 @@ fn edit_maps_nonzero_exit_to_process_failed() {
             assert!(message.contains("editing"), "got: {message}");
         }
         other => panic!("expected ProcessFailed, got {other:?}"),
-    }
-
-    // SAFETY: see above.
-    unsafe {
-        std::env::remove_var(sops::SOPS_BIN_ENV);
     }
 }

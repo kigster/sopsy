@@ -15,6 +15,7 @@ use serial_test::serial;
 use sopsy::error::Error;
 use sopsy::hardware::Store;
 use sopsy::hardware::yubikey::{self, GenerateOptions, PinPolicy, TouchPolicy};
+use support::cwd_env::CwdEnvGuard;
 
 /// Identity-file output as printed by `--generate` / `--identity`.
 const IDENTITY: &str = "\
@@ -65,12 +66,9 @@ fn calls(dir: &Path) -> String {
 
 /// Run `f` with the plugin env var pointing at `script`, restoring it after.
 fn with_plugin<T>(script: &Path, f: impl FnOnce() -> T) -> T {
-    // SAFETY: every caller is `#[serial]`.
-    unsafe { std::env::set_var(yubikey::PLUGIN_BIN_ENV, script) };
-    let result = f();
-    // SAFETY: see above.
-    unsafe { std::env::remove_var(yubikey::PLUGIN_BIN_ENV) };
-    result
+    let mut guard = CwdEnvGuard::new();
+    guard.set_var(yubikey::PLUGIN_BIN_ENV, script);
+    f()
 }
 
 #[test]

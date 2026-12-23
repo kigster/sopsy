@@ -3,6 +3,8 @@
 // Each integration test is its own crate and uses only some of these helpers.
 #![allow(dead_code)]
 
+pub mod cwd_env;
+
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 
