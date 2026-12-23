@@ -271,7 +271,7 @@ fn sopsy_may_be_installed_in_an_awkward_directory() {
     let directory = machine.path().join("ada's own bin");
     std::fs::create_dir(&directory).unwrap();
     let copy = directory.join("sopsy");
-    std::fs::copy(support::private_home::binary(), &copy).unwrap();
+    support::copy_executable(support::private_home::binary(), &copy);
     let mut command = Command::new(&copy);
     command.envs(support::private_home::variables());
     machine.op.attach(&mut command);

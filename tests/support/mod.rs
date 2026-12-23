@@ -74,6 +74,23 @@ pub fn write_executable(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
     );
 }
 
+/// Copy the program `from` to `to`, for a test that runs the copy. A child `cp`
+/// does it, for the same reason as in [`write_executable`].
+pub fn copy_executable(from: impl AsRef<Path>, to: impl AsRef<Path>) {
+    let (from, to) = (from.as_ref(), to.as_ref());
+    let status = std::process::Command::new("/bin/cp")
+        .arg(from)
+        .arg(to)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "copying {} to {} failed: {status}",
+        from.display(),
+        to.display()
+    );
+}
+
 /// A temp dir with an age key (`key.txt`), a `.sops.yaml` and
 /// `.env.encrypted` holding `dotenv`, made with the real `sops` and `age`.
 pub fn encrypted_dotenv(dotenv: &str) -> TempDir {
