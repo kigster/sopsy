@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::cli::ApproveArgs;
+use crate::commands::file_key;
 use crate::commands::recipient::{
     ConfigSnapshot, Fallback, SOPS_CONFIG_FILE_NAME, add_key_to_sops_yaml, collect_encrypted_files,
     current_repo_root, load_config, membership_paths, preflight_rekey, run_updatekeys,
@@ -25,6 +26,7 @@ use crate::commands::recipient::{
 };
 use crate::config::{CONFIG_FILE_NAME, Config, MemberState, Recipient};
 use crate::error::{Error, Result};
+use crate::hardware::retired::{self, RecordedStore};
 use crate::ui::Ui;
 
 /// Run `sopsy approve`.
@@ -42,6 +44,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
 
     let repo = current_repo_root()?;
     let mut config = load_config(&repo)?;
+    file_key::warn_before_policy_check(ui, &config);
     let sops_config = sops_config_path(&repo)?;
     let ttl = config.resolved_request_ttl();
     if !args.no_updatekeys {
@@ -61,12 +64,14 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
     // through a pull request, so a join may predate (or dodge) the policy.
     let allowed = config.allowed_stores()?;
     for member in &mut candidates {
-        member.store = crate::commands::keys::check_member(allowed.as_deref(), member).map_err(
+        refuse_file_key(member)?;
+        let store = crate::commands::keys::check_member(allowed.as_deref(), member).map_err(
             |err| match err {
                 Error::Validation(msg) => Error::Validation(format!("`{}`: {msg}", member.name)),
                 other => other,
             },
         )?;
+        member.store = store.map(RecordedStore::from);
     }
 
     // Freshness + vouch, per member. Vouching is a human trust decision that no
@@ -156,6 +161,20 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
     }
     print_next_steps(ui, &approved_names, staged);
     Ok(())
+}
+
+/// Refuse a request whose key is in the removed `file` store: it grants nothing
+/// yet, so asking for a new one locks nobody out.
+fn refuse_file_key(member: &Recipient) -> Result<()> {
+    if member.store != Some(RecordedStore::File) {
+        return Ok(());
+    }
+    let name = &member.name;
+    Err(Error::Validation(format!(
+        "`{name}`: {}. Drop the request with `sopsy recipient remove {name:?}`, and ask them to \
+         run `sopsy join` again with one of those stores",
+        retired::removed_message()
+    )))
 }
 
 /// Identify the approver for the provenance record, as `"Full Name (username)"`.

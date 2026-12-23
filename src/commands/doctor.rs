@@ -19,6 +19,7 @@
 
 use std::path::Path;
 
+use crate::commands::file_key;
 use crate::config::{CHECKSUM_FILE_NAME, CONFIG_FILE_NAME, Config};
 use crate::error::{Error, Result};
 use crate::git;
@@ -245,7 +246,7 @@ fn post_quantum_recipients_line(sops_reads_them: bool) -> std::result::Result<St
 /// Probe every private-key store and show the `auto` order, so a member can
 /// see where `sopsy join` would put their key and why.
 fn store_checks(ui: &Ui) {
-    use crate::hardware::{self, Availability, Store, StoreKind};
+    use crate::hardware::{self, Availability, Store};
 
     ui.header("Key stores");
     for store in Store::ALL {
@@ -255,9 +256,6 @@ fn store_checks(ui: &Ui) {
             store.kind().as_str()
         );
         match store.probe() {
-            Availability::Ready if store.kind() == StoreKind::Plaintext => {
-                ui.warn(format!("{label}: available (last resort)"))
-            }
             Availability::Ready => ui.success(format!("{label}: available")),
             Availability::MissingTool { install } => {
                 ui.failure(format!("{label}: hardware present, run `{install}`"))
@@ -265,14 +263,18 @@ fn store_checks(ui: &Ui) {
             Availability::Unavailable { reason } => ui.info(format!("{label}: {reason}")),
         }
     }
+    file_key::warn_about_keys_file(ui);
     // Inside a sopsy repository, its allow list shapes (and filters) `auto`.
     // A config that fails to load is reported by the repository checks; an
     // invalid `key_policy` is reported here, where it changes the outcome.
-    let allowed = match crate::commands::recipient::current_repo_root()
+    let config = crate::commands::recipient::current_repo_root()
         .ok()
-        .and_then(|repo| Config::load_from_dir(&repo).ok())
-        .map(|config| config.allowed_stores())
-    {
+        .and_then(|repo| Config::load_from_dir(&repo).ok());
+    if config.as_ref().is_some_and(Config::allows_only_file_store) {
+        ui.failure("auto: the repository allows no store sopsy has; see its key policy below");
+        return;
+    }
+    let allowed = match config.map(|config| config.allowed_stores()) {
         Some(Ok(allowed)) => allowed,
         Some(Err(err)) => {
             ui.failure(format!("key policy: {err}"));
@@ -360,6 +362,8 @@ fn repo_checks(ui: &Ui) {
             Ok((config, raw)) => {
                 ui.success(format!("{CONFIG_FILE_NAME} present and parses"));
                 checksum_check(ui, &sopsy_yml, &config, &raw);
+                file_key::warn_about_config(ui, &config);
+                empty_policy_check(ui, &config);
                 recipient_checks(ui, &config);
             }
             Err(err) => {
@@ -370,6 +374,17 @@ fn repo_checks(ui: &Ui) {
         }
     } else {
         ui.warn(format!("{CONFIG_FILE_NAME} missing (run `sopsy init`)"));
+    }
+}
+
+/// Warn about a `key_policy` with an empty list. sopsy never writes one: it
+/// leaves `key_policy` out of an unrestricted repository.
+fn empty_policy_check(ui: &Ui, config: &Config) {
+    if config.has_empty_key_policy() {
+        ui.warn(format!(
+            "key_policy.allowed in {CONFIG_FILE_NAME} is empty, which allows every key store. List \
+             the stores members may use, or remove key_policy if every store is meant."
+        ));
     }
 }
 
@@ -477,7 +492,13 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn run_is_always_ok() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::KeysFileEnv::set(
+            crate::keystore::KEYS_FILE_ENV,
+            &dir.path().join("keys.txt"),
+        );
         // The doctor is informational and must never fail, regardless of the
         // surrounding environment.
         run(&ui()).unwrap();

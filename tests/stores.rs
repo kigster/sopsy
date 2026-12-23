@@ -1,23 +1,17 @@
 //! Integration tests for private-key stores (`--store`, `auto`, and the
 //! repository's `key_policy.allowed` allowed set), through the real binary.
 //!
-//! `file` and `keychain` run against the real `sops` + `age` so a decrypt
-//! round-trip proves `sops` finds the key. The keychain itself and the YubiKey
-//! are faked (`SOPSY_KEYCHAIN_BIN`, `SOPSY_AGE_PLUGIN_YUBIKEY_BIN`,
-//! `SOPSY_USB_LIST_BIN`), so nothing here touches real hardware or keyrings.
+//! `keychain` runs against the real `sops` + `age` so a decrypt round-trip
+//! proves `sops` finds the key. The keychain itself and the YubiKey are faked
+//! (`SOPSY_KEYCHAIN_BIN`, `SOPSY_AGE_PLUGIN_YUBIKEY_BIN`, `SOPSY_USB_LIST_BIN`),
+//! so nothing here touches real hardware or keyrings.
 
 #![cfg(unix)]
 
 mod support;
 
-use std::path::{Path, PathBuf};
-use std::process::Command as StdCommand;
-
-use assert_cmd::Command;
-use assert_fs::TempDir;
 use predicates::prelude::*;
-
-const PLAINTEXT: &str = "PASSWORD=hunter2\n"; // pragma: allowlist secret
+use support::sandbox::{Sandbox, write_script};
 
 /// Whether `text` starts with an age secret key: classic X25519
 /// (`AGE-SECRET-KEY-1…`) or, the `age-keygen` default since age 1.4.0,
@@ -29,97 +23,6 @@ fn starts_with_age_secret(text: &str) -> bool {
 /// Whether some line of `text` is an age secret key (either kind).
 fn holds_age_secret(text: &str) -> bool {
     text.lines().any(starts_with_age_secret)
-}
-
-fn write_script(path: &Path, body: &str) {
-    support::write_executable(path, format!("#!/bin/sh\n{body}"));
-}
-
-fn git_repo(dir: &Path) {
-    for args in [
-        &["init", "-q"][..],
-        &["config", "user.email", "test@example.com"],
-        &["config", "user.name", "Sopsy Test"],
-    ] {
-        assert!(
-            StdCommand::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
-}
-
-/// A test sandbox: a git repo with a seed `.env`, its own keys file, no USB
-/// YubiKey, and a stateful fake keyring that logs its arguments.
-struct Sandbox {
-    dir: TempDir,
-}
-
-impl Sandbox {
-    fn new() -> Self {
-        let dir = TempDir::new().unwrap();
-        git_repo(dir.path());
-        std::fs::write(dir.path().join(".env"), PLAINTEXT).unwrap();
-        // Speaks both `security -i` (macOS) and `secret-tool` (Linux), storing
-        // a single secret in a file.
-        write_script(
-            &dir.path().join("fake-keyring"),
-            &format!(
-                "dir='{d}'\necho \"$@\" >> \"$dir/keyring.log\"\n\
-                 case \"$1\" in\n\
-                 -i) awk '{{print $NF}}' > \"$dir/keyring.secret\";;\n\
-                 store) cat > \"$dir/keyring.secret\";;\n\
-                 find-generic-password|lookup) [ -s \"$dir/keyring.secret\" ] && cat \"$dir/keyring.secret\" || exit 44;;\n\
-                 esac\n",
-                d = dir.path().display()
-            ),
-        );
-        write_script(&dir.path().join("no-usb"), "echo 'Apple Keyboard'\n");
-        Self { dir }
-    }
-
-    fn path(&self) -> &Path {
-        self.dir.path()
-    }
-
-    fn keys_file(&self) -> PathBuf {
-        self.path().join("age-keys.txt")
-    }
-
-    fn read(&self, name: &str) -> String {
-        std::fs::read_to_string(self.path().join(name)).unwrap_or_default()
-    }
-
-    fn sopsy(&self) -> Command {
-        let mut cmd = support::sopsy();
-        cmd.env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew"); // never run a real `brew` from tests
-        cmd.current_dir(self.path())
-            .env("SOPSY_KEYS_FILE", self.keys_file())
-            .env("SOPSY_KEYCHAIN_BIN", self.path().join("fake-keyring"))
-            .env("SOPSY_USB_LIST_BIN", self.path().join("no-usb"))
-            .env(
-                "SOPSY_AGE_PLUGIN_SE_BIN",
-                self.path().join("no-such-plugin"),
-            )
-            .env_remove("SOPSY_PRIVATE_KEY_STORE_PRIORITY")
-            .env_remove("SOPS_AGE_KEY")
-            .env_remove("SOPS_AGE_KEY_FILE")
-            .arg("--non-interactive");
-        cmd
-    }
-
-    /// `secrets decrypt .env.encrypted` must print the seed back.
-    fn assert_decrypts(&self) {
-        self.sopsy()
-            .args(["secrets", "decrypt", ".env.encrypted"])
-            .assert()
-            .success()
-            .stdout(predicate::str::contains("PASSWORD=hunter2"));
-    }
 }
 
 /// Sandbox machines have no Enclave plugin and no YubiKey. On Linux that makes
@@ -142,7 +45,7 @@ fn init_without_allow_stores_fails_when_no_hardware_store_is_available() {
 }
 
 #[test]
-fn file_store_round_trips_and_warns() {
+fn a_software_store_round_trips_and_warns() {
     let sb = Sandbox::new();
     sb.sopsy()
         .args([
@@ -150,15 +53,15 @@ fn file_store_round_trips_and_warns() {
             "--allow-stores",
             "any",
             "--store",
-            "file",
+            "keychain",
             "--no-emergency-keys",
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("PLAINTEXT"));
+        .stdout(predicate::str::contains("a software key, weaker than"));
 
-    assert!(holds_age_secret(&sb.read("age-keys.txt")));
-    assert!(sb.read(".sopsy.yml").contains("store: file"));
+    assert!(holds_age_secret(&sb.read("keyring.secret")));
+    assert!(sb.read(".sopsy.yml").contains("store: keychain"));
     assert!(!sb.read(".sopsy.yml").contains("key_policy"));
     sb.assert_decrypts();
 }
@@ -335,7 +238,12 @@ fn several_yubikeys_need_a_serial_when_not_interactive() {
 fn init_allow_stores_any_cannot_mix_with_stores() {
     let sb = Sandbox::new();
     sb.sopsy()
-        .args(["init", "--allow-stores", "any,file", "--no-emergency-keys"])
+        .args([
+            "init",
+            "--allow-stores",
+            "any,keychain",
+            "--no-emergency-keys",
+        ])
         .assert()
         .failure()
         .stderr(predicate::str::contains("cannot be combined"));
@@ -350,7 +258,7 @@ fn init_rejects_stores_outside_the_allowed_set() {
             "--allow-stores",
             "yubikey,keychain",
             "--store",
-            "file",
+            "enclave",
         ])
         .assert()
         .failure()
@@ -378,7 +286,7 @@ fn init_refuses_a_broken_sops_yaml_before_generating_a_key() {
             "--allow-stores",
             "any",
             "-s",
-            "file",
+            "keychain",
             "--no-emergency-keys",
         ])
         .assert()
@@ -386,7 +294,7 @@ fn init_refuses_a_broken_sops_yaml_before_generating_a_key() {
         .stderr(predicate::str::contains(
             "lists `n`, which is not an age public key",
         ));
-    assert!(!sb.keys_file().exists(), "no key may be generated");
+    assert_eq!(sb.read("keyring.log"), "", "no key may be generated");
 }
 
 #[test]
@@ -404,7 +312,7 @@ fn init_adds_its_key_to_an_existing_sops_yaml() {
             "--allow-stores",
             "any",
             "-s",
-            "file",
+            "keychain",
             "--no-emergency-keys",
         ])
         .assert()
@@ -441,7 +349,7 @@ fn join_and_approve_honor_the_allowed_set() {
             "--allow-stores",
             "software",
             "--store",
-            "file",
+            "keychain",
             "--no-emergency-keys",
         ])
         .assert()
@@ -452,7 +360,7 @@ fn join_and_approve_honor_the_allowed_set() {
         .args(["join", "annie", "--age-public-key", "age1se1qannie"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("allows only: keychain, file"));
+        .stderr(predicate::str::contains("allows only: keychain"));
 
     // A plain key must declare its store.
     sb.sopsy()
@@ -491,20 +399,17 @@ fn a_declared_hardware_store_cannot_launder_a_plain_key() {
         .args([
             "init",
             "--allow-stores",
-            "exthardware,software",
+            "exthardware,keychain",
             "--store",
-            "file",
+            "keychain",
             "--no-emergency-keys",
         ])
         .assert()
         .success();
     // Narrow the policy to hardware only, as an owner might later.
-    let narrowed = sb
-        .read(".sopsy.yml")
-        .replace("- keychain\n", "")
-        .replace("- file\n", "");
+    let narrowed = sb.read(".sopsy.yml").replace("  - keychain\n", "");
     assert!(
-        !narrowed.contains("- file"),
+        narrowed.contains("- exthardware") && !narrowed.contains("- keychain"),
         "policy edit applied:\n{narrowed}"
     );
     std::fs::write(sb.path().join(".sopsy.yml"), narrowed).unwrap();
@@ -537,7 +442,7 @@ fn without_touch_id_is_rejected_for_software_stores() {
             "--allow-stores",
             "any",
             "--store",
-            "file",
+            "keychain",
             "--no-emergency-keys",
         ])
         .assert()
@@ -553,18 +458,19 @@ fn without_touch_id_is_rejected_for_software_stores() {
 fn keygen_saves_software_keys_instead_of_printing_them() {
     let sb = Sandbox::new();
     sb.sopsy()
-        .args(["recipient", "keygen", "--store", "file"])
+        .args(["recipient", "keygen", "--store", "keychain"])
         .assert()
         .success()
         .stdout(predicate::str::contains("AGE-SECRET-KEY").not());
-    assert!(holds_age_secret(&sb.read("age-keys.txt")));
+    assert!(holds_age_secret(&sb.read("keyring.secret")));
+    assert!(!sb.keys_file().exists(), "no key on disk");
 }
 
 #[test]
 fn doctor_lists_key_stores() {
     let sb = Sandbox::new();
     sb.sopsy()
-        .env("SOPSY_PRIVATE_KEY_STORE_PRIORITY", "keychain,file")
+        .env("SOPSY_PRIVATE_KEY_STORE_PRIORITY", "keychain")
         .arg("doctor")
         .assert()
         .success()
@@ -584,7 +490,7 @@ fn recipient_add_honors_the_allowed_set() {
             "--allow-stores",
             "software",
             "--store",
-            "file",
+            "keychain",
             "--no-emergency-keys",
         ])
         .assert()
@@ -599,7 +505,7 @@ fn recipient_add_honors_the_allowed_set() {
         ])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("allows only: keychain, file"));
+        .stderr(predicate::str::contains("allows only: keychain"));
     // Break-glass keys are portable by design and exempt from the policy.
     sb.sopsy()
         .args([
@@ -705,27 +611,27 @@ fn a_classic_repository_accepts_a_post_quantum_member() {
             "--allow-stores",
             "any",
             "--store",
-            "file",
+            "keychain",
             "--no-pq",
             "--no-emergency-keys",
         ])
         .assert()
         .success();
-    let admin_keys = sb.read("age-keys.txt");
+    let admin_keys = sb.read("keyring.secret");
     assert!(admin_keys.contains("AGE-SECRET-KEY-1"), "classic admin");
     assert!(!admin_keys.contains("AGE-SECRET-KEY-PQ"), "classic admin");
     assert!(!sb.read(".sops.yaml").contains("age1pq1"));
     sb.assert_decrypts();
 
     // The newcomer generates a post-quantum key (the default) in their own
-    // keys file.
-    let grace_keys = sb.path().join("grace-keys.txt");
+    // keyring, indexed beside their own keys file.
+    let grace_keys = sb.path().join("grace/keys.txt");
     sb.sopsy()
         .env("SOPSY_KEYS_FILE", &grace_keys)
-        .args(["join", "grace", "--store", "file"])
+        .args(["join", "grace", "--store", "keychain"])
         .assert()
         .success();
-    let grace = std::fs::read_to_string(&grace_keys).unwrap();
+    let grace = sb.read("keyring.secret");
     assert!(grace.contains("AGE-SECRET-KEY-PQ-1"), "post-quantum member");
 
     // The classic admin approves: sops re-wraps the data key for both types.

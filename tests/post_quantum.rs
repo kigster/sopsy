@@ -110,6 +110,7 @@ impl Sandbox {
                 log = root.join("keygen.log").display(),
             ),
         );
+        support::fake_keyring::install(root);
         support::write_executable(root.join("no-usb"), "#!/bin/sh\necho 'Apple Keyboard'\n");
         Self { dir }
     }
@@ -143,7 +144,7 @@ impl Sandbox {
             .env("SOPSY_KEYS_FILE", self.file("age-keys.txt"))
             .env("SOPSY_USB_LIST_BIN", self.file("no-usb"))
             .env("SOPSY_AGE_PLUGIN_SE_BIN", self.file("no-such-plugin"))
-            .env("SOPSY_KEYCHAIN_BIN", self.file("no-such-keyring"))
+            .env("SOPSY_KEYCHAIN_BIN", self.file("fake-keyring"))
             .env("NO_COLOR", "1")
             .env_remove("SOPSY_PRIVATE_KEY_STORE_PRIORITY")
             .env_remove("SOPS_AGE_KEY")
@@ -171,9 +172,9 @@ impl Sandbox {
         format!("{}:/usr/bin:/bin", bin.display())
     }
 
-    fn keygen_file_store(&self) -> assert_cmd::assert::Assert {
+    fn keygen_keychain(&self) -> assert_cmd::assert::Assert {
         self.sopsy()
-            .args(["recipient", "keygen", "--store", "file"])
+            .args(["recipient", "keygen", "--store", "keychain"])
             .assert()
             .success()
     }
@@ -182,7 +183,7 @@ impl Sandbox {
 #[test]
 fn yes_upgrades_a_brew_sops_and_keeps_the_post_quantum_key() {
     let sb = Sandbox::new("3.11.0", Brew::Manages { upgrade_exit: 0 });
-    sb.keygen_file_store()
+    sb.keygen_keychain()
         .stderr(predicate::str::contains(
             "sops 3.11.0 is older than 3.12.0, which post-quantum age keys need",
         ))
@@ -192,7 +193,7 @@ fn yes_upgrades_a_brew_sops_and_keeps_the_post_quantum_key() {
         .stdout(predicate::str::contains("brew progress").not());
     assert!(sb.read("brew.log").contains("upgrade sops"));
     assert!(
-        sb.read("age-keys.txt")
+        sb.read("keyring.secret")
             .contains("AGE-SECRET-KEY-PQ-1HYBRID")
     );
     assert_eq!(sb.read("keygen.log"), "args:-pq\n");
@@ -221,10 +222,13 @@ fn a_piped_run_without_yes_never_upgrades_sops() {
 #[test]
 fn an_unreadable_sops_version_warns_and_keeps_keys_classic() {
     let sb = Sandbox::new("garbled", Brew::Manages { upgrade_exit: 0 });
-    sb.keygen_file_store()
+    sb.keygen_keychain()
         .stderr(predicate::str::contains("could not read the sops version"));
     assert!(!sb.read("brew.log").contains("upgrade"));
-    assert!(sb.read("age-keys.txt").contains("AGE-SECRET-KEY-1CLASSIC"));
+    assert!(
+        sb.read("keyring.secret")
+            .contains("AGE-SECRET-KEY-1CLASSIC")
+    );
     assert_eq!(sb.read("keygen.log"), "args:-pq=false\n");
 }
 
@@ -247,13 +251,13 @@ fn an_old_sops_with_a_classic_repository_does_not_warn_about_recipients() {
 #[test]
 fn without_homebrew_new_keys_fall_back_to_classic() {
     let sb = Sandbox::new("3.11.0", Brew::Missing);
-    sb.keygen_file_store()
+    sb.keygen_keychain()
         .stderr(predicate::str::contains("sops 3.11.0 is older than 3.12.0"))
         .stderr(predicate::str::contains(
             "new keys are classic X25519, not post-quantum",
         ))
         .stderr(predicate::str::contains("brew upgrade sops"));
-    let keys = sb.read("age-keys.txt");
+    let keys = sb.read("keyring.secret");
     assert!(keys.contains("AGE-SECRET-KEY-1CLASSIC"), "{keys}");
     assert!(!keys.contains("AGE-SECRET-KEY-PQ"), "{keys}");
     assert_eq!(
@@ -266,30 +270,36 @@ fn without_homebrew_new_keys_fall_back_to_classic() {
 #[test]
 fn a_sops_homebrew_did_not_install_is_not_upgraded() {
     let sb = Sandbox::new("3.11.0", Brew::DoesNotManage);
-    sb.keygen_file_store()
+    sb.keygen_keychain()
         .stderr(predicate::str::contains("new keys are classic X25519"));
     assert!(!sb.read("brew.log").contains("upgrade"));
-    assert!(sb.read("age-keys.txt").contains("AGE-SECRET-KEY-1CLASSIC"));
+    assert!(
+        sb.read("keyring.secret")
+            .contains("AGE-SECRET-KEY-1CLASSIC")
+    );
 }
 
 #[test]
 fn a_failed_upgrade_warns_and_falls_back() {
     let sb = Sandbox::new("3.11.0", Brew::Manages { upgrade_exit: 1 });
-    sb.keygen_file_store()
+    sb.keygen_keychain()
         .stderr(predicate::str::contains("could not upgrade sops"))
         .stderr(predicate::str::contains("new keys are classic X25519"));
     assert!(sb.read("brew.log").contains("upgrade sops"));
-    assert!(sb.read("age-keys.txt").contains("AGE-SECRET-KEY-1CLASSIC"));
+    assert!(
+        sb.read("keyring.secret")
+            .contains("AGE-SECRET-KEY-1CLASSIC")
+    );
 }
 
 #[test]
 fn a_current_sops_is_left_alone() {
     let sb = Sandbox::new("3.12.0", Brew::Manages { upgrade_exit: 0 });
-    sb.keygen_file_store()
+    sb.keygen_keychain()
         .stderr(predicate::str::contains("older than").not());
     assert_eq!(sb.read("brew.log"), "", "brew must not run");
     assert!(
-        sb.read("age-keys.txt")
+        sb.read("keyring.secret")
             .contains("AGE-SECRET-KEY-PQ-1HYBRID")
     );
 }
@@ -459,12 +469,15 @@ fn deps_without_homebrew_and_nothing_missing_still_succeeds() {
 #[test]
 fn an_upgrade_that_leaves_sops_old_warns_and_falls_back() {
     let sb = Sandbox::new("3.11.0", Brew::UpgradeKeepsVersion);
-    sb.keygen_file_store()
+    sb.keygen_keychain()
         .stderr(predicate::str::contains(
             "`brew upgrade sops` ran, but sops is still 3.11.0",
         ))
         .stderr(predicate::str::contains("new keys are classic X25519"));
-    assert!(sb.read("age-keys.txt").contains("AGE-SECRET-KEY-1CLASSIC"));
+    assert!(
+        sb.read("keyring.secret")
+            .contains("AGE-SECRET-KEY-1CLASSIC")
+    );
 }
 
 #[test]
@@ -507,11 +520,14 @@ fn deps_check_passes_with_a_current_sops_when_nothing_is_missing() {
 fn no_pq_makes_a_classic_key_with_a_current_sops() {
     let sb = Sandbox::new("3.13.3", Brew::Missing);
     sb.sopsy()
-        .args(["recipient", "keygen", "--store", "file", "--no-pq"])
+        .args(["recipient", "keygen", "--store", "keychain", "--no-pq"])
         .assert()
         .success()
         .stderr(predicate::str::contains("older than").not());
-    assert!(sb.read("age-keys.txt").contains("AGE-SECRET-KEY-1CLASSIC"));
+    assert!(
+        sb.read("keyring.secret")
+            .contains("AGE-SECRET-KEY-1CLASSIC")
+    );
     assert_eq!(sb.read("keygen.log"), "args:-pq=false\n");
 }
 
@@ -519,14 +535,14 @@ fn no_pq_makes_a_classic_key_with_a_current_sops() {
 fn pq_with_an_old_sops_fails_instead_of_falling_back() {
     let sb = Sandbox::new("3.11.0", Brew::Missing);
     sb.sopsy()
-        .args(["recipient", "keygen", "--store", "file", "--pq"])
+        .args(["recipient", "keygen", "--store", "keychain", "--pq"])
         .assert()
         .failure()
         .stderr(predicate::str::contains(
             "--pq makes a post-quantum key, which needs sops 3.12.0 or newer",
         ))
         .stderr(predicate::str::contains("--no-pq"));
-    assert!(!sb.file("age-keys.txt").exists(), "nothing saved");
+    assert_eq!(sb.read("keyring.log"), "", "nothing saved");
     assert_eq!(sb.read("keygen.log"), "", "age never ran");
 }
 
@@ -534,18 +550,35 @@ fn pq_with_an_old_sops_fails_instead_of_falling_back() {
 fn the_last_of_pq_and_no_pq_wins() {
     let sb = Sandbox::new("3.13.3", Brew::Missing);
     sb.sopsy()
-        .args(["recipient", "keygen", "--store", "file", "--pq", "--no-pq"])
-        .assert()
-        .success();
-    assert!(sb.read("age-keys.txt").contains("AGE-SECRET-KEY-1CLASSIC"));
-
-    let sb = Sandbox::new("3.13.3", Brew::Missing);
-    sb.sopsy()
-        .args(["recipient", "keygen", "--store", "file", "--no-pq", "--pq"])
+        .args([
+            "recipient",
+            "keygen",
+            "--store",
+            "keychain",
+            "--pq",
+            "--no-pq",
+        ])
         .assert()
         .success();
     assert!(
-        sb.read("age-keys.txt")
+        sb.read("keyring.secret")
+            .contains("AGE-SECRET-KEY-1CLASSIC")
+    );
+
+    let sb = Sandbox::new("3.13.3", Brew::Missing);
+    sb.sopsy()
+        .args([
+            "recipient",
+            "keygen",
+            "--store",
+            "keychain",
+            "--no-pq",
+            "--pq",
+        ])
+        .assert()
+        .success();
+    assert!(
+        sb.read("keyring.secret")
             .contains("AGE-SECRET-KEY-PQ-1HYBRID")
     );
 }

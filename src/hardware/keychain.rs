@@ -15,8 +15,10 @@
 //! macOS, `secret-tool` elsewhere) so tests can inject a fake.
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use super::Availability;
 use crate::error::{Error, Result};
@@ -39,18 +41,88 @@ pub const DISPLAY_NAME: &str = "macOS Keychain";
 #[cfg(not(target_os = "macos"))]
 pub const DISPLAY_NAME: &str = "Secret Service keyring";
 
+/// What makes the keyring usable where it is not.
+#[cfg(target_os = "macos")]
+pub(super) const REMEDY: &str = "put macOS's `security` tool back on PATH";
+/// What makes the keyring usable where it is not.
+#[cfg(not(target_os = "macos"))]
+pub(super) const REMEDY: &str =
+    "log in to a desktop session that runs a keyring (GNOME Keyring or KWallet)";
+
 fn bin() -> OsString {
     std::env::var_os(BIN_ENV).unwrap_or_else(|| OsString::from(DEFAULT_BIN))
 }
 
 /// Whether the keyring can be used on this machine.
 pub fn probe() -> Availability {
-    probe_with(
+    let overridden = std::env::var_os(BIN_ENV).is_some();
+    let probed = probe_with(
         MACOS,
         which::which(bin()).is_ok(),
-        std::env::var_os(BIN_ENV).is_some(),
+        overridden,
         std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some(),
-    )
+    );
+    if probed == Availability::Ready
+        && !MACOS
+        && !overridden
+        && let Some(reason) = known_secret_service_problem()
+    {
+        return Availability::Unavailable { reason };
+    }
+    probed
+}
+
+/// How long the Secret Service may take to answer. D-Bus may have to start the
+/// keyring first, which takes a moment.
+const ANSWER_LIMIT: Duration = Duration::from_secs(5);
+
+/// [`secret_service_problem`], asked once per process: one command may probe
+/// the stores several times.
+fn known_secret_service_problem() -> Option<String> {
+    static PROBLEM: OnceLock<Option<String>> = OnceLock::new();
+    PROBLEM
+        .get_or_init(|| secret_service_problem(ANSWER_LIMIT))
+        .clone()
+}
+
+/// Why the Secret Service does not answer, or `None` when it does.
+///
+/// A server login has a D-Bus session too, but nothing on it that stores
+/// secrets. A lookup of an item that cannot exist tells the two apart: it
+/// fails silently when the service answers, and `secret-tool` prints why when
+/// it does not. No answer within `limit` counts as none.
+fn secret_service_problem(limit: Duration) -> Option<String> {
+    let mut lookup = Command::new(bin())
+        .args(read_args(false, "probe"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let started = Instant::now();
+    let status = loop {
+        match lookup.try_wait().ok()? {
+            Some(status) => break status,
+            None if started.elapsed() >= limit => {
+                let _ = lookup.kill();
+                let _ = lookup.wait();
+                return Some(format!(
+                    "the Secret Service does not answer (waited {} seconds)",
+                    limit.as_secs()
+                ));
+            }
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
+    };
+    if status.success() {
+        return None;
+    }
+    let mut stderr = Vec::new();
+    lookup.stderr.take()?.read_to_end(&mut stderr).ok()?;
+    String::from_utf8_lossy(&stderr)
+        .lines()
+        .find_map(|line| line.strip_prefix("secret-tool: "))
+        .map(|problem| format!("the Secret Service does not answer: {}", problem.trim()))
 }
 
 /// Whether this build targets macOS (the Keychain) rather than the Secret Service.
@@ -59,6 +131,13 @@ const MACOS: bool = cfg!(target_os = "macos");
 /// [`probe`] for an explicit platform and environment, so both platforms' rules
 /// are testable anywhere.
 fn probe_with(macos: bool, has_bin: bool, overridden: bool, dbus: bool) -> Availability {
+    // Checked before the tool: installing it does not help without a session.
+    // An explicit override is trusted as-is (tests inject a fake keyring).
+    if !macos && !overridden && !dbus {
+        return Availability::Unavailable {
+            reason: "no D-Bus session for the Secret Service".into(),
+        };
+    }
     if !has_bin {
         return if macos {
             Availability::Unavailable {
@@ -69,12 +148,6 @@ fn probe_with(macos: bool, has_bin: bool, overridden: bool, dbus: bool) -> Avail
                 install: "sudo apt install libsecret-tools (or your distro's libsecret package)"
                     .into(),
             }
-        };
-    }
-    // An explicit override is trusted as-is (tests inject a fake keyring).
-    if !macos && !overridden && !dbus {
-        return Availability::Unavailable {
-            reason: "no D-Bus session for the Secret Service".into(),
         };
     }
     Availability::Ready
@@ -218,10 +291,12 @@ mod tests {
             probe_with(false, false, false, true),
             Availability::MissingTool { .. }
         ));
-        assert!(matches!(
-            probe_with(false, true, false, false),
-            Availability::Unavailable { reason } if reason.contains("D-Bus")
-        ));
+        for has_bin in [true, false] {
+            assert!(matches!(
+                probe_with(false, has_bin, false, false),
+                Availability::Unavailable { reason } if reason.contains("D-Bus")
+            ));
+        }
         assert_eq!(probe_with(false, true, true, false), Availability::Ready);
         assert_eq!(probe_with(false, true, false, true), Availability::Ready);
         assert_eq!(probe_with(true, true, false, false), Availability::Ready);
@@ -263,6 +338,32 @@ mod tests {
             }
         }
         result
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn a_secret_service_that_does_not_answer_is_told_from_a_missing_item() {
+        let missing = "secret-tool: The name org.freedesktop.secrets was not provided";
+        let (_dir, bin) = fake_keyring(&format!("echo '{missing}' >&2; exit 1"));
+        let ask = || secret_service_problem(Duration::from_secs(30));
+        let problem = with_bin(&bin, ask).unwrap();
+        assert!(problem.contains("org.freedesktop.secrets"), "{problem}");
+
+        // No such item, with or without a library's warning on stderr.
+        for body in ["exit 1", "echo '(process:7): GLib-WARNING' >&2; exit 1"] {
+            let (_dir, bin) = fake_keyring(body);
+            assert_eq!(with_bin(&bin, ask), None);
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn a_secret_service_that_hangs_is_given_up_on() {
+        let (_dir, bin) = fake_keyring("exec sleep 60");
+        let started = Instant::now();
+        let problem = with_bin(&bin, || secret_service_problem(Duration::ZERO)).unwrap();
+        assert!(problem.contains("does not answer (waited"), "{problem}");
+        assert!(started.elapsed() < Duration::from_secs(30));
     }
 
     #[test]

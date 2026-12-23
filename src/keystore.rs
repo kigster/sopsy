@@ -19,6 +19,11 @@
 //!    from the OS keyring and passed via `SOPS_AGE_KEY`. A user-supplied
 //!    `SOPS_AGE_KEY` turns all of this off.
 //!
+//! No secret key is ever written here: [`store_identity`] refuses one. A keys
+//! file from sopsy 2.3.0 or older may still hold a member's secret from the
+//! removed `file` store. `sops` keeps decrypting with it, and
+//! [`plaintext_keys`] finds it so the member can be told.
+//!
 //! Break-glass *portable* keys (`AGE-SECRET-KEY-PQ-1…`, or `AGE-SECRET-KEY-1…`
 //! for a classic key) are real secret material
 //! and are deliberately **not** stored here — they live offline only.
@@ -26,7 +31,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// Environment variable `sops` reads to locate an age identity file.
 pub const SOPS_AGE_KEY_FILE_ENV: &str = "SOPS_AGE_KEY_FILE";
@@ -77,18 +82,85 @@ fn resolve_keys_file() -> PathBuf {
     base.join("sops").join("age").join("keys.txt")
 }
 
-/// Append `identity` to the [`keys_file`], creating it (and parents) if needed.
+/// How every age secret key starts, classic or post-quantum.
+const SECRET_KEY_PREFIX: &str = "AGE-SECRET-KEY-";
+
+/// How an identity handle starts: it names a key that a plugin holds.
+const HANDLE_PREFIX: &str = "AGE-PLUGIN-";
+
+/// Whether `line` holds an age secret key, commented out or not.
+fn holds_secret_key(line: &str) -> bool {
+    let line = line.to_ascii_uppercase();
+    line.match_indices(SECRET_KEY_PREFIX).any(|(at, prefix)| {
+        line[at + prefix.len()..].starts_with(|c: char| c.is_ascii_alphanumeric())
+    })
+}
+
+/// A private key found in plaintext in the [`keys_file`]. It says where the key
+/// is and never what it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaintextKey {
+    /// Its line number, from 1.
+    pub line: usize,
+    /// The public key noted in a comment above it, if any.
+    pub public_key: Option<String>,
+}
+
+/// The plaintext private keys in the [`keys_file`]; none without such a file.
+pub fn plaintext_keys() -> Result<Vec<PlaintextKey>> {
+    match std::fs::read(keys_file()) {
+        Ok(contents) => Ok(plaintext_keys_in(&String::from_utf8_lossy(&contents))),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn plaintext_keys_in(contents: &str) -> Vec<PlaintextKey> {
+    let mut found = Vec::new();
+    let mut public_key = None;
+    for (index, line) in contents.lines().enumerate() {
+        let line = line.trim();
+        if holds_secret_key(line) {
+            found.push(PlaintextKey {
+                line: index + 1,
+                public_key: public_key.take(),
+            });
+        } else if line.starts_with('#') {
+            if let Some(noted) = line.split_whitespace().find(|w| w.starts_with("age1")) {
+                public_key = Some(noted.to_string());
+            }
+        } else if !line.is_empty() {
+            public_key = None;
+        }
+    }
+    found
+}
+
+/// Append `identity`, a plugin's handle for a key it holds, to the
+/// [`keys_file`], creating it (and parents) if needed.
 ///
 /// Idempotent: if the exact identity line is already present, the file is left
 /// unchanged. `label` and `public_key` are written as comments for humans. The
 /// file is restricted to `0600` and its directory to `0700`. Returns the path
 /// written so callers can show it.
+///
+/// Fails, writing nothing, for anything but a handle: a secret key must never
+/// reach the disk.
 pub fn store_identity(label: &str, public_key: &str, identity: &str) -> Result<PathBuf> {
+    let identity = identity.trim();
+    let entry = format!("# sopsy: {label}\n# public key: {public_key}\n{identity}\n");
+    if !identity.starts_with(HANDLE_PREFIX) || holds_secret_key(&entry) {
+        return Err(Error::Validation(
+            "refusing to write a private key to the keys file: only the handle of a key that \
+             hardware holds may go there"
+                .into(),
+        ));
+    }
+
     let path = keys_file();
     prepare_directory_of(&path)?;
 
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    let identity = identity.trim();
     if existing.lines().any(|line| line.trim() == identity) {
         return Ok(path);
     }
@@ -97,9 +169,7 @@ pub fn store_identity(label: &str, public_key: &str, identity: &str) -> Result<P
     if !updated.is_empty() && !updated.ends_with('\n') {
         updated.push('\n');
     }
-    updated.push_str(&format!(
-        "# sopsy: {label}\n# public key: {public_key}\n{identity}\n"
-    ));
+    updated.push_str(&entry);
     std::fs::write(&path, updated)?;
     restrict(&path, 0o600);
     Ok(path)
@@ -146,8 +216,8 @@ fn keychain_keys_in(contents: &str) -> Vec<String> {
 /// Point `cmd` (a `sops` invocation) at the local identities, unless the user
 /// already supplied a literal key.
 ///
-/// - `SOPS_AGE_KEY_FILE` is set to the [`keys_file`] (hardware handles and
-///   `file`-store keys) when it exists, which removes any ambiguity about the
+/// - `SOPS_AGE_KEY_FILE` is set to the [`keys_file`] (hardware handles, and
+///   any secret key an older sopsy left there) when it exists, which removes any ambiguity about the
 ///   platform default path across `sops`/`age` versions. Since [`keys_file`]
 ///   prefers [`KEYS_FILE_ENV`], `SOPSY_KEYS_FILE` replaces an inherited
 ///   `SOPS_AGE_KEY_FILE`.
@@ -209,38 +279,7 @@ fn restrict(path: &Path, mode: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Points the keys file at `path` through `SOPS_AGE_KEY_FILE`, and back when
-    /// dropped. An inherited `SOPSY_KEYS_FILE` would win and take a test's
-    /// writes to someone's real keys file, so it is cleared meanwhile.
-    struct KeysFileEnv([(&'static str, Option<std::ffi::OsString>); 2]);
-
-    impl KeysFileEnv {
-        fn at(path: &Path) -> Self {
-            let saved =
-                [KEYS_FILE_ENV, SOPS_AGE_KEY_FILE_ENV].map(|name| (name, std::env::var_os(name)));
-            // SAFETY: every test that uses this is `#[serial]`.
-            unsafe {
-                std::env::remove_var(KEYS_FILE_ENV);
-                std::env::set_var(SOPS_AGE_KEY_FILE_ENV, path);
-            }
-            Self(saved)
-        }
-    }
-
-    impl Drop for KeysFileEnv {
-        fn drop(&mut self) {
-            for (name, value) in &self.0 {
-                // SAFETY: as above.
-                unsafe {
-                    match value {
-                        Some(value) => std::env::set_var(name, value),
-                        None => std::env::remove_var(name),
-                    }
-                }
-            }
-        }
-    }
+    use crate::test_support::KeysFileEnv;
 
     /// `keys_file` honors an explicit `SOPS_AGE_KEY_FILE`.
     #[serial_test::serial]
@@ -248,7 +287,7 @@ mod tests {
     fn keys_file_honors_explicit_override() {
         let dir = assert_fs::TempDir::new().unwrap();
         let keys = dir.path().join("custom/keys.txt");
-        let _env = KeysFileEnv::at(&keys);
+        let _env = KeysFileEnv::set(SOPS_AGE_KEY_FILE_ENV, &keys);
         assert_eq!(keys_file(), keys);
     }
 
@@ -256,11 +295,57 @@ mod tests {
     #[serial_test::serial]
     #[test]
     fn a_unit_test_never_gets_an_exported_keys_file() {
-        let _restore = KeysFileEnv::at(Path::new("/unused"));
+        let _restore = KeysFileEnv::set(SOPS_AGE_KEY_FILE_ENV, Path::new("/unused"));
         // SAFETY: serialized; `_restore` puts it back.
         unsafe { std::env::set_var(KEYS_FILE_ENV, "/custom/exported/keys.txt") };
         assert!(std::panic::catch_unwind(keys_file).is_err());
         assert!(std::panic::catch_unwind(keychain_index).is_err());
+    }
+
+    #[serial_test::serial]
+    #[test]
+    fn store_identity_refuses_secret_key_material() {
+        let dir = assert_fs::TempDir::new().unwrap();
+        let keys = dir.path().join("new/keys.txt");
+        let _env = KeysFileEnv::set(KEYS_FILE_ENV, &keys);
+        for (label, identity) in [
+            ("ada", "AGE-SECRET-KEY-1CLASSIC"),
+            ("ada", "AGE-SECRET-KEY-PQ-1HYBRID"),
+            ("ada", "  age-secret-key-1lower"),
+            ("ada", "# a header\nAGE-SECRET-KEY-1CLASSIC"),
+            ("ada", "AGE-PLUGIN-SE-1Q\nAGE-SECRET-KEY-1CLASSIC"),
+            ("ada", "AGE-PLUGIN-SE-1Q\nage-secret-key-1lower"),
+            ("AGE-SECRET-KEY-1LABEL", "AGE-PLUGIN-SE-1Q"),
+            ("ada", ""),
+        ] {
+            let err = store_identity(label, "age1qada", identity)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("refusing to write a private key"), "{err}");
+            assert!(!err.contains("1CLASSIC"), "{err}");
+        }
+        assert!(!keys.parent().unwrap().exists(), "nothing was created");
+    }
+
+    #[test]
+    fn plaintext_keys_are_found_by_line_with_their_public_key() {
+        let key = |line, public_key: Option<&str>| PlaintextKey {
+            line,
+            public_key: public_key.map(String::from),
+        };
+        let contents = "# created: today\n# public key: age1qone\nAGE-SECRET-KEY-1ONE\n\
+                        AGE-SECRET-KEY-PQ-1TWO\n\
+                        # public key: age1se1qchip\nAGE-PLUGIN-SE-1Q\n\
+                        # public key: age1qthree\n\n  # AGE-SECRET-KEY-1THREE\n\
+                        # an AGE-SECRET-KEY- belongs in a vault\n";
+        assert_eq!(
+            plaintext_keys_in(contents),
+            [
+                key(3, Some("age1qone")),
+                key(4, None),
+                key(9, Some("age1qthree"))
+            ]
+        );
     }
 
     #[test]
@@ -275,7 +360,7 @@ mod tests {
     fn store_identity_appends_once() {
         let dir = assert_fs::TempDir::new().unwrap();
         let keys = dir.path().join("keys.txt");
-        let _env = KeysFileEnv::at(&keys);
+        let _env = KeysFileEnv::set(KEYS_FILE_ENV, &keys);
 
         let id = "AGE-PLUGIN-SE-1QXAMPLE";
         store_identity("admin", "age1se1abc", id).unwrap();

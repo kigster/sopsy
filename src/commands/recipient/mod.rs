@@ -18,10 +18,10 @@ use owo_colors::OwoColorize;
 use serde_yaml_ng::Value;
 
 use crate::cli::{RecipientAddArgs, RecipientCommand, RecipientKeygenArgs, RecipientRemoveArgs};
-use crate::commands::keys;
+use crate::commands::{file_key, keys};
 use crate::config::{CONFIG_FILE_NAME, Config, MemberState, Recipient};
 use crate::error::{Error, Result};
-use crate::hardware::StoreKind;
+use crate::hardware::{StoreKind, retired};
 use crate::ui::Ui;
 use crate::{age, git, sops};
 
@@ -146,6 +146,11 @@ fn add(ui: &Ui, args: &RecipientAddArgs) -> Result<()> {
 
     let repo = current_repo_root()?;
     let mut config = load_config(&repo)?;
+    if args.break_glass {
+        file_key::warn_about_config(ui, &config);
+    } else {
+        file_key::warn_before_policy_check(ui, &config);
+    }
     let sops_config = sops_config_path(&repo)?;
 
     // Resolve the name and public key from flags, or prompt interactively.
@@ -247,6 +252,7 @@ fn remove(ui: &Ui, args: &RecipientRemoveArgs) -> Result<()> {
 
     let repo = current_repo_root()?;
     let mut config = load_config(&repo)?;
+    file_key::warn_about_config(ui, &config);
     let sops_config = sops_config_path(&repo)?;
 
     let name = match args.resolved_name() {
@@ -434,6 +440,7 @@ fn list(ui: &Ui) -> Result<()> {
         Err(other) => return Err(other),
     };
 
+    file_key::warn_about_config(ui, &config);
     if config.recipients.is_empty() {
         ui.info("no recipients are configured yet");
         return Ok(());
@@ -455,9 +462,11 @@ fn list(ui: &Ui) -> Result<()> {
                 truncate(&r.name, NAME_COL_MAX),
                 truncate(r.username.as_deref().unwrap_or(""), USERNAME_COL_MAX),
                 truncate(&r.public_key, KEY_COL_MAX),
-                r.effective_store()
-                    .map(|s| format!("{s} ({})", s.kind().as_str()))
-                    .unwrap_or_default(),
+                match r.effective_store() {
+                    Some(store) => format!("{store} ({})", store.kind().as_str()),
+                    None if r.has_file_key() => format!("{} (plaintext)", retired::FILE),
+                    None => String::new(),
+                },
                 if r.break_glass { "★ yes" } else { "" }.to_string(),
                 approved_cell(r),
             ]
@@ -545,8 +554,8 @@ fn date_only(rfc3339: &str) -> &str {
 /// Stateless with respect to the repo: it does **not** touch `.sopsy.yml` or
 /// `.sops.yaml`. Use the printed public key with `sopsy recipient add` to
 /// register it. Hardware stores print their (non-secret) identity handle;
-/// `keychain` and `file` keys are saved locally instead, since printing them
-/// would put a secret on the terminal. When run inside a sopsy repository, its
+/// a `keychain` key goes to the keychain instead, since printing it would put a
+/// secret on the terminal. When run inside a sopsy repository, its
 /// allowed key stores apply. Trailing args after `--` go to the store's plugin.
 fn keygen(ui: &Ui, args: &RecipientKeygenArgs) -> Result<()> {
     ui.header("sopsy recipient keygen");
@@ -560,7 +569,10 @@ fn keygen(ui: &Ui, args: &RecipientKeygenArgs) -> Result<()> {
         })
         .transpose()?
         .flatten()
-        .map(|config| config.allowed_stores())
+        .map(|config| {
+            file_key::warn_before_policy_check(ui, &config);
+            config.allowed_stores()
+        })
         .transpose()?
         .flatten();
     let label = system_username().unwrap_or_else(|| "sopsy".to_string());
@@ -585,7 +597,7 @@ fn keygen(ui: &Ui, args: &RecipientKeygenArgs) -> Result<()> {
         let location = crate::hardware::persist(&label, &identity)?;
         ui.success(format!("Saved the identity reference in {location}."));
     } else {
-        // A software key is saved locally; printing it would leak the secret.
+        // A software key goes to its vault; printing it would leak the secret.
         let location = crate::hardware::persist(&label, &identity)?;
         ui.success(format!("Stored your identity in {location}."));
     }

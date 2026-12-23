@@ -261,16 +261,22 @@ fn recipient_add_takes_a_tag_key_from_either_hardware_store() {
 #[test]
 fn a_tag_key_is_refused_for_a_store_that_cannot_make_one() {
     for key in [HYBRID, TAG] {
-        for store in ["keychain", "file"] {
-            let sandbox = Sandbox::new(&[]);
-            sandbox
-                .sopsy(&["recipient", "add", "carol", "-p", key, "--store", store])
-                .failure()
-                .stderr(predicate::str::contains(format!(
-                    "a hardware key, not a {store} key"
-                )));
-            assert!(!sandbox.read(".sops.yaml").contains(key));
-        }
+        let sandbox = Sandbox::new(&[]);
+        sandbox
+            .sopsy(&[
+                "recipient",
+                "add",
+                "carol",
+                "-p",
+                key,
+                "--store",
+                "keychain",
+            ])
+            .failure()
+            .stderr(predicate::str::contains(
+                "a hardware key, not a keychain key",
+            ));
+        assert!(!sandbox.read(".sops.yaml").contains(key));
     }
 }
 

@@ -48,7 +48,9 @@ Every decryption asks for Touch ID. That is fine for an occasional `sopsy edit`,
 | --- | --- | --- |
 | `-A onchip,exthardware` (default) | `sopsy join "Dennis Ritchie"` | Refused: no allowed store works on his machine. He needs a YubiKey, or Ada widens the policy. |
 | `-A onchip,exthardware,keychain` | `sopsy join "Dennis Ritchie" -s keychain` | His key is kept in the Secret Service keyring (GNOME Keyring, KWallet), encrypted at rest. No plaintext key on disk. |
-| `-A any` (or adding `file`) | `sopsy join "Dennis Ritchie" -s file` | His key is a plaintext file in `keys.txt`. Anyone who can read his home directory can decrypt every secret. |
+| `-A any`, and his machine is a headless server | `sopsy join "Dennis Ritchie"` | Refused before a key is made: [no store works there](key-stores.md#machines-with-no-key-store). He needs a YubiKey, or a machine with a keyring. |
+
+If Dennis joined with sopsy 2.3.0 or older and `-s file`, his key is in plaintext in `keys.txt`. It still decrypts; he [moves off it](key-stores.md#moving-off-the-file-store) with `sopsy recipient rotate -s keychain`.
 
 The repository order never puts a weaker store first: even under `-A any`, Grace's and Alan's `auto` still picks hardware. Changing the policy later means editing `key_policy.allowed` in `.sopsy.yml` through a reviewed pull request (`sopsy doctor` then refreshes the checksum).
 

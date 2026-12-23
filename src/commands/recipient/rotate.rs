@@ -7,8 +7,9 @@ use crate::cli::RecipientRotateArgs;
 /// Replace a member's key with a freshly generated (or reused YubiKey) key
 /// under the same name, then re-wrap every secret for the new key.
 ///
-/// The old key still decrypts during `updatekeys` (it is in `keys.txt`), and
-/// is no longer a recipient afterwards. `updatekeys` keeps the data key, so
+/// The old key still decrypts during `updatekeys` (sopsy removes no key), and
+/// is no longer a recipient afterwards. When its secret is in plaintext in the
+/// keys file, the user is told where, and when it is safe to remove. `updatekeys` keeps the data key, so
 /// `--new-data-key` also re-encrypts every file under a fresh one. A failed
 /// re-key rolls the config back.
 pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
@@ -68,7 +69,7 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
     let snapshot = ConfigSnapshot::capture(&repo, &sops_config)?;
     if let Some(member) = config.recipients.iter_mut().find(|r| r.name == name) {
         member.public_key = identity.public_key.clone();
-        member.store = Some(identity.store);
+        member.store = Some(identity.store.into());
     }
     config.save_to_dir(&repo)?;
     add_key_to_sops_yaml(&sops_config, &identity.public_key)?;
@@ -100,6 +101,8 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
              `sops rotate`) and change the secret values.",
         );
     }
+    file_key::explain_leftover_key(ui, &old.public_key);
+    file_key::warn_about_config(ui, &config);
     maybe_stage(ui, &repo, &format!("Rotate sopsy key for {name}"))?;
     Ok(())
 }

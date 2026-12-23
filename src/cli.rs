@@ -13,12 +13,13 @@ use std::path::PathBuf;
 use clap::{ArgGroup, Args, Parser, Subcommand};
 
 use crate::age::KeyType;
-use crate::hardware::Store;
 use crate::hardware::yubikey::{PinPolicy, TouchPolicy};
 use crate::sops::FileType;
 
+mod store_choice;
 mod write_args;
 
+pub use store_choice::{StoreChoice, StoreChoiceParser};
 pub use write_args::{DESTINATION_GROUP, WriteArgs};
 
 /// Top-level CLI parser.
@@ -303,7 +304,7 @@ Examples:
   # Your key on a YubiKey, and every member must use a YubiKey too
   sopsy init --store yubikey --allow-stores yubikey
 
-  # Allow software keys (keychain / file) as well as hardware
+  # Allow software keys (keychain) as well as hardware
   sopsy init --allow-stores onchip,exthardware,software
 
   # No store restriction at all
@@ -329,7 +330,7 @@ Examples:
     let help = "Where the admin's (your) private key lives. Applies to the admin only: other \
                 members pick their own store with `sopsy join --store`, limited by `--allow-stores`. \
                 `auto` picks the most secure store this machine supports, in the order of \
-                `SOPSY_PRIVATE_KEY_STORE_PRIORITY` (default: enclave, yubikey, keychain, file)";
+                `SOPSY_PRIVATE_KEY_STORE_PRIORITY` (default: enclave, yubikey, keychain)";
     a.help(help).long_help(help)
 }))]
 // `--help` separates flags recorded for everyone using the repository from
@@ -377,7 +378,7 @@ pub struct InitArgs {
 
     /// Key stores (or groups) members of this repository may use, in order of
     /// preference, recorded as `key_policy.allowed` in `.sopsy.yml`.
-    /// Comma-separated or repeated: `enclave`, `yubikey`, `keychain`, `file`,
+    /// Comma-separated or repeated: `enclave`, `yubikey`, `keychain`,
     /// or the groups `onchip`, `exthardware`, `software`. The order is also the
     /// default order `--store auto` tries, within each tier (hardware stores
     /// always come first); each developer can override it with
@@ -471,37 +472,8 @@ pub struct JoinArgs {
     pub age_args: Vec<String>,
 }
 
-/// `--store` values: a store, or `auto` to pick the most secure one available.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
-pub enum StoreChoice {
-    /// The most secure store this machine supports (and the repo allows).
-    #[default]
-    Auto,
-    /// Apple Secure Enclave (`age-plugin-se`).
-    Enclave,
-    /// YubiKey PIV slot (`age-plugin-yubikey`).
-    Yubikey,
-    /// macOS Keychain / Linux Secret Service (software, encrypted at rest).
-    Keychain,
-    /// Plaintext key in the local `keys.txt` (last resort).
-    File,
-}
-
-impl StoreChoice {
-    /// The explicit store, or `None` for `auto`.
-    pub fn store(self) -> Option<Store> {
-        match self {
-            StoreChoice::Auto => None,
-            StoreChoice::Enclave => Some(Store::Enclave),
-            StoreChoice::Yubikey => Some(Store::YubiKey),
-            StoreChoice::Keychain => Some(Store::Keychain),
-            StoreChoice::File => Some(Store::File),
-        }
-    }
-}
-
-/// `--pq` / `--no-pq`: the type of age key generated for the `keychain`,
-/// `file` and `yubikey` stores and for portable (break-glass, CI) keys.
+/// `--pq` / `--no-pq`: the type of age key generated for the `keychain`
+/// and `yubikey` stores and for portable (break-glass, CI) keys.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Args)]
 pub struct PostQuantumArgs {
     /// Generate a post-quantum hybrid key (ML-KEM-768 + X25519), the default.
@@ -538,8 +510,8 @@ impl PostQuantumArgs {
 pub struct StoreArgs {
     /// Where the private key lives. `auto` picks the most secure store this
     /// machine supports, in the order of `SOPSY_PRIVATE_KEY_STORE_PRIORITY`
-    /// (default: enclave, yubikey, keychain, file).
-    #[arg(long, short = 's', value_enum, default_value_t = StoreChoice::Auto, help_heading = KEY_HEADING,
+    /// (default: enclave, yubikey, keychain).
+    #[arg(long, short = 's', value_parser = StoreChoiceParser, default_value = "auto", help_heading = KEY_HEADING,
         display_order = 0)]
     pub store: StoreChoice,
 
@@ -583,7 +555,7 @@ pub struct StoreArgs {
         value_parser = clap::value_parser!(u8).range(1..=20))]
     pub yubikey_slot: Option<u8>,
 
-    /// Post-quantum or classic, for the `keychain`, `file` and `yubikey` stores.
+    /// Post-quantum or classic, for the `keychain` and `yubikey` stores.
     #[command(flatten)]
     pub post_quantum: PostQuantumArgs,
 }
@@ -740,7 +712,7 @@ pub enum RecipientCommand {
     /// List configured recipients.
     List,
 
-    /// Generate a new identity (Secure Enclave, YubiKey, keychain or file) and
+    /// Generate a new identity (Secure Enclave, YubiKey or keychain) and
     /// print its public key.
     Keygen(RecipientKeygenArgs),
 
@@ -893,7 +865,7 @@ pub struct RecipientAddArgs {
     /// when the repo restricts key stores and the key does not tell: a plain
     /// `age1…` key, or an `age1tag1…` / `age1tagpq1…` one where `enclave` is
     /// the only hardware store allowed.
-    #[arg(long, value_enum)]
+    #[arg(long, value_parser = StoreChoiceParser)]
     pub store: Option<StoreChoice>,
 
     /// Mark this recipient as the break-glass emergency key.
