@@ -190,7 +190,7 @@ An SSH-key proof of possession (decrypt a challenge, or sign a nonce) is an opti
 
 Each storage type has its own period, because each protects differently and costs a different gesture. The type is that of the local key that did the unlocking, not what `.sopsy.yml` claims, so one project can be cached for different times on two members' machines. If the type is unknown, the shortest period applies.
 
-The user's file, `~/.config/sopsy/agent.yml`. The periods are examples; research proposes the defaults:
+The user's file is `agent.yml` in sopsy's own per-user directory: `~/.config/sopsy/`, unless `XDG_CONFIG_HOME` or `SOPSY_CONFIG_DIR` moves it. A service started by launchd or systemd does not see what a shell exports, so `sopsy agent install` writes the resolved path into the plist or unit. Otherwise the service could read another file and miss a stricter `max_ttl`. `sopsy doctor` reports when the two differ. The periods are examples; research proposes the defaults:
 
 ```yaml
 agent:
@@ -380,7 +380,7 @@ So every worktree without a `.env` triggers a hardware prompt on every `cd`. Two
 - With sopsy-agent started by launchd, the owner decrypts one file twice with a real Enclave key and with a real YubiKey, and confirms a single gesture each time
 - A table-driven test covers the period formula, including an opt-out made in one worktree and checked in another
 - A test shows that a fake `launchctl` or `systemctl` is never called on ENTER, `-y`, `SOPSY_ASSUME_YES`, without a terminal, or because of anything in a config file
-- An integration test installs the service with a fake `launchctl` or `systemctl`, and finds `sopsy-agent` in the generated plist or unit, the socket path and the process name
+- An integration test installs the service with a fake `launchctl` or `systemctl`, and finds `sopsy-agent` in the generated plist or unit and the process name, and `sopsy` in the socket path
 - An integration test connects to the socket as a different peer (or with a forged peer check) and is refused
 - A test takes everything sopsy-agent holds for a cached file, the session key included, and shows that the data key can be recovered only together with the wrapped data key
 - An integration test asserts that no file under `$HOME` or the repository contains the data key or the session key after a full decrypt → lock cycle
