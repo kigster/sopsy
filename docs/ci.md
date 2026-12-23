@@ -9,17 +9,16 @@ CI touches sopsy in two very different ways, with very different key requirement
 
 ## The hygiene gate: `sopsy check` (no keys needed)
 
-`sopsy check` inspects on-disk metadata and never decrypts, so it needs **no private key and no hardware key** - it runs perfectly on a Linux runner. Put it in every pipeline:
+`sopsy check` inspects on-disk metadata and never decrypts, so it needs **no private key and no hardware key** - it runs perfectly on a Linux runner, without sops or age. Put it in every pipeline:
 
 ```yaml
 name: secrets-hygiene
 on: [push, pull_request]
 jobs:
   check:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: brew install sops age age-plugin-se
       - run: cargo install sopsy
       - run: sopsy check          # non-interactive auto-detected; exits 1 on failure
 ```

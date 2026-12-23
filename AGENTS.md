@@ -57,7 +57,7 @@ Other commands:
 Library crate (`src/lib.rs::run` dispatches `Command`), with a thin binary in `src/main.rs` that maps errors to an exit code.
 
 - **CLI:** defined with `clap` derive (`Cli`, `Command` in `src/cli.rs`). A new subcommand is a `Command` variant matched in `lib.rs::dispatch`, delegating to `commands::<name>::run`.
-- **`doctor` is the model for checking external tooling.** It probes for required binaries with the `which` crate and reports presence with colored ✔ / ｘ output. Any feature that depends on an external tool verifies it the same way: `sops::ensure_available`, `hardware::enclave::ensure_available`, `hardware::yubikey::ensure_available`, `age::ensure_available`.
+- **`doctor` is the model for checking external tooling.** It looks for required binaries on `PATH` with `hardware_guard::find_on_path` and reports presence with colored ✔ / ｘ output. Any feature that depends on an external tool verifies it the same way: `sops::ensure_available`, `hardware::enclave::ensure_available`, `hardware::yubikey::ensure_available`, `age::ensure_available`.
 - **External-tool wrappers** live in their own modules. Each honors a `SOPSY_*_BIN` override so tests can inject fakes.
   - `sops/`: encrypt, decrypt, edit, updatekeys.
   - `hardware/`: private-key stores. `enclave.rs` wraps `age-plugin-se`, and `enclave_pq.rs` decides whether it is asked for a post-quantum key (`--pq`, 0.3.0 and macOS 26; `age1se1…` otherwise); `yubikey.rs` wraps `age-plugin-yubikey`, and passes `--type tagpq` (or `tag` under `--no-pq`) to 0.6.0 and newer only. `tag.rs` knows `age1tag1…` and `age1tagpq1…`: both plugins make them, so the prefix never decides the store; the declared `store:` does.
@@ -65,8 +65,8 @@ Library crate (`src/lib.rs::run` dispatches `Command`), with a thin binary in `s
   - `brew.rs`: Homebrew (`install`, `upgrade`, and `manages`, true only when Homebrew installed the binary on `PATH`). Its output on upgrade goes to stderr.
   - `cargo.rs`: its Cargo counterpart (`crate_providing` looks the crate up with `cargo install --list`; `install`).
   - `git/`.
-- **`tools/`** knows which version of `sops`, `age` and `age-plugin-yubikey` each kind of key needs (`Requirement`), checks the installed one (`status`), and offers to upgrade it the way it was installed (`ensure`, `upgrade_outdated`). The tools `sopsy deps` installs are the entries of `tools/catalog.rs`: adding one there is enough to install, report and upgrade it, and `tools/install_choice.rs` picks Homebrew or Cargo for it. Every install and upgrade adds a row to `deps-manifest.csv` through `tools/manifest.rs`; never read that file to decide anything. To require a version of a tool, add a `Tool` and a `Requirement`. `commands/key_tools.rs` uses it before a key is made. See `docs/decisions/decisions-on-tool-versions.md`.
-- **`preflight.rs`** runs before every command but `doctor`, `deps`, `keys` and `completion`. It checks sops every time, and age's helper plugins and `age-plugin-yubikey` only when the repository lists a recipient that needs them for this command, reading files before it starts a process. An outdated tool gets the offer from `tools::ensure`: asked at a terminal, unasked only under `-y` or `SOPSY_ASSUME_YES` (`Ui::consents_to_tool_upgrade`), never with neither. Otherwise it warns, and the command runs; only Ctrl-C or Esc at the prompt (`Error::Canceled`) ends it. Its notices go to stderr through `ui::stderr`, so the stdout of `sopsy decrypt` stays clean.
+- **`tools/`** knows which version of `sops`, `age`, `age-plugin-yubikey`, `age-plugin-se` and `op` each kind of key needs (`Requirement`), checks the installed one (`status`), and offers to upgrade it the way it was installed (`ensure`, `upgrade_outdated`). The tools `sopsy deps` installs are the entries of `tools/catalog.rs`: adding one there is enough to install, report and upgrade it, and `tools/install_choice.rs` picks Homebrew or Cargo for it. Every install and upgrade adds a row to `deps-manifest.csv` through `tools/manifest.rs`; never read that file to decide anything. To require a version of a tool, add a `Tool` and a `Requirement`. `commands/key_tools.rs` uses it before a key is made. See `docs/decisions/decisions-on-tool-versions.md`.
+- **`preflight.rs`** runs before every command but `doctor`, `deps`, `keys` and `completion`. It checks sops every time, and age's helper plugins, `age-plugin-yubikey` and `age-plugin-se` only when the repository lists a recipient that needs them for this command, reading files before it starts a process. An outdated tool gets the offer from `tools::ensure`: asked at a terminal, unasked only under `-y` or `SOPSY_ASSUME_YES` (`Ui::consents_to_tool_upgrade`), never with neither. Otherwise it warns, and the command runs; only Ctrl-C or Esc at the prompt (`Error::Canceled`) ends it. Its notices go to stderr through `ui::stderr`, so the stdout of `sopsy decrypt` stays clean.
 - **`platform.rs`** holds the OS, architecture and macOS release as a value, so platform rules are testable anywhere. `age-plugin-se` on `PATH` means an Enclave on a Mac only (`enclave::probe`). A Mac with an Enclave but no plugin is `MissingTool` where Homebrew installs it and `NeedsManualInstall` elsewhere; `auto` never moves past either to a software store by itself; at a terminal, `commands/enclave_offer.rs` offers to install the plugin for the first. On Linux `deps` installs it just to encrypt to Enclave recipients.
 - **`keystore.rs`** owns the per-user age `keys.txt`. It holds non-secret hardware identity handles only: `store_identity` refuses secret key material, and no member key is ever written to disk in plaintext (`docs/decisions/decisions-on-key-store-selection.md`). A secret the removed `file` store left there still decrypts; `plaintext_keys` finds it by line, and `commands/file_key.rs` holds what `doctor` and `rotate` say about it. `hardware/retired.rs` reads a `file` in `.sopsy.yml`. `keystore.rs` points every `sops` run at that file through `SOPS_AGE_KEY_FILE`. Portable private keys are never stored there. Its submodules in `keystore/` are private to it; everything goes through the facade:
   - `identity.rs` checks a line as `sops` does, `contents.rs` splits a file into entries, `files.rs` reads regular files only and replaces a file in one step.
@@ -84,7 +84,7 @@ Library crate (`src/lib.rs::run` dispatches `Command`), with a thin binary in `s
 - **`commands/init/`**: `init` in a repository with an active member goes to `rerun.rs`, which keeps everything, makes no key and applies flags to their own setting only. `existing.rs` refuses a `.sopsy.yml` it cannot read, or one with a stale checksum, before anything changes. `reset.rs` lists what `--overwrite` loses, by name, and asks. `unreadable_files.rs` lists, when there is no `.sopsy.yml`, the encrypted files the new admin cannot read. `agreement.rs` warns when `.sops.yaml` and `.sopsy.yml` differ; `init` never settles that itself.
 - **Errors** use the `Error` / `Result` in `error.rs` (thiserror), with `color_eyre` installed in `main()`.
 - **Terminal output and prompting** all go through `ui.rs` (`owo_colors`, `inquire`, `indicatif`). `SOPSY_ASSUME_YES` bypasses interactive confirmations for automation and tests.
-- **Shared recipient helpers** (`current_repo_root`, `load_config`, `add_key_to_sops_yaml`, `run_updatekeys`, `ConfigSnapshot`, `rewrap_error`) are `pub(crate)` in `commands/recipient.rs` and reused by `join`, `approve` and `init`.
+- **Shared recipient helpers** (`current_repo_root`, `load_config`, `add_key_to_sops_yaml`, `run_updatekeys`, `ConfigSnapshot`, `rewrap_error`) are `pub(crate)` in `commands/recipient/mod.rs` and reused by `join`, `approve` and `init`.
 
 ```mermaid
 flowchart LR
@@ -98,16 +98,19 @@ flowchart LR
   cmds --> age[age.rs]
   cmds --> git[git/]
   cmds --> access[access/] --> keystore
-  lib --> projects[projects/] --> files[user_files/<br/>projects.csv · vaults.txt]
+  lib --> projects[projects/] --> files[user_files/<br/>projects.csv · vaults.txt<br/>deps-manifest.csv · keys-backups/]
   lib --> pre[preflight.rs] --> tools[tools/]
   cmds --> tools --> brew[brew.rs]
   tools --> cargo[cargo.rs]
   cargo -.shells out.-> CARGO[(cargo)]
   tools --> sops
+  tools --> files
+  hw --> files
+  keystore --> keycmd[key_command.rs]
   brew -.shells out.-> BREW[(brew)]
-  sops --> keystore[keystore.rs<br/>keys.txt + its backups]
+  sops --> keystore[keystore.rs<br/>keys.txt + its backups] --> files
   sops -.shells out.-> SOPS[(sops)]
-  hw -.shells out.-> PLUG[(age-plugin-se<br/>age-plugin-yubikey · op)]
+  hw -.shells out.-> PLUG[(age-plugin-se · age-plugin-yubikey<br/>security · secret-tool · op)]
   age -.shells out.-> KEYGEN[(age-keygen)]
 ```
 
@@ -166,7 +169,7 @@ When changing membership or rotation:
 ## Product principles
 
 - **sopsy does not replace SOPS.** It orchestrates and enhances it; SOPS stays the encryption engine. That keeps the scope crisp and the maintenance burden low.
-- **sopsy is the UX for every tool it wraps** (`sops`, `age`, `age-plugin-se`, `age-plugin-yubikey`, `ykman`). Messages, help and docs point to `sopsy …` commands, not the underlying binaries; where a user needs a tool directly, sopsy exposes it (`sopsy yubikey`, `sopsy enclave`).
+- **sopsy is the UX for every tool it wraps** (`sops`, `age`, `age-plugin-se`, `age-plugin-yubikey`, `ykman`, `op`). Messages, help and docs point to `sopsy …` commands, not the underlying binaries; where a user needs a tool directly, sopsy exposes it (`sopsy yubikey`, `sopsy enclave`).
 - **Opinionated, safe defaults.** The right thing is the easy thing: plaintext `.env` is gitignored automatically, and `sopsy check` is the CI gate.
 - **Fully scriptable.** Every interactive prompt has an equivalent flag, so one tool serves a human at a terminal and an unattended CI job.
 - **Great diagnostics.** `sopsy doctor` output should be something people paste straight into a GitHub issue, so it names other projects only under `--all`, and prints text from a project through `ui::printable`.

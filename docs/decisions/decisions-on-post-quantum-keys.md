@@ -50,13 +50,13 @@ Decided 2026-12-20, for release 2.3.0.
 ## sops is checked before every command
 
 - `preflight::run` compares `sops --version` (with `SOPS_DISABLE_VERSION_CHECK=1`: about 10 ms, no network) with 3.12.0 before dispatch (`sops::post_quantum_support`).
-- Skipped for `doctor` and `deps` (they report it) and `completion` (its stdout is a script to source).
+- Skipped for `doctor` and `deps` (they report it), `keys` (it runs no sops) and `completion` (its stdout is a script to source).
 - A missing sops is not reported there; the command that needs it fails as before. New keys stay post-quantum, since `sopsy deps` installs a current sops.
 - A sops whose version cannot be read gets a warning, and new keys are classic: sopsy cannot tell whether it reads post-quantum keys. One that does not answer in time is asked again, and then no key is made: see [decisions on outdated tools](decisions-on-tool-versions.md#consent).
 
 ## An outdated sops is upgraded with consent
 
-- With Homebrew, when Homebrew installed it, and only under `-y`/`SOPSY_ASSUME_YES` or after a yes at a terminal. The same code serves age and `age-plugin-yubikey`, which Cargo may have installed: see [decisions on outdated tools](decisions-on-tool-versions.md).
+- With Homebrew, when Homebrew installed it, and only under `-y`/`SOPSY_ASSUME_YES` or after a yes at a terminal. The same code serves age, `age-plugin-se` and `age-plugin-yubikey`, the only one Cargo may have installed: see [decisions on outdated tools](decisions-on-tool-versions.md).
 - Backwards compatible: an old sops is a warning, not a failure. `deps` still succeeds when sopsy cannot tell how sops was installed or the upgrade is declined, and `deps --check` fails on an old sops only when the repository's `.sops.yaml` lists a post-quantum recipient.
 
 ## Declining falls back to classic keys
@@ -68,7 +68,7 @@ Decided 2026-12-20, for release 2.3.0.
 
 ```mermaid
 flowchart TD
-  start([any command but doctor, deps, completion]) --> v{sops ≥ 3.12.0?}
+  start([any command but doctor, deps, keys, completion]) --> v{sops ≥ 3.12.0?}
   v -- yes --> run([run the command])
   v -- missing --> run
   v -- unreadable --> warn

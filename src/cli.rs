@@ -59,10 +59,10 @@ pub struct GlobalArgs {
     /// over, lets
     /// `recipient remove`/`rotate` and `rotate-data-key` re-key only the
     /// `encrypted_globs` matches when the `.sops.yaml` rules cannot be
-    /// followed, and upgrades a sops, age or age-plugin-yubikey that is too old
-    /// for the key at hand without asking (with Homebrew, or with Cargo for an
-    /// age-plugin-yubikey that Cargo installed). It never approves a key or
-    /// confirms a portable key is stored; automation sets
+    /// followed, and upgrades a sops, age, age-plugin-yubikey or age-plugin-se
+    /// that is too old for the key at hand without asking (with Homebrew, or
+    /// with Cargo for an age-plugin-yubikey that Cargo installed). It never
+    /// approves a key or confirms a portable key is stored; automation sets
     /// `SOPSY_ASSUME_YES=1` for those.
     #[arg(
         long,
@@ -761,8 +761,8 @@ pub enum RecipientCommand {
     /// List configured recipients.
     List,
 
-    /// Generate a new identity (Secure Enclave, YubiKey or keychain) and
-    /// print its public key.
+    /// Generate a new identity (Secure Enclave, YubiKey, keychain or
+    /// 1Password) and print its public key.
     Keygen(RecipientKeygenArgs),
 
     /// Replace your key with a new one under the same name, and re-encrypt

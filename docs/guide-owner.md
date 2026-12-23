@@ -20,7 +20,7 @@ ______________________________________________________________________
 
 ## Security Model
 
-Each member owns an individual key pair. On macOS Apple Silicon the private key is generated *inside* the [Secure Enclave](https://support.apple.com/guide/security/the-secure-enclave-sec59b0b31ff/web) and bound to that hardware — it cannot be read, copied, or exported. Only the **public key** is ever shared or committed.
+Each member owns an individual key pair. On a Mac with a Secure Enclave (Apple Silicon, or Intel with a T2 chip) the private key is generated *inside* the [Secure Enclave](https://support.apple.com/guide/security/the-secure-enclave-sec59b0b31ff/web) and bound to that hardware — it cannot be read, copied, or exported. Only the **public key** is ever shared or committed.
 
 ```txt
 Member
@@ -181,7 +181,11 @@ ______________________________________________________________________
 sopsy recipient remove alice
 ```
 
-This removes alice from both config files and re-keys so her key is no longer a recipient of **future** ciphertext.
+This removes alice from both config files and re-keys, so her key opens no file from now on. The data key inside the files stays the same, and she may have kept a copy: follow with a new one.
+
+```bash
+sopsy rotate-data-key
+```
 
 > [!CAUTION]
 >
@@ -193,7 +197,7 @@ ______________________________________________________________________
 
 ## Generating a key without registering it
 
-Need a Secure Enclave identity in isolation (a second device, or a key to hand to someone)? `sopsy recipient keygen` runs `age-plugin-se keygen` and prints the public key + identity without touching any config:
+Need a key of your own before you register it, for example on a second device? `sopsy recipient keygen` makes the key in any store, saves it where `sops` finds it (for the Enclave, a handle in your `keys.txt`), and prints the public key. It does not change the repository:
 
 ```bash
 sopsy recipient keygen

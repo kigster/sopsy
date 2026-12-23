@@ -744,8 +744,9 @@ pub(crate) fn check_member(
         member.store.and_then(RecordedStore::usable),
         |flag| {
             format!(
-                "they can run `sopsy join` again with {flag}, or set `store:` on their \
-                 .sopsy.yml entry"
+                "drop the request with `sopsy recipient remove {:?}` and ask them to run \
+                 `sopsy join` again with {flag}, or set `store:` on their .sopsy.yml entry",
+                member.name
             )
         },
     )

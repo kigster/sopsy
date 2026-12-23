@@ -29,7 +29,7 @@ For example, after `sopsy init --allow-stores yubikey,enclave`:
 | Machine | `auto` uses |
 | --- | --- |
 | Any Mac or Linux box with a YubiKey plugged in | `yubikey` |
-| Apple Silicon Mac, no YubiKey | `enclave` |
+| Apple Silicon Mac, no YubiKey | `enclave`; before macOS 26, once the plugin is [installed by hand](#installing-the-plugin-by-hand) |
 | Intel Mac without a T2 chip, or Linux, no YubiKey | nothing: the command fails, since no allowed store works |
 | Intel Mac with a T2 chip, no YubiKey | `enclave`, once the plugin is [installed by hand](#installing-the-plugin-by-hand) |
 | Any machine, with `SOPSY_PRIVATE_KEY_STORE_PRIORITY=enclave` | `enclave` (where available) |
@@ -38,7 +38,7 @@ The allow list is a soft guardrail: it lives in `.sopsy.yml` like everything els
 
 ## The Secure Enclave security model
 
-Each developer owns an individual key pair. On macOS Apple Silicon the private key is generated *inside* the Secure Enclave and is bound to that hardware - it cannot be read, copied, or exported by anyone or anything. Only the **public recipient** is ever shared or committed.
+Each developer owns an individual key pair. On a Mac with a Secure Enclave (Apple Silicon, or Intel with a T2 chip) the private key is generated *inside* it and is bound to that hardware - it cannot be read, copied, or exported by anyone or anything. Only the **public recipient** is ever shared or committed.
 
 ![enclave-model](enclave-security-model.png)
 
@@ -56,7 +56,7 @@ Each developer owns an individual key pair. On macOS Apple Silicon the private k
 
 - **What a post-quantum key takes here:** an Apple Silicon Mac with macOS 26 or newer, `age-plugin-se` 0.3.0 or newer, and `age-plugin-tagpq` on `PATH`, which comes with age. sopsy offers to upgrade the tools (see [Outdated tools](#outdated-tools)).
 - **The Enclave protects both halves.** The ML-KEM-768 key and the P-256 key are both generated and used inside the Enclave, behind the same Touch ID or passcode rule, and neither can be read out. This is unlike a [YubiKey](#which-yubikey-key-types-sopsy-makes), whose ML-KEM half can. The handle in `keys.txt` is longer because it refers to two keys.
-- **Older macOS:** the Enclave has [ML-KEM keys](https://developer.apple.com/documentation/cryptokit/secureenclave/mlkem768) only since macOS 26. Before that, `age-plugin-se` refuses to make one, so sopsy makes an `age1se1…` key.
+- **Older macOS, and Intel Macs:** the Enclave has [ML-KEM keys](https://developer.apple.com/documentation/cryptokit/secureenclave/mlkem768) only since macOS 26. Before that, `age-plugin-se` refuses to make one, so sopsy makes an `age1se1…` key. It does the same on an Intel Mac with a T2 chip, whatever its macOS.
 - **Existing `age1se1…` keys keep working** and are never replaced by themselves. A classic key cannot be turned into a post-quantum one; `sopsy recipient rotate -s enclave` swaps in a new key when you choose to.
 - **One key can have several names.** `age1se1…` and `age1tag1…` are the same P-256 key written two ways, and a post-quantum key also has an `age1se1…` name for its P-256 half. sopsy registers a post-quantum key only as `age1tagpq1…`: encrypting to the other name leaves out the ML-KEM half.
 - **Teammates and CI:** everyone who encrypts or re-keys needs `age-plugin-tagpq` for an `age1tagpq1…` key, on Linux too, and `age-plugin-se` for an `age1se1…` one. Decrypting with their own key needs neither.
@@ -75,7 +75,7 @@ That handle is **not** secret key material - the private key never leaves the Se
 
 > [!NOTE]
 >
-> Lose this file and you lose the *reference* to your Enclave key. [Restore it from a backup](#backups-of-your-keys-file); without one, run `sopsy join` again to mint a fresh identity and get re-approved. The portable **break-glass** key is the repo-wide safety net.
+> Lose this file and you lose the *reference* to your Enclave key. [Restore it from a backup](#backups-of-your-keys-file); without one, another member runs `sopsy recipient remove NAME`, then you run `sopsy join NAME` for a new key and a member approves it. The portable **break-glass** key is the repo-wide safety net.
 
 ### A keys file of your own
 
@@ -107,7 +107,7 @@ The copies are not encrypted, because an Enclave or YubiKey entry is useless wit
 
 > [!NOTE]
 >
-> A backup brings back the *reference* to a key, not the key. A Secure Enclave entry works only on the Mac that made it, and a YubiKey entry only with that YubiKey. On a new Mac, a restored Enclave entry is useless: get a new key with `sopsy join`. When the hardware itself is gone, that is what the break-glass key is for.
+> A backup brings back the *reference* to a key, not the key. A Secure Enclave entry works only on the Mac that made it, and a YubiKey entry only with that YubiKey. On a new Mac, a restored Enclave entry is useless. Get a new key: another member runs `sopsy recipient remove NAME`, since `join` refuses a name that is already listed, then you run `sopsy join NAME` and a member approves it. When the hardware itself is gone, that is what the break-glass key is for.
 
 ### Installing the plugin by hand
 
@@ -118,7 +118,7 @@ Homebrew installs `age-plugin-se` only on Apple Silicon with macOS 26 or newer. 
 | 26 or newer (Intel with a T2 chip) | [the latest](https://github.com/remko/age-plugin-se/releases/latest) |
 | 13 to 15 | [0.1.4](https://github.com/remko/age-plugin-se/releases/tag/v0.1.4); newer releases need macOS 26 |
 
-Follow the plugin's own steps for a [pre-built binary](https://github.com/remko/age-plugin-se#pre-built-binary). The downloads are not notarized by Apple, so macOS may block the file until you do the step for trusting it. Release 0.1.4 makes `age1se1…` keys only, which is the kind sopsy uses in the Enclave.
+Follow the plugin's own steps for a [pre-built binary](https://github.com/remko/age-plugin-se#pre-built-binary). The downloads are not notarized by Apple, so macOS may block the file until you do the step for trusting it. On all these Macs a new key is a classic `age1se1…` one: release 0.1.4 makes no other kind, and sopsy makes a post-quantum `age1tagpq1…` key only on Apple Silicon with macOS 26 or newer.
 
 Once `age-plugin-se` is on your `PATH`, `sopsy doctor` shows the Enclave as available. Until you do, `--store auto` stops on such a Mac instead of using the keychain:
 
@@ -388,7 +388,7 @@ $ sopsy join "Alex Example"        # illustrative output, in a repository that a
 
 ## Moving off the `file` store
 
-sopsy 2.3.0 and older had a fourth store, `file`: the private key in plaintext in your `keys.txt`, where every program running as you, and every backup, can read it. sopsy makes no such key any more. The only private keys it ever writes to a file are the portable [break-glass](#break-glass-keys) and CI keys, and only until you have stored them.
+sopsy 2.3.0 and older had a fourth store, `file`: the private key in plaintext in your `keys.txt`, where every program running as you, and every backup, can read it. sopsy makes no such key any more. The only private key it ever writes to a file is the portable [break-glass](#break-glass-keys) one, and only until you have stored it.
 
 A key you already have there **keeps decrypting**. `sopsy doctor` says when there is one, by file and line, and never prints it:
 
@@ -466,7 +466,7 @@ To add one, run `sopsy recipient break-glass`. Or add a YubiKey: `sopsy recipien
 
 Since age 1.4.0, `age-keygen` makes **post-quantum hybrid** keys (ML-KEM-768 + X25519) by default: an `age1pq1…` public key and an `AGE-SECRET-KEY-PQ-1…` private key. sops reads them from **3.12.0** on; an older sops fails to encrypt, edit or re-key a file with such a recipient.
 
-sopsy checks the installed sops before every command except `doctor` and `deps`, which report it, and `completion` (one `sops --version`, about 10 ms, no network):
+sopsy checks the installed sops before every command except `doctor` and `deps`, which report it, `keys` and `completion`, which do not use it (one `sops --version`, about 10 ms, no network):
 
 - **Homebrew installed sops:** sopsy offers to upgrade it with `brew upgrade` (see [Outdated tools](#outdated-tools)). It asks at a terminal, and upgrades without asking only under `-y`/`--yes` (or `SOPSY_ASSUME_YES=1`). Without a terminal and without `-y` (a pipe, direnv, a git hook) it never upgrades. The upgrade's output goes to stderr, so the output of `sopsy decrypt` stays clean for whatever reads it.
 - **sops came from elsewhere, you decline, or there is no terminal and no `-y`:** sopsy warns on stderr and carries on. New `keychain`, break-glass and CI keys are then **classic X25519** (`age-keygen -pq=false`), which every sops reads. If the repository's `.sops.yaml` already lists a post-quantum recipient, the warning says what will fail.

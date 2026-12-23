@@ -43,7 +43,7 @@ sops on this machine would fail half way, so these stop first, and name the miss
 
 ## Checks run only when they matter
 
-- sops: before every command but `doctor`, `deps` and `completion` (one `sops --version`).
+- sops: before every command but `doctor`, `deps`, `keys` and `completion` (one `sops --version`).
 - age: before a post-quantum `keychain`, `1password`, break-glass or CI key is made.
 - The helpers: before encrypting or re-keying, when `.sops.yaml` lists a tag recipient or one is being approved or added. Looking on `PATH` comes first and starts no process.
 - `age-plugin-yubikey` and `age-plugin-se`: before a new key in that store, and before decrypting when `.sops.yaml` lists a tag key whose identity for that plugin is in the user's keys file. No other machine can check the plugin of a key's owner. `deps` and `doctor` name `age-plugin-se` only where the Enclave can make post-quantum keys. A teammate's tag key does not count: encrypting to it does not run the plugin.
