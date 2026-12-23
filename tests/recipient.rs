@@ -207,6 +207,8 @@ fn keygen_generates_and_prints_enclave_identity() {
         stdout.contains(fake_pubkey),
         "keygen should print the public key; got:\n{stdout}"
     );
+    // The handle of a hardware key is no secret, and is printed too.
+    assert!(stdout.contains("AGE-PLUGIN-SE-1VESKKEGWFK8LM"), "{stdout}");
     let stored = std::fs::read_to_string(&keys).expect("identity persisted");
     assert!(stored.contains("AGE-PLUGIN-SE-1VESKKEGWFK8LM"), "{stored}");
     // The trailing `--` args are forwarded verbatim to age-plugin-se keygen.
