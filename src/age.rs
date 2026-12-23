@@ -103,8 +103,8 @@ pub(crate) fn public_keys_of(secret_keys: &[String]) -> Option<Vec<String>> {
     let input = secret_keys.join("\n") + "\n";
     let mut command = Command::new(keygen_bin());
     command.arg("-y");
-    let output =
-        crate::time_limit::answer(&mut command, Some(&input), CONVERSION_LIMIT, None).ok()?;
+    let limit = crate::time_limit::unless_a_test_shortens(CONVERSION_LIMIT);
+    let output = crate::time_limit::answer(&mut command, Some(&input), limit, None).ok()?;
     if !output.status.success() {
         return None;
     }

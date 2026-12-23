@@ -108,7 +108,7 @@ sops on this machine would fail half way, so these stop first, and name the miss
 
 - Debug and test builds run only the `brew`, `cargo` or `op` that `SOPSY_BREW_BIN`, `SOPSY_CARGO_BIN` or `SOPSY_OP_BIN` names, never one from `PATH` (`src/installer_guard.rs`).
 - `support::sopsy()`, which starts sopsy in every integration test, points both at `tests/support/refuse-installer.sh`, which fails loudly. So does `.cargo/config.toml`, for the unit tests and `cargo run`.
-- Only those builds read `SOPSY_TOOL_ANSWER_SECONDS`, a shorter wait for a tool's version, so nobody can change the limit of a release.
+- Only those builds read `SOPSY_TOOL_ANSWER_SECONDS`, a shorter wait for a tool, so nobody can change the limit of a release.
 - `tests/installer_guard.rs` proves that a run with no fakes reaches neither.
 
 ```mermaid

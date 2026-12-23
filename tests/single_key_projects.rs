@@ -104,6 +104,20 @@ impl Home {
         std::fs::write(self.dir.path().join("config/projects.csv"), list).unwrap();
     }
 
+    /// [`Home::doctor`] for a project where something never answers.
+    fn impatient_doctor(&self, project: &Path) -> String {
+        let run = self
+            .sopsy(project)
+            .env("SOPSY_TOOL_ANSWER_SECONDS", "1")
+            .arg("doctor")
+            .assert()
+            .success();
+        String::from_utf8(run.get_output().stdout.clone())
+            .unwrap()
+            .split_once("If this machine were lost")
+            .map_or(String::new(), |(_, section)| section.to_string())
+    }
+
     /// What the doctor says about lost machines when run in `project`.
     fn doctor(&self, project: &Path, options: &[&str]) -> String {
         let output = self
@@ -434,7 +448,11 @@ fn a_file_sopsy_did_not_look_at_leaves_no_good_news() {
             one_way(&project.join("a/one.encrypted"));
         }
         hide(&project);
-        let report = home.doctor(&project, &[]);
+        let report = if name == "pipe" {
+            home.impatient_doctor(&project)
+        } else {
+            home.doctor(&project, &[])
+        };
         let expected = if name == "pipe" {
             "no answer within"
         } else {
@@ -466,7 +484,7 @@ fn a_pipe_in_a_project_hangs_nothing() {
         for root in [&other, &current] {
             let _ = std::fs::remove_file(root.join(name));
             make_fifo(&root.join(name));
-            let report = home.doctor(&current, &[]);
+            let report = home.impatient_doctor(&current);
             assert!(
                 name == ".sopsy.sha" || !report.contains("✔ 1 other project"),
                 "{name}: {report}"
@@ -582,13 +600,22 @@ fn a_plaintext_key_age_does_not_know_leaves_a_doubt() {
         if let Some(body) = body {
             let script = format!(
                 "#!/bin/sh\necho \"$*\" >> '{}'\n\
-                 [ \"$1\" = --version ] && echo v1.4.0 && exit\n{body}\n",
-                seen.display()
+                 {version}{body}\n",
+                seen.display(),
+                // One that hangs does so for every question.
+                version = if tool == "hanging" {
+                    ""
+                } else {
+                    "[ \"$1\" = --version ] && echo v1.4.0 && exit\n"
+                }
             );
             support::write_executable(&path, &script);
         }
-        let run = home
-            .sopsy(&project)
+        let mut command = home.sopsy(&project);
+        if tool == "hanging" {
+            command.env("SOPSY_TOOL_ANSWER_SECONDS", "1");
+        }
+        let run = command
             .env("SOPSY_AGE_KEYGEN_BIN", &path)
             .args(["doctor", "-v"])
             .assert()

@@ -9,12 +9,10 @@ use crate::commands::recipient::{Limits, survey_encrypted_files};
 use crate::config::{CONFIG_FILE_NAME, Config, Recipient};
 use crate::error::Result;
 use crate::sops::CreationRules;
+use crate::time_limit::unless_a_test_shortens;
 
 /// git lists the files of a large repository in far less.
-const LIMITS: Limits = Limits {
-    file_size: SIZE_LIMIT,
-    git_time: Duration::from_secs(10),
-};
+const GIT_TIME: Duration = Duration::from_secs(10);
 
 /// A project as far as it can be known without decrypting anything.
 #[derive(Debug)]
@@ -47,7 +45,11 @@ impl Project {
         if let Err(problem) = config.validate_encrypted_globs() {
             project.unseen.push(problem.to_string());
         }
-        let found = survey_encrypted_files(root, &config.encrypted_globs, LIMITS);
+        let limits = Limits {
+            file_size: SIZE_LIMIT,
+            git_time: unless_a_test_shortens(GIT_TIME),
+        };
+        let found = survey_encrypted_files(root, &config.encrypted_globs, limits);
         let links = found.links.iter().map(|link| {
             let name = link.strip_prefix(root).unwrap_or(link);
             format!("skipping `{}`: it is a symlink", name.display())
