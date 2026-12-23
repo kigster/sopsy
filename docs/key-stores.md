@@ -322,7 +322,7 @@ $ sopsy join "Alex Example" -s keychain        # illustrative output
 
 > [!IMPORTANT]
 >
-> This store is tested against a fake `op` and the real `sops` and `age`, not yet against a real 1Password account.
+> Tried with a real 1Password account on one Mac, with the desktop app: `sopsy init` stored the key, and `sopsy decrypt` read it back. A service account and Linux have not been tried; there, only tests with a fake `op` cover this store.
 
 If you use [1Password](https://1password.com), sopsy can keep your key there, through 1Password's own command-line tool, `op`. The key is a regular age key, encrypted by 1Password. sopsy picks this store only when you name it; `auto` never does.
 
@@ -361,7 +361,8 @@ sequenceDiagram
     end
 ```
 
-- Each decrypted file asks 1Password once. According to 1Password, one approval lasts [10 minutes of inactivity in that terminal](https://www.1password.dev/cli/app-integration-security/), so re-keying many files should not ask each time.
+- sopsy asks `op` for the key once per decrypted file, but you should not have to approve each one: according to 1Password, an approval lasts until [10 minutes of inactivity in that terminal](https://www.1password.dev/cli/app-integration-security/), and 12 hours at most. When we tried it on one Mac, three files in a row needed only the first approval.
+- When the app is locked, 1Password asks you to unlock it. On that Mac, one Touch ID did, and the decryption went on.
 - When 1Password does not answer within 2 minutes, sopsy gives up. `SOPSY_VAULT_TIMEOUT` sets another number of seconds. After a few seconds without an answer it tells you what it is waiting for. It stops only the `op` it started: if that `op` has started a program that still runs, `sopsy decrypt` can wait longer. Press Ctrl-C to end them all.
 - `~/.config/sopsy/vaults.txt` lists your 1Password keys: public keys and item IDs, no secret. If you set `SOPSY_KEYS_FILE`, only the `vaults.txt` beside that file counts.
 - If you have set `SOPS_AGE_KEY_CMD` yourself, sopsy leaves it alone and says that your 1Password key is not used.
