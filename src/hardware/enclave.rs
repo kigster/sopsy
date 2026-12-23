@@ -48,10 +48,23 @@ pub fn ensure_available() -> Result<()> {
         return Ok(());
     }
     Err(Error::ToolNotFound(format!(
-        "{} (install it with `brew install age-plugin-se`)",
-        bin.to_string_lossy()
+        "{} ({})",
+        bin.to_string_lossy(),
+        install_hint(&Platform::current())
     )))
 }
+
+/// How to install the plugin on `platform`.
+fn install_hint(platform: &Platform) -> String {
+    if homebrew_has_plugin(platform) {
+        "install it with `brew install age-plugin-se`".into()
+    } else {
+        format!("Homebrew cannot install it here; install it by hand: {INSTALL_BY_HAND_URL}")
+    }
+}
+
+/// Where to get the plugin when Homebrew cannot install it.
+const INSTALL_BY_HAND_URL: &str = "https://github.com/remko/age-plugin-se#installation";
 
 /// The oldest macOS Homebrew's `age-plugin-se` formula installs on.
 const HOMEBREW_MACOS_MINIMUM: u32 = 26;
@@ -86,7 +99,7 @@ pub fn probe() -> Availability {
 
 /// [`probe`] for an explicit platform and environment, so every platform's
 /// rules are testable anywhere.
-pub(super) fn probe_on(platform: &Platform, has_plugin: bool, overridden: bool) -> Availability {
+pub(crate) fn probe_on(platform: &Platform, has_plugin: bool, overridden: bool) -> Availability {
     // An explicit override is trusted as-is (tests inject a fake plugin).
     if has_plugin && (platform.os == "macos" || overridden) {
         return Availability::Ready;
@@ -102,13 +115,15 @@ pub(super) fn probe_on(platform: &Platform, has_plugin: bool, overridden: bool) 
         };
     }
     let reason = if platform.arch == "aarch64" {
-        "Homebrew's age-plugin-se needs macOS 26 (the Enclave works once the plugin is installed by hand)"
+        format!(
+            "Homebrew's age-plugin-se needs macOS 26 (the Enclave works once the plugin is \
+             installed by hand: {INSTALL_BY_HAND_URL})"
+        )
     } else {
         "age-plugin-se has no Intel build (a T2 Enclave works once the plugin is built by hand)"
+            .into()
     };
-    Availability::Unavailable {
-        reason: reason.into(),
-    }
+    Availability::Unavailable { reason }
 }
 
 /// Generate a new Secure Enclave-backed identity, returning its public key and
@@ -265,6 +280,18 @@ mod tests {
             probe_on(&platform("macos", "x86_64", Some(26)), false, false),
             Availability::Unavailable { reason } if reason.contains("Intel")
         ));
+    }
+
+    #[test]
+    fn the_install_hint_names_brew_only_where_it_works() {
+        for (os, arch, major) in [("macos", "aarch64", Some(26)), ("linux", "x86_64", None)] {
+            assert!(install_hint(&platform(os, arch, major)).contains("brew install"));
+        }
+        for (arch, major) in [("aarch64", 15), ("x86_64", 26)] {
+            let hint = install_hint(&platform("macos", arch, Some(major)));
+            assert!(!hint.contains("brew install"), "{hint}");
+            assert!(hint.contains(INSTALL_BY_HAND_URL), "{hint}");
+        }
     }
 
     #[test]
