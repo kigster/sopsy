@@ -8,6 +8,7 @@ mod support;
 
 use std::time::{Duration, Instant};
 
+use assert_cmd::Command;
 use predicates::str::contains;
 use support::machine::Machine;
 
@@ -28,6 +29,15 @@ fn sops_hangs_when(machine: &Machine, condition: &str) {
             answers.display()
         ),
     );
+}
+
+/// sopsy, waiting 3 seconds for a tool instead of 10.
+fn impatient(machine: &Machine, arguments: &[&str]) -> Command {
+    let mut command = machine.command(arguments);
+    command
+        .env("SOPSY_TOOL_ANSWER_SECONDS", "3")
+        .timeout(PATIENCE);
+    command
 }
 
 /// As behind a proxy that never answers: sops asks GitHub for its latest release
@@ -77,23 +87,15 @@ fn no_command_starts_the_online_check_of_sops() {
 #[test]
 fn a_sops_that_never_answers_has_an_unreadable_version() {
     let machine = Machine::new();
-    sops_hangs_when(&machine, "true");
-    let started = Instant::now();
-    machine
-        .command(&["deps", "--yes"])
-        .timeout(PATIENCE)
+    let asked = machine.path("asked");
+    sops_hangs_when(&machine, &format!("echo >> '{}'", asked.display()));
+    impatient(&machine, &["deps", "--yes"])
         .assert()
         .success()
         .stdout(contains("sops (version unknown) found at"))
-        .stdout(contains(
-            "`sops --version` did not answer within 10 seconds",
-        ));
-    // `deps` asks more than once, and waits only once.
-    assert!(
-        started.elapsed() < Duration::from_secs(19),
-        "{:?}",
-        started.elapsed()
-    );
+        .stdout(contains("`sops --version` did not answer within 3 seconds"));
+    // `deps` needs the version more than once, and waits only once.
+    assert_eq!(std::fs::read_to_string(asked).unwrap(), "\n");
     assert!(machine.upgrades().is_empty(), "{:?}", machine.upgrades());
 }
 
@@ -118,9 +120,7 @@ fn an_upgrade_of_a_silent_tool_tells_the_new_version() {
             installs.display()
         ),
     );
-    machine
-        .command(&["deps", "--upgrade", "--yes"])
-        .timeout(PATIENCE)
+    impatient(&machine, &["deps", "--upgrade", "--yes"])
         .assert()
         .success()
         .stdout(contains(

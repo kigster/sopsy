@@ -18,6 +18,21 @@ use crate::time_limit;
 /// macOS checks a new executable the first time it runs.
 const ANSWER_LIMIT: Duration = Duration::from_secs(10);
 
+#[cfg(not(any(test, debug_assertions)))]
+fn answer_limit() -> Duration {
+    ANSWER_LIMIT
+}
+
+/// Tests shorten the limit with `SOPSY_TOOL_ANSWER_SECONDS`, which a release
+/// build does not read.
+#[cfg(any(test, debug_assertions))]
+fn answer_limit() -> Duration {
+    std::env::var("SOPSY_TOOL_ANSWER_SECONDS")
+        .ok()
+        .and_then(|seconds| seconds.parse().ok())
+        .map_or(ANSWER_LIMIT, Duration::from_secs)
+}
+
 /// Tells sops not to ask GitHub for its latest release, which `sops --version`
 /// does otherwise. Behind a proxy that never answers, it waits for ever.
 const NO_ONLINE_CHECK: (&str, &str) = ("SOPS_DISABLE_VERSION_CHECK", "1");
@@ -35,7 +50,7 @@ pub(crate) fn version_of(tool: &str, binary: &OsStr) -> Result<(u32, u32, u32)> 
 
 /// What `<binary> --version` prints.
 pub(crate) fn printed(tool: &str, binary: &OsStr) -> Result<String> {
-    printed_within(tool, binary, ANSWER_LIMIT)
+    printed_within(tool, binary, answer_limit())
 }
 
 fn printed_within(tool: &str, binary: &OsStr, limit: Duration) -> Result<String> {
