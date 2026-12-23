@@ -178,39 +178,65 @@ fn a_silent_sops_stops_a_new_key_instead_of_making_it_classic() {
         .stdout(contains("age1classic"));
 }
 
+/// Run `arguments` with a sops that answers `answers` times and then never
+/// again. Returns whether a key was made; it must not be a classic one.
+fn makes_a_key_with_a_sops_that_answers(answers: usize, arguments: &[&str]) -> bool {
+    let machine = Machine::new();
+    // For the commands that add a recipient to a repository.
+    machine.repository_lists("age1qmine");
+    std::fs::write(
+        machine.path("repo/.sopsy.yml"),
+        "recipients:\n- name: me\n  public_key: age1qmine\n  state: active\n",
+    )
+    .unwrap();
+    let asked = machine.path("asked");
+    sops_hangs_when(
+        &machine,
+        &format!(
+            "echo >> '{0}' && [ $(wc -l < '{0}') -gt {answers} ]",
+            asked.display()
+        ),
+    );
+    let output = impatient(&machine, arguments)
+        .env("SOPSY_ASSUME_YES", "1")
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() || errors.contains("No key was made; try again"),
+        "{arguments:?}, {answers}: {errors}"
+    );
+    assert!(
+        !machine.log("age-keygen").contains("-pq=false"),
+        "{arguments:?}, {answers}"
+    );
+    output.status.success()
+}
+
 /// The version is read several times, and any of them may be the slow one.
 #[test]
 fn a_sops_that_falls_silent_later_never_gives_a_classic_key() {
-    let ends_well = |answers: usize| {
-        let machine = Machine::new();
-        let asked = machine.path("asked");
-        sops_hangs_when(
-            &machine,
-            &format!(
-                "echo >> '{0}' && [ $(wc -l < '{0}') -gt {answers} ]",
-                asked.display()
-            ),
+    let commands: [&[&str]; 3] = [
+        &NEW_KEYCHAIN_KEY,
+        &["recipient", "ci", "--pipe-to", "cat > ../stored"],
+        &["recipient", "break-glass", "-o", "bg"],
+    ];
+    for arguments in commands {
+        let results: Vec<bool> = std::thread::scope(|scope| {
+            let runs: Vec<_> = (1..=6)
+                .map(|answers| {
+                    scope.spawn(move || makes_a_key_with_a_sops_that_answers(answers, arguments))
+                })
+                .collect();
+            runs.into_iter().map(|run| run.join().unwrap()).collect()
+        });
+        // It is asked fewer than six times, so every one of them was tried.
+        assert_eq!(
+            (results[0], results[5]),
+            (false, true),
+            "{arguments:?}: {results:?}"
         );
-        let output = impatient(&machine, &NEW_KEYCHAIN_KEY).output().unwrap();
-        let errors = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success() || errors.contains("No key was made; try again"),
-            "{answers}: {errors}"
-        );
-        assert!(
-            !machine.log("age-keygen").contains("-pq=false"),
-            "{answers}"
-        );
-        output.status.success()
-    };
-    let results: Vec<bool> = std::thread::scope(|scope| {
-        let runs: Vec<_> = (1..=6)
-            .map(|answers| scope.spawn(move || ends_well(answers)))
-            .collect();
-        runs.into_iter().map(|run| run.join().unwrap()).collect()
-    });
-    // It is asked fewer than six times, so every one of them was tried.
-    assert_eq!((results[0], results[5]), (false, true), "{results:?}");
+    }
 }
 
 #[test]
