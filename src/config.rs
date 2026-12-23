@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::env_policy::EnvironmentLists;
 use crate::error::{Error, Result};
-use crate::hardware::{self, Store};
+use crate::hardware::retired::{self, RecordedStore};
+use crate::hardware::{self, Store, tag};
 
 /// Default file name for sopsy's internal configuration.
 pub const CONFIG_FILE_NAME: &str = ".sopsy.yml";
@@ -83,10 +84,11 @@ pub struct Recipient {
     #[serde(default)]
     pub break_glass: bool,
     /// Where this member's private key lives (`enclave`, `yubikey`, `keychain`,
-    /// `file`). Informational and omitted when unknown (legacy entries, keys
-    /// registered by public key alone). Break-glass and CI keys have none.
+    /// or the removed `file`). Informational and omitted when unknown (legacy
+    /// entries, keys registered by public key alone). Break-glass and CI keys
+    /// have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub store: Option<Store>,
+    pub store: Option<RecordedStore>,
 }
 
 impl Recipient {
@@ -132,14 +134,27 @@ impl Recipient {
 
     /// This recipient with its key store recorded.
     pub fn with_store(self, store: Option<Store>) -> Self {
-        Self { store, ..self }
+        Self {
+            store: store.map(RecordedStore::from),
+            ..self
+        }
     }
 
     /// The store implied by the key's prefix, else the recorded one when the
     /// key could have come from it (a recorded store is self-reported).
     pub fn effective_store(&self) -> Option<Store> {
-        Store::from_recipient(&self.public_key)
-            .or(self.store.filter(|s| Store::admits(&self.public_key, *s)))
+        Store::from_recipient(&self.public_key).or(self
+            .store
+            .and_then(RecordedStore::usable)
+            .filter(|s| Store::admits(&self.public_key, *s)))
+    }
+
+    /// Whether this member's key was made in the removed `file` store: recorded
+    /// so, and not contradicted by a public key only hardware makes.
+    pub fn has_file_key(&self) -> bool {
+        self.store == Some(RecordedStore::File)
+            && Store::from_recipient(&self.public_key).is_none()
+            && !tag::is_recipient(&self.public_key)
     }
 
     /// Whether this member is awaiting approval.
@@ -300,17 +315,42 @@ impl Config {
     }
 
     /// The stores members may use, or `None` when the repo sets no restriction.
+    ///
+    /// The removed `file` store is left out of the list and changes nothing
+    /// about the others. A list of only `file` is an error, not an empty list,
+    /// which would lift the restriction: no new member key can be made or added
+    /// until the policy names a store sopsy has. Nothing that reads secrets
+    /// asks for this, so members keep decrypting.
     pub fn allowed_stores(&self) -> Result<Option<Vec<Store>>> {
-        match &self.key_policy {
-            Some(policy) if !policy.allowed.is_empty() => {
-                hardware::expand_selectors(&policy.allowed)
-                    .map(Some)
-                    .map_err(|err| {
-                        Error::Validation(format!("{CONFIG_FILE_NAME} key_policy: {err}"))
-                    })
-            }
-            _ => Ok(None),
+        let Some(policy) = self.key_policy.as_ref().filter(|p| !p.allowed.is_empty()) else {
+            return Ok(None);
+        };
+        let (file, usable): (Vec<String>, Vec<String>) =
+            hardware::normalize_selectors(&policy.allowed)
+                .into_iter()
+                .partition(|name| retired::is_file(name));
+        if usable.is_empty() && !file.is_empty() {
+            return Err(Error::Validation(format!(
+                "{CONFIG_FILE_NAME} key_policy allows only `{}`, a key store sopsy removed, so no \
+                 member key can be made or added here. Existing keys still decrypt. List the \
+                 stores members may use in key_policy.allowed ({}), then run `sopsy doctor` to \
+                 accept the edit",
+                retired::FILE,
+                hardware::names(&Store::ALL)
+            )));
         }
+        hardware::expand_selectors(&usable)
+            .map(Some)
+            .map_err(|err| Error::Validation(format!("{CONFIG_FILE_NAME} key_policy: {err}")))
+    }
+
+    /// Whether `key_policy.allowed` still lists the removed `file` store.
+    pub fn allows_file_store(&self) -> bool {
+        self.key_policy.as_ref().is_some_and(|policy| {
+            hardware::normalize_selectors(&policy.allowed)
+                .iter()
+                .any(|name| retired::is_file(name))
+        })
     }
 
     /// Look up a recipient by name.
@@ -631,6 +671,54 @@ mod tests {
         assert!(
             written.contains("allowed:") && !written.contains("required"),
             "{written}"
+        );
+    }
+
+    /// `file` neither opens nor closes the other stores, and a list of only
+    /// `file` is not the empty list that lifts the restriction.
+    #[test]
+    fn a_policy_that_lists_the_removed_file_store_keeps_its_meaning() {
+        let stores = |allowed: &[&str]| {
+            let config = Config {
+                key_policy: Some(KeyPolicy {
+                    allowed: allowed.iter().map(|s| s.to_string()).collect(),
+                }),
+                ..Config::default()
+            };
+            (config.allowed_stores(), config.allows_file_store())
+        };
+        let (allowed, lists_file) = stores(&["onchip", "File,keychain"]);
+        assert_eq!(allowed.unwrap().unwrap(), [Store::Enclave, Store::Keychain]);
+        assert!(lists_file);
+        // The group never meant to name `file`, so there is nothing to clean up.
+        let (allowed, lists_file) = stores(&["software"]);
+        assert_eq!(allowed.unwrap().unwrap(), [Store::Keychain]);
+        assert!(!lists_file);
+        assert!(stores(&["file"]).0.is_err());
+        // As before: an empty list is no restriction, a blank entry an error.
+        assert_eq!(stores(&[]).0.unwrap(), None);
+        assert!(stores(&[" "]).0.is_err());
+    }
+
+    #[test]
+    fn only_a_software_key_can_be_a_file_key() {
+        let recorded = |public_key: &str, store| {
+            let recipient = Recipient {
+                store: Some(store),
+                ..Recipient::new("ada", public_key)
+            };
+            (recipient.has_file_key(), recipient.effective_store())
+        };
+        assert_eq!(recorded("age1qada", RecordedStore::File), (true, None));
+        assert_eq!(recorded("age1pq1ada", RecordedStore::File), (true, None));
+        assert_eq!(recorded("age1tag1qada", RecordedStore::File), (false, None));
+        assert_eq!(
+            recorded("age1se1qada", RecordedStore::File),
+            (false, Some(Store::Enclave))
+        );
+        assert_eq!(
+            recorded("age1qada", Store::Keychain.into()),
+            (false, Some(Store::Keychain))
         );
     }
 

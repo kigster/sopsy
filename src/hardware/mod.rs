@@ -4,7 +4,9 @@
 //! yields a [`GeneratedIdentity`]: the public recipient that gets committed to
 //! `.sops.yaml`, plus the local identity `sops` needs to decrypt. For hardware
 //! stores that identity is a non-secret handle — the private key never leaves
-//! the device, except the ML-KEM half of a post-quantum YubiKey key ([`yubikey`]). For `keychain` and `file` it is the secret key itself.
+//! the device, except the ML-KEM half of a post-quantum YubiKey key ([`yubikey`]).
+//! For `keychain` it is the secret key itself, which never touches the disk in
+//! plaintext.
 //!
 //! Stores fall into three groups, ranked most secure first:
 //!
@@ -12,7 +14,7 @@
 //! | ------------- | -------------------- |
 //! | `onchip`      | `enclave`            |
 //! | `exthardware` | `yubikey`            |
-//! | `software`    | `keychain`, `file`   |
+//! | `software`    | `keychain`           |
 //!
 //! `auto` walks that order (or `SOPSY_PRIVATE_KEY_STORE_PRIORITY`), filtered by
 //! the repository's `key_policy.allowed` allowed set, and picks the first store
@@ -20,6 +22,7 @@
 
 pub mod enclave;
 pub mod keychain;
+pub mod retired;
 pub mod tag;
 pub mod yubikey;
 
@@ -44,8 +47,6 @@ pub enum Store {
     YubiKey,
     /// OS keyring: macOS Keychain or Linux Secret Service.
     Keychain,
-    /// Plaintext `AGE-SECRET-KEY-…` in the local `keys.txt` (mode `0600`).
-    File,
 }
 
 /// How strongly a store protects the private key, used to rank stores.
@@ -56,8 +57,6 @@ pub enum StoreKind {
     Hardware,
     /// Software key encrypted at rest (e.g. an OS keychain).
     Software,
-    /// Plaintext secret key on disk.
-    Plaintext,
 }
 
 impl StoreKind {
@@ -66,7 +65,6 @@ impl StoreKind {
         match self {
             StoreKind::Hardware => "hardware",
             StoreKind::Software => "software",
-            StoreKind::Plaintext => "plaintext",
         }
     }
 }
@@ -75,19 +73,18 @@ impl StoreKind {
 const GROUPS: &[(&str, &[Store])] = &[
     ("onchip", &[Store::Enclave]),
     ("exthardware", &[Store::YubiKey]),
-    ("software", &[Store::Keychain, Store::File]),
+    ("software", &[Store::Keychain]),
 ];
 
 impl Store {
     /// Every store, most secure first. This is the default `auto` order.
-    pub const ALL: [Store; 4] = [Store::Enclave, Store::YubiKey, Store::Keychain, Store::File];
+    pub const ALL: [Store; 3] = [Store::Enclave, Store::YubiKey, Store::Keychain];
 
     /// The store's protection class.
     pub fn kind(self) -> StoreKind {
         match self {
             Store::Enclave | Store::YubiKey => StoreKind::Hardware,
             Store::Keychain => StoreKind::Software,
-            Store::File => StoreKind::Plaintext,
         }
     }
 
@@ -97,7 +94,6 @@ impl Store {
             Store::Enclave => "enclave",
             Store::YubiKey => "yubikey",
             Store::Keychain => "keychain",
-            Store::File => "file",
         }
     }
 
@@ -107,13 +103,12 @@ impl Store {
             Store::Enclave => "Secure Enclave",
             Store::YubiKey => "YubiKey",
             Store::Keychain => keychain::DISPLAY_NAME,
-            Store::File => "plaintext key file",
         }
     }
 
     /// Infer the store from an age recipient's prefix, where it is unambiguous.
     ///
-    /// Plain `age1…` keys (keychain, file, break-glass) cannot be told apart
+    /// Plain `age1…` keys (keychain, break-glass) cannot be told apart
     /// from their prefix, and [`tag`] recipients come from either hardware
     /// store, so both return `None`.
     pub fn from_recipient(public_key: &str) -> Option<Self> {
@@ -145,12 +140,15 @@ impl Store {
             Store::Enclave => enclave::probe(),
             Store::YubiKey => yubikey::probe(),
             Store::Keychain => keychain::probe(),
-            Store::File => match age::ensure_available() {
-                Ok(()) => Availability::Ready,
-                Err(_) => Availability::MissingTool {
-                    install: "brew install age".to_string(),
-                },
-            },
+        }
+    }
+
+    /// What makes an unavailable store usable on this machine, if anything can.
+    fn remedy(self) -> Option<&'static str> {
+        match self {
+            Store::Enclave => None,
+            Store::YubiKey => Some("plug in a YubiKey"),
+            Store::Keychain => Some(keychain::REMEDY),
         }
     }
 }
@@ -166,6 +164,9 @@ impl FromStr for Store {
 
     fn from_str(value: &str) -> Result<Self> {
         let value = value.trim().to_ascii_lowercase();
+        if retired::is_file(&value) {
+            return Err(Error::Validation(retired::removed_message()));
+        }
         Store::ALL
             .into_iter()
             .find(|s| s.as_str() == value)
@@ -187,19 +188,26 @@ pub fn names(stores: &[Store]) -> String {
         .join(", ")
 }
 
+/// Split, trim and lowercase store and group names, which may also be
+/// comma-separated, dropping blank ones.
+pub fn normalize_selectors<S: AsRef<str>>(entries: &[S]) -> Vec<String> {
+    entries
+        .iter()
+        .flat_map(|e| e.as_ref().split(','))
+        .map(|e| e.trim().to_ascii_lowercase())
+        .filter(|e| !e.is_empty())
+        .collect()
+}
+
 /// Expand store and group names (`onchip`, `exthardware`, `software`) into
 /// stores, in order, ignoring duplicates. Case-insensitive; entries may also be
 /// comma-separated. Unknown names and an empty result are errors.
 pub fn expand_selectors<S: AsRef<str>>(entries: &[S]) -> Result<Vec<Store>> {
     let mut stores = Vec::new();
-    for entry in entries
-        .iter()
-        .flat_map(|e| e.as_ref().split(','))
-        .map(|e| e.trim().to_ascii_lowercase())
-        .filter(|e| !e.is_empty())
-    {
+    for entry in normalize_selectors(entries) {
         let expanded = match GROUPS.iter().find(|(name, _)| *name == entry) {
             Some((_, group)) => group.to_vec(),
+            None if retired::is_file(&entry) => return entry.parse().map(|store| vec![store]),
             None => vec![entry.parse::<Store>().map_err(|_| {
                 Error::Validation(format!(
                     "unknown key store or group `{entry}` (valid: onchip, exthardware, software, {})",
@@ -244,8 +252,8 @@ impl PrioritySource {
 /// The member's `auto` order, first match wins:
 ///
 /// 1. [`PRIORITY_ENV`], a personal override;
-/// 2. the repository's `allowed` stores, hardware before software before
-///    plaintext, and in the order they were listed within each tier;
+/// 2. the repository's `allowed` stores, hardware before software, and in the
+///    order they were listed within each tier;
 /// 3. [`Store::ALL`].
 ///
 /// [`candidates`] still filters the result by `allowed`, so the env var can
@@ -348,26 +356,40 @@ pub fn candidates(
 
     let mut ready = Vec::new();
     let mut skipped = Vec::new();
+    let mut remedies = Vec::new();
     for store in order {
         match probe(store) {
             Availability::Ready => ready.push(store),
             Availability::MissingTool { install } if ready.is_empty() => {
                 return Err(Error::ToolNotFound(format!(
                     "the {} store is available on this machine but its tool is missing; \
-                     run `{install}` (or pick another store with --store)",
-                    store.display_name()
+                     run `{install}` (or pick another store with --store){}",
+                    store.display_name(),
+                    if skipped.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; not usable here: {}", skipped.join("; "))
+                    }
                 )));
             }
             Availability::MissingTool { .. } => {}
-            Availability::Unavailable { reason } => skipped.push(format!("{store}: {reason}")),
+            Availability::Unavailable { reason } => {
+                skipped.push(format!("{store}: {reason}"));
+                remedies.extend(store.remedy());
+            }
         }
     }
     if ready.is_empty() {
         let note = policy_note();
         return Err(Error::Validation(format!(
-            "no usable key store on this machine ({}){}{note}",
+            "no usable key store on this machine ({}){}{note}. No key was made{}",
             skipped.join("; "),
-            if note.is_empty() { "" } else { "; " }
+            if note.is_empty() { "" } else { "; " },
+            if remedies.is_empty() {
+                String::new()
+            } else {
+                format!(": {}, then run this again", remedies.join(", or "))
+            }
         )));
     }
     Ok(ready)
@@ -381,7 +403,7 @@ pub struct GeneratedIdentity {
     /// The age recipient (public key) to commit, e.g. `age1se1…`.
     pub public_key: String,
     /// What `sops` reads locally: a plugin handle (`AGE-PLUGIN-SE-1…`) for
-    /// hardware stores, the `AGE-SECRET-KEY-…` for `keychain` and `file`.
+    /// hardware stores, the `AGE-SECRET-KEY-…` for `keychain`.
     pub identity: String,
 }
 
@@ -410,7 +432,7 @@ pub struct KeyOptions {
     pub yubikey: yubikey::GenerateOptions,
     /// Always generate a new YubiKey key rather than reuse a matching one.
     pub new_slot: bool,
-    /// Post-quantum or classic, for the `keychain` and `file` stores.
+    /// Post-quantum or classic, for the `keychain` store.
     pub key_type: age::KeyType,
 }
 
@@ -448,7 +470,8 @@ pub fn generate(
             }
             Ok((yubikey::generate(&opts, extra_args)?, false))
         }
-        Store::Keychain | Store::File => {
+        Store::Keychain => {
+            age::ensure_available()?;
             let pair = age::generate_keypair_for(
                 options.key_type,
                 crate::sops::installed_supports_post_quantum(),
@@ -485,7 +508,7 @@ pub fn persist(label: &str, identity: &GeneratedIdentity) -> Result<String> {
                 path.display()
             ))
         }
-        _ => {
+        Store::Enclave | Store::YubiKey => {
             let path = keystore::store_identity(label, &identity.public_key, &identity.identity)?;
             Ok(path.display().to_string())
         }
@@ -521,12 +544,9 @@ mod tests {
 
     #[test]
     fn repository_order_never_ranks_a_weaker_store_first() {
-        let allowed = [Store::File, Store::Keychain, Store::YubiKey, Store::Enclave];
+        let allowed = [Store::Keychain, Store::YubiKey, Store::Enclave];
         let (order, _) = priority_from(None, Some(&allowed)).unwrap();
-        assert_eq!(
-            order,
-            [Store::YubiKey, Store::Enclave, Store::Keychain, Store::File]
-        );
+        assert_eq!(order, [Store::YubiKey, Store::Enclave, Store::Keychain]);
     }
 
     #[test]
@@ -560,10 +580,8 @@ mod tests {
         assert_eq!(Store::Enclave.kind(), StoreKind::Hardware);
         assert_eq!(Store::YubiKey.kind(), StoreKind::Hardware);
         assert_eq!(Store::Keychain.kind(), StoreKind::Software);
-        assert_eq!(Store::File.kind(), StoreKind::Plaintext);
         assert!(StoreKind::Hardware < StoreKind::Software);
-        assert!(StoreKind::Software < StoreKind::Plaintext);
-        assert_eq!(StoreKind::Plaintext.as_str(), "plaintext");
+        assert_eq!(StoreKind::Software.as_str(), "software");
     }
 
     #[test]
@@ -601,29 +619,31 @@ mod tests {
     #[test]
     fn a_store_admits_only_keys_it_can_make() {
         let admitted = |key: &str| Store::ALL.map(|store| Store::admits(key, store));
-        // Order: enclave, yubikey, keychain, file.
-        assert_eq!(admitted("age1se1qabc"), [true, false, false, false]);
-        assert_eq!(admitted("age1yubikey1qabc"), [false, true, false, false]);
-        assert_eq!(admitted("age1tag1qabc"), [true, true, false, false]);
-        assert_eq!(admitted("age1tagpq1qabc"), [true, true, false, false]);
-        assert_eq!(admitted("age1qportable"), [false, false, true, true]);
-        assert_eq!(admitted("age1pq1portable"), [false, false, true, true]);
+        // Order: enclave, yubikey, keychain.
+        assert_eq!(admitted("age1se1qabc"), [true, false, false]);
+        assert_eq!(admitted("age1yubikey1qabc"), [false, true, false]);
+        assert_eq!(admitted("age1tag1qabc"), [true, true, false]);
+        assert_eq!(admitted("age1tagpq1qabc"), [true, true, false]);
+        assert_eq!(admitted("age1qportable"), [false, false, true]);
+        assert_eq!(admitted("age1pq1portable"), [false, false, true]);
     }
 
     #[test]
     fn groups_expand_in_order_without_duplicates() {
         assert_eq!(
             expand_selectors(&["software", "exthardware,keychain", "ONCHIP"]).unwrap(),
-            [Store::Keychain, Store::File, Store::YubiKey, Store::Enclave]
+            [Store::Keychain, Store::YubiKey, Store::Enclave]
         );
         assert!(expand_selectors(&["bogus"]).is_err());
         assert!(expand_selectors(&[",,"]).is_err());
+        let err = expand_selectors(&["keychain,File"]).unwrap_err();
+        assert!(err.to_string().contains(&retired::removed_message()));
     }
 
     #[test]
     fn generated_identity_debug_redacts_secrets() {
         let secret = GeneratedIdentity {
-            store: Store::File,
+            store: Store::Keychain,
             public_key: "age1x".into(),
             identity: "AGE-SECRET-KEY-1SHH".into(),
         };
@@ -662,7 +682,7 @@ mod tests {
             &Store::ALL,
             ready_except(&[], &[Store::Enclave]),
         );
-        assert_eq!(got.unwrap(), [Store::YubiKey, Store::Keychain, Store::File]);
+        assert_eq!(got.unwrap(), [Store::YubiKey, Store::Keychain]);
     }
 
     /// `auto` with no YubiKey, a software store ready, and the Enclave probed on
@@ -684,10 +704,7 @@ mod tests {
             arch: "x86_64",
             macos_major: None,
         };
-        assert_eq!(
-            auto_on(linux, true).unwrap(),
-            [Store::Keychain, Store::File]
-        );
+        assert_eq!(auto_on(linux, true).unwrap(), [Store::Keychain]);
     }
 
     #[test]
@@ -697,10 +714,7 @@ mod tests {
             arch: "aarch64",
             macos_major: Some(major),
         };
-        assert_eq!(
-            auto_on(mac(15), false).unwrap(),
-            [Store::Keychain, Store::File]
-        );
+        assert_eq!(auto_on(mac(15), false).unwrap(), [Store::Keychain]);
         assert_eq!(auto_on(mac(15), true).unwrap()[0], Store::Enclave);
         assert!(auto_on(mac(26), false).is_err());
     }
@@ -714,7 +728,8 @@ mod tests {
             ready_except(&[Store::YubiKey], &[Store::Enclave]),
         )
         .unwrap_err();
-        assert!(matches!(err, Error::ToolNotFound(m) if m.contains("brew install yubikey")));
+        assert!(matches!(err, Error::ToolNotFound(m)
+            if m.contains("brew install yubikey") && m.contains("enclave: absent")));
     }
 
     #[test]
@@ -725,7 +740,7 @@ mod tests {
             &Store::ALL,
             ready_except(&[Store::Keychain], &[]),
         );
-        assert_eq!(got.unwrap(), [Store::Enclave, Store::YubiKey, Store::File]);
+        assert_eq!(got.unwrap(), [Store::Enclave, Store::YubiKey]);
     }
 
     #[test]
@@ -735,7 +750,7 @@ mod tests {
         assert_eq!(got.unwrap(), [Store::YubiKey, Store::Keychain]);
 
         let err = candidates(
-            Some(Store::File),
+            Some(Store::Enclave),
             Some(&allowed),
             &Store::ALL,
             ready_except(&[], &[]),
@@ -749,8 +764,8 @@ mod tests {
     #[test]
     fn explicit_store_must_be_ready() {
         assert_eq!(
-            candidates(Some(Store::File), None, &[], ready_except(&[], &[])).unwrap(),
-            [Store::File]
+            candidates(Some(Store::Keychain), None, &[], ready_except(&[], &[])).unwrap(),
+            [Store::Keychain]
         );
         assert!(matches!(
             candidates(
@@ -783,10 +798,24 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, Error::Validation(m) if m.contains("enclave: absent")));
 
+        // Each reason, then what to do about the stores that can be fixed.
+        let err = candidates(None, None, &Store::ALL, |_| Availability::Unavailable {
+            reason: "absent".into(),
+        })
+        .unwrap_err()
+        .to_string();
+        for reason in Store::ALL.map(|store| format!("{store}: absent")) {
+            assert!(err.contains(&reason), "{err}");
+        }
+        assert!(
+            err.contains("No key was made: plug in a YubiKey, or "),
+            "{err}"
+        );
+
         let err = candidates(
             None,
             Some(&[Store::Enclave]),
-            &[Store::File],
+            &[Store::Keychain],
             ready_except(&[], &[]),
         )
         .unwrap_err();

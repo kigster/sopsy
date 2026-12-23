@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use crate::cli::JoinArgs;
+use crate::commands::file_key;
 use crate::commands::keys;
 use crate::commands::recipient;
 use crate::config::{CHECKSUM_FILE_NAME, CONFIG_FILE_NAME, Config, MemberState, Recipient};
@@ -31,6 +32,7 @@ pub fn run(ui: &Ui, args: &JoinArgs) -> Result<()> {
     }
 
     let (config_path, mut config) = load_target(args)?;
+    file_key::warn_about_config(ui, &config);
 
     // Refuse to clobber an existing entry.
     if let Some(existing) = config.recipient(&name) {

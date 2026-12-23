@@ -39,18 +39,55 @@ pub const DISPLAY_NAME: &str = "macOS Keychain";
 #[cfg(not(target_os = "macos"))]
 pub const DISPLAY_NAME: &str = "Secret Service keyring";
 
+/// What makes the keyring usable where it is not.
+#[cfg(target_os = "macos")]
+pub(super) const REMEDY: &str = "put macOS's `security` tool back on PATH";
+/// What makes the keyring usable where it is not.
+#[cfg(not(target_os = "macos"))]
+pub(super) const REMEDY: &str =
+    "log in to a desktop session that runs a keyring (GNOME Keyring or KWallet)";
+
 fn bin() -> OsString {
     std::env::var_os(BIN_ENV).unwrap_or_else(|| OsString::from(DEFAULT_BIN))
 }
 
 /// Whether the keyring can be used on this machine.
 pub fn probe() -> Availability {
-    probe_with(
+    let overridden = std::env::var_os(BIN_ENV).is_some();
+    let probed = probe_with(
         MACOS,
         which::which(bin()).is_ok(),
-        std::env::var_os(BIN_ENV).is_some(),
+        overridden,
         std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some(),
-    )
+    );
+    if probed == Availability::Ready
+        && !MACOS
+        && !overridden
+        && let Some(reason) = secret_service_problem()
+    {
+        return Availability::Unavailable { reason };
+    }
+    probed
+}
+
+/// Why the Secret Service does not answer, or `None` when it does.
+///
+/// A server login has a D-Bus session too, but nothing on it that stores
+/// secrets. A lookup of an item that cannot exist tells the two apart: it
+/// fails silently when the service answers, and `secret-tool` prints why when
+/// it does not.
+fn secret_service_problem() -> Option<String> {
+    let output = Command::new(bin())
+        .args(read_args(false, "probe"))
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let problem = stderr.lines().find_map(|l| l.strip_prefix("secret-tool: "));
+    (!output.status.success())
+        .then_some(problem)
+        .flatten()
+        .map(|problem| format!("the Secret Service does not answer: {}", problem.trim()))
 }
 
 /// Whether this build targets macOS (the Keychain) rather than the Secret Service.
@@ -59,6 +96,13 @@ const MACOS: bool = cfg!(target_os = "macos");
 /// [`probe`] for an explicit platform and environment, so both platforms' rules
 /// are testable anywhere.
 fn probe_with(macos: bool, has_bin: bool, overridden: bool, dbus: bool) -> Availability {
+    // Checked before the tool: installing it does not help without a session.
+    // An explicit override is trusted as-is (tests inject a fake keyring).
+    if !macos && !overridden && !dbus {
+        return Availability::Unavailable {
+            reason: "no D-Bus session for the Secret Service".into(),
+        };
+    }
     if !has_bin {
         return if macos {
             Availability::Unavailable {
@@ -69,12 +113,6 @@ fn probe_with(macos: bool, has_bin: bool, overridden: bool, dbus: bool) -> Avail
                 install: "sudo apt install libsecret-tools (or your distro's libsecret package)"
                     .into(),
             }
-        };
-    }
-    // An explicit override is trusted as-is (tests inject a fake keyring).
-    if !macos && !overridden && !dbus {
-        return Availability::Unavailable {
-            reason: "no D-Bus session for the Secret Service".into(),
         };
     }
     Availability::Ready
@@ -218,10 +256,12 @@ mod tests {
             probe_with(false, false, false, true),
             Availability::MissingTool { .. }
         ));
-        assert!(matches!(
-            probe_with(false, true, false, false),
-            Availability::Unavailable { reason } if reason.contains("D-Bus")
-        ));
+        for has_bin in [true, false] {
+            assert!(matches!(
+                probe_with(false, has_bin, false, false),
+                Availability::Unavailable { reason } if reason.contains("D-Bus")
+            ));
+        }
         assert_eq!(probe_with(false, true, true, false), Availability::Ready);
         assert_eq!(probe_with(false, true, false, true), Availability::Ready);
         assert_eq!(probe_with(true, true, false, false), Availability::Ready);
@@ -263,6 +303,21 @@ mod tests {
             }
         }
         result
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn a_secret_service_that_does_not_answer_is_told_from_a_missing_item() {
+        let missing = "secret-tool: The name org.freedesktop.secrets was not provided";
+        let (_dir, bin) = fake_keyring(&format!("echo '{missing}' >&2; exit 1"));
+        let problem = with_bin(&bin, secret_service_problem).unwrap();
+        assert!(problem.contains("org.freedesktop.secrets"), "{problem}");
+
+        // No such item, with or without a library's warning on stderr.
+        for body in ["exit 1", "echo '(process:7): GLib-WARNING' >&2; exit 1"] {
+            let (_dir, bin) = fake_keyring(body);
+            assert_eq!(with_bin(&bin, secret_service_problem), None);
+        }
     }
 
     #[test]

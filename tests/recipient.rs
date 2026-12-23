@@ -105,6 +105,8 @@ fn setup_repo(guard: &mut CwdEnvGuard, dir: &Path) -> (PathBuf, KeyPair, KeyPair
     write_sopsy_yml(dir, &a_pub);
 
     guard.set_current_dir(dir);
+    // Never the keyring of whoever runs the tests.
+    guard.set_var("SOPSY_KEYCHAIN_BIN", support::fake_keyring::install(dir));
 
     // Encrypt FOO=bar to key A (encryption needs no secret key, only `.sops.yaml`).
     let encrypted = dir.join(".env.encrypted");
@@ -2937,7 +2939,7 @@ fn rotate_args(name: &str) -> RecipientRotateArgs {
     RecipientRotateArgs {
         name: Some(name.to_string()),
         key: StoreArgs {
-            store: StoreChoice::File,
+            store: StoreChoice::Keychain,
             ..StoreArgs::default()
         },
         presence: Default::default(),
@@ -2945,6 +2947,15 @@ fn rotate_args(name: &str) -> RecipientRotateArgs {
         skip_owner_check: true,
         age_args: vec![],
     }
+}
+
+/// A member's keys file holding only `old`'s secret, as sopsy 2.3.0 left it. It
+/// has its own directory because the index of keychain keys goes beside it.
+fn member_keys_file(repo: &Path, old: &KeyPair) -> PathBuf {
+    let keys = repo.join("member/keys.txt");
+    std::fs::create_dir(keys.parent().unwrap()).unwrap();
+    std::fs::copy(&old.file, &keys).unwrap();
+    keys
 }
 
 fn rotate_command(name: &str) -> RecipientCommand {
@@ -2969,8 +2980,7 @@ fn rotate_swaps_the_key_and_rekeys_the_secrets() {
     let (repo, key_a, _key_b) = setup_repo(&mut guard, dir.path());
 
     // The member's keys file starts with only the old key.
-    let keys = repo.join("member-keys.txt");
-    std::fs::copy(&key_a.file, &keys).unwrap();
+    let keys = member_keys_file(&repo, &key_a);
     guard.remove_var("SOPS_AGE_KEY_FILE");
     guard.set_var("SOPSY_KEYS_FILE", &keys);
 
@@ -3005,8 +3015,7 @@ fn rotate_refuses_a_glob_only_rekey_before_generating_a_key() {
     let mut guard = CwdEnvGuard::new();
     let (repo, key_a, _key_b) = setup_repo(&mut guard, dir.path());
     write_unfollowable_sops_yaml(&repo, &key_a.public);
-    let keys = repo.join("member-keys.txt");
-    std::fs::copy(&key_a.file, &keys).unwrap();
+    let keys = member_keys_file(&repo, &key_a);
     let keys_before = std::fs::read(&keys).unwrap();
     guard.remove_var("SOPS_AGE_KEY_FILE");
     guard.set_var("SOPSY_KEYS_FILE", &keys);
@@ -3023,6 +3032,7 @@ fn rotate_refuses_a_glob_only_rekey_before_generating_a_key() {
         keys_before == keys_after,
         "no key may be generated or stored"
     );
+    assert!(!repo.join("keyring.log").exists(), "the keychain is unused");
 }
 
 #[test]
@@ -3031,8 +3041,7 @@ fn rotate_with_new_data_key_reencrypts_the_values() {
     let dir = TempDir::new().unwrap();
     let mut guard = CwdEnvGuard::new();
     let (repo, key_a, _key_b) = setup_repo(&mut guard, dir.path());
-    let keys = repo.join("member-keys.txt");
-    std::fs::copy(&key_a.file, &keys).unwrap();
+    let keys = member_keys_file(&repo, &key_a);
     guard.remove_var("SOPS_AGE_KEY_FILE");
     guard.set_var("SOPSY_KEYS_FILE", &keys);
 

@@ -5,6 +5,7 @@
 use crate::age;
 use crate::cli::StoreArgs;
 use crate::error::{Error, Result};
+use crate::hardware::retired::RecordedStore;
 use crate::hardware::{
     self, Availability, GeneratedIdentity, KeyOptions, Store, StoreKind, tag, yubikey,
 };
@@ -162,7 +163,6 @@ pub(crate) fn generate(
             "The private key is encrypted in the {}; any program running as you can read it.",
             store.display_name()
         ),
-        StoreKind::Plaintext => "The private key is stored unencrypted on this machine.".into(),
     });
 
     if let Some(notice) =
@@ -226,6 +226,14 @@ fn choose_store(ui: &Ui, key: &StoreArgs, allowed: Option<&[Store]>) -> Result<S
             .filter(|s| allowed.is_none_or(|a| a.contains(s)))
             .collect();
         if let Some(fallback) = missing_yubikey_fallback(&order, Store::probe) {
+            // Only the YubiKey can still work: say why before waiting for it.
+            if fallback.is_none() {
+                for reason in
+                    unused_reasons(|s| s != Store::YubiKey && order.contains(&s), Store::probe)
+                {
+                    ui.warn(reason);
+                }
+            }
             return insert_yubikey_or(ui, fallback, yubikey::device_present);
         }
     }
@@ -277,7 +285,6 @@ fn insert_yubikey_or(
     let (letter, label) = match fallback {
         Store::Enclave => ('e', "the Secure Enclave hardware chip".to_string()),
         Store::Keychain => ('k', format!("the {}", fallback.display_name())),
-        Store::File => ('f', format!("a {}", fallback.display_name())),
         Store::YubiKey => unreachable!("the fallback comes after the YubiKey"),
     };
     let prompt = format!(
@@ -319,7 +326,7 @@ pub(crate) fn needs_yubikey(config: &crate::config::Config, user: &str) -> bool 
         .filter(|r| r.username.as_deref() == Some(user))
         .filter(|r| r.state == crate::config::MemberState::Active)
         .peekable();
-    mine.peek().is_some() && mine.all(|r| r.store == Some(Store::YubiKey))
+    mine.peek().is_some() && mine.all(|r| r.store == Some(Store::YubiKey.into()))
 }
 
 /// Before a command that needs the private key (decrypt, edit, re-keying),
@@ -520,7 +527,7 @@ fn key_type_for_store(ui: &Ui, key: &StoreArgs, store: Store) -> Result<age::Key
             crate::sops::display_version(yubikey::version()?),
         ),
         _ => format!(
-            "--pq applies to the keychain, file and yubikey stores, not `{store}`, which makes \
+            "--pq applies to the keychain and yubikey stores, not `{store}`, which makes \
              its own key type"
         ),
     };
@@ -536,27 +543,21 @@ fn key_type_for_store(ui: &Ui, key: &StoreArgs, store: Store) -> Result<age::Key
 /// Say so when the chosen store keeps the secret in software, and why `auto`
 /// passed over the hardware stores the repository allows.
 fn warn_if_weak(ui: &Ui, store: Store, auto: bool, allowed: Option<&[Store]>) {
-    let unused = match store.kind() {
-        StoreKind::Hardware => return,
-        StoreKind::Software => {
-            ui.warn(format!(
-                "Using the {}: a software key, weaker than a Secure Enclave or YubiKey.",
-                store.display_name()
-            ));
-            if !auto {
-                return;
-            }
-            unused_reasons(
-                |s| s.kind() == StoreKind::Hardware && allowed.is_none_or(|a| a.contains(&s)),
-                Store::probe,
-            )
-        }
-        StoreKind::Plaintext => {
-            ui.banner_warn("Your private key will be a PLAINTEXT file on this machine.");
-            unused_reasons(|s| s != Store::File, Store::probe)
-        }
-    };
-    for reason in unused {
+    if store.kind() == StoreKind::Hardware {
+        return;
+    }
+    ui.warn(format!(
+        "Using the {}: a software key, weaker than a Secure Enclave or YubiKey.",
+        store.display_name()
+    ));
+    if !auto {
+        return;
+    }
+    let hardware = |s: Store| s.kind() == StoreKind::Hardware;
+    for reason in unused_reasons(
+        |s| hardware(s) && allowed.is_none_or(|a| a.contains(&s)),
+        Store::probe,
+    ) {
         ui.warn(format!("  {reason}"));
     }
 }
@@ -609,7 +610,7 @@ pub(crate) fn check_member(
     check_store(
         allowed,
         &member.public_key,
-        member.store,
+        member.store.and_then(RecordedStore::usable),
         "they can run `sopsy join` again with --store, or set `store:` on their .sopsy.yml entry",
     )
 }
@@ -694,7 +695,7 @@ mod tests {
         let key = |user: &str, store: Option<Store>, state: MemberState| {
             let mut r = Recipient::new(user, format!("age1{user}"));
             r.username = Some(user.into());
-            r.store = store;
+            r.store = store.map(Into::into);
             r.state = state;
             r
         };
@@ -821,8 +822,8 @@ mod tests {
         assert!(check_allowed(None, "age1yubikey1qx", Some(Store::Keychain)).is_err());
         // Consistent declarations still pass.
         assert_eq!(
-            check_allowed(None, "age1qplain", Some(Store::File)).unwrap(),
-            Some(Store::File)
+            check_allowed(None, "age1qplain", Some(Store::Keychain)).unwrap(),
+            Some(Store::Keychain)
         );
         assert_eq!(
             check_allowed(None, "age1yubikey1qx", Some(Store::YubiKey)).unwrap(),
@@ -839,10 +840,8 @@ mod tests {
                     Some(declared)
                 );
             }
-            for declared in [Store::Keychain, Store::File] {
-                let err = check_allowed(None, key, Some(declared)).unwrap_err();
-                assert!(err.to_string().contains("is a hardware key"), "{err}");
-            }
+            let err = check_allowed(None, key, Some(Store::Keychain)).unwrap_err();
+            assert!(err.to_string().contains("is a hardware key"), "{err}");
             // Undeclared: a YubiKey where it is the only hardware store.
             for allowed in [&[Store::YubiKey][..], &[Store::YubiKey, Store::Keychain]] {
                 assert_eq!(
@@ -1160,20 +1159,21 @@ esac"
     #[serial]
     fn the_store_is_chosen_from_a_menu_when_several_are_ready() {
         let dir = tempfile::tempdir().unwrap();
-        let keyring = script(dir.path(), "keyring", "exit 0");
+        let fake = script(dir.path(), "fake", "exit 0");
         let _env = Env::set(&[
-            (hardware::PRIORITY_ENV, "keychain,file"),
-            ("SOPSY_KEYCHAIN_BIN", &keyring),
+            (hardware::PRIORITY_ENV, "enclave,keychain"),
+            (hardware::enclave::PLUGIN_BIN_ENV, &fake),
+            ("SOPSY_KEYCHAIN_BIN", &fake),
         ]);
         let ui = Ui::scripted(vec![pick(1)]);
         let store = choose_store(&ui, &StoreArgs::default(), None).unwrap();
-        assert_eq!(store, Store::File);
+        assert_eq!(store, Store::Keychain);
     }
 
     #[test]
     fn unused_stores_are_listed_with_their_reason() {
         let lines = unused_reasons(
-            |s| s != Store::File,
+            |_| true,
             |s| match s {
                 Store::Enclave => Availability::Unavailable {
                     reason: "needs macOS 26".into(),

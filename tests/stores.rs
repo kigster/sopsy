@@ -1,10 +1,10 @@
 //! Integration tests for private-key stores (`--store`, `auto`, and the
 //! repository's `key_policy.allowed` allowed set), through the real binary.
 //!
-//! `file` and `keychain` run against the real `sops` + `age` so a decrypt
-//! round-trip proves `sops` finds the key. The keychain itself and the YubiKey
-//! are faked (`SOPSY_KEYCHAIN_BIN`, `SOPSY_AGE_PLUGIN_YUBIKEY_BIN`,
-//! `SOPSY_USB_LIST_BIN`), so nothing here touches real hardware or keyrings.
+//! `keychain` runs against the real `sops` + `age` so a decrypt round-trip
+//! proves `sops` finds the key. The keychain itself and the YubiKey are faked
+//! (`SOPSY_KEYCHAIN_BIN`, `SOPSY_AGE_PLUGIN_YUBIKEY_BIN`, `SOPSY_USB_LIST_BIN`),
+//! so nothing here touches real hardware or keyrings.
 
 #![cfg(unix)]
 
@@ -45,7 +45,7 @@ fn init_without_allow_stores_fails_when_no_hardware_store_is_available() {
 }
 
 #[test]
-fn file_store_round_trips_and_warns() {
+fn a_software_store_round_trips_and_warns() {
     let sb = Sandbox::new();
     sb.sopsy()
         .args([
@@ -53,15 +53,15 @@ fn file_store_round_trips_and_warns() {
             "--allow-stores",
             "any",
             "--store",
-            "file",
+            "keychain",
             "--no-emergency-keys",
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("PLAINTEXT"));
+        .stdout(predicate::str::contains("a software key, weaker than"));
 
-    assert!(holds_age_secret(&sb.read("age-keys.txt")));
-    assert!(sb.read(".sopsy.yml").contains("store: file"));
+    assert!(holds_age_secret(&sb.read("keyring.secret")));
+    assert!(sb.read(".sopsy.yml").contains("store: keychain"));
     assert!(!sb.read(".sopsy.yml").contains("key_policy"));
     sb.assert_decrypts();
 }

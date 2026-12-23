@@ -317,16 +317,6 @@ fn is_unrestricted_token(token: &str) -> bool {
     matches!(token, "any" | "all")
 }
 
-/// Split, trim and lowercase `--allow-stores` entries (they may also be comma-separated).
-fn normalize_selectors(entries: &[String]) -> Vec<String> {
-    entries
-        .iter()
-        .flat_map(|e| e.split(','))
-        .map(|e| e.trim().to_ascii_lowercase())
-        .filter(|e| !e.is_empty())
-        .collect()
-}
-
 /// Parse `--allow-stores` into a `key_policy.allowed` list.
 ///
 /// `None` means the flag was omitted (the caller applies the default or prompt).
@@ -335,7 +325,7 @@ fn parse_allow_stores(entries: &[String]) -> Result<Option<Vec<String>>> {
     if entries.is_empty() {
         return Ok(None);
     }
-    let tokens = normalize_selectors(entries);
+    let tokens = hardware::normalize_selectors(entries);
     let unrestricted = tokens.iter().any(|t| is_unrestricted_token(t));
     let stores: Vec<String> = tokens
         .iter()
@@ -381,7 +371,7 @@ fn hardware_only_default(probe: impl Fn(Store) -> Availability) -> Result<Vec<St
         "no hardware key store is usable on this machine ({}), \
          so sopsy will not record an unrestricted policy. \
          Make one of them work to use the hardware-only default, \
-         pass `--allow-stores software` to allow keychain and file keys, \
+         pass `--allow-stores software` to allow keychain keys, \
          or `--allow-stores any` (or `--allow-stores all`) for no restriction",
         reasons.join("; ")
     )))
@@ -402,7 +392,7 @@ fn resolve_allow_stores(ui: &Ui, args: &InitArgs) -> Result<Vec<String>> {
         "No --allow-stores given; recording a hardware-only policy (Secure Enclave and YubiKey).",
     );
     ui.info(
-        "Pass `--allow-stores software` to allow keychain/file keys, or `--allow-stores any` for no restriction.",
+        "Pass `--allow-stores software` to allow keychain keys, or `--allow-stores any` for no restriction.",
     );
     Ok(required)
 }
@@ -768,9 +758,11 @@ mod tests {
             parse_allow_stores(&["yubikey,keychain".into()]).unwrap(),
             Some(vec!["yubikey".into(), "keychain".into()])
         );
-        let mixed = parse_allow_stores(&["any".into(), "file".into()]).unwrap_err();
+        let mixed = parse_allow_stores(&["any".into(), "keychain".into()]).unwrap_err();
         assert!(mixed.to_string().contains("cannot be combined"));
         assert!(parse_allow_stores(&["tpm".into()]).is_err());
+        let file = parse_allow_stores(&["keychain,file".into()]).unwrap_err();
+        assert!(file.to_string().contains("was removed"), "{file}");
         assert!(parse_allow_stores(&[String::new(), "  ".into()]).is_err());
     }
 
@@ -858,14 +850,9 @@ mod tests {
             Key::Toggle,
             Key::Down,
             Key::Toggle,
-            Key::Down,
-            Key::Toggle,
             Key::Submit,
         ])]);
-        assert_eq!(
-            resolve_allow_stores(&ui, &args).unwrap(),
-            ["keychain", "file"]
-        );
+        assert_eq!(resolve_allow_stores(&ui, &args).unwrap(), ["keychain"]);
         // Clearing everything is refused.
         let ui = Ui::scripted(vec![keys(&[Key::None, Key::Submit])]);
         let err = resolve_allow_stores(&ui, &args).unwrap_err();

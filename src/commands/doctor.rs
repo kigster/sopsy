@@ -19,6 +19,7 @@
 
 use std::path::Path;
 
+use crate::commands::file_key;
 use crate::config::{CHECKSUM_FILE_NAME, CONFIG_FILE_NAME, Config};
 use crate::error::{Error, Result};
 use crate::git;
@@ -245,7 +246,7 @@ fn post_quantum_recipients_line(sops_reads_them: bool) -> std::result::Result<St
 /// Probe every private-key store and show the `auto` order, so a member can
 /// see where `sopsy join` would put their key and why.
 fn store_checks(ui: &Ui) {
-    use crate::hardware::{self, Availability, Store, StoreKind};
+    use crate::hardware::{self, Availability, Store};
 
     ui.header("Key stores");
     for store in Store::ALL {
@@ -255,9 +256,6 @@ fn store_checks(ui: &Ui) {
             store.kind().as_str()
         );
         match store.probe() {
-            Availability::Ready if store.kind() == StoreKind::Plaintext => {
-                ui.warn(format!("{label}: available (last resort)"))
-            }
             Availability::Ready => ui.success(format!("{label}: available")),
             Availability::MissingTool { install } => {
                 ui.failure(format!("{label}: hardware present, run `{install}`"))
@@ -265,6 +263,7 @@ fn store_checks(ui: &Ui) {
             Availability::Unavailable { reason } => ui.info(format!("{label}: {reason}")),
         }
     }
+    file_key::warn_about_keys_file(ui);
     // Inside a sopsy repository, its allow list shapes (and filters) `auto`.
     // A config that fails to load is reported by the repository checks; an
     // invalid `key_policy` is reported here, where it changes the outcome.
@@ -360,6 +359,7 @@ fn repo_checks(ui: &Ui) {
             Ok((config, raw)) => {
                 ui.success(format!("{CONFIG_FILE_NAME} present and parses"));
                 checksum_check(ui, &sopsy_yml, &config, &raw);
+                file_key::warn_about_config(ui, &config);
                 recipient_checks(ui, &config);
             }
             Err(err) => {

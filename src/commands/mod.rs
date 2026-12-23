@@ -14,6 +14,7 @@ pub mod doctor;
 pub mod dotenv;
 pub mod edit;
 pub mod env;
+pub(crate) mod file_key;
 pub mod init;
 pub mod join;
 pub(crate) mod keys;
