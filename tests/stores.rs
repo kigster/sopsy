@@ -64,20 +64,7 @@ impl Sandbox {
         let dir = TempDir::new().unwrap();
         git_repo(dir.path());
         std::fs::write(dir.path().join(".env"), PLAINTEXT).unwrap();
-        // Speaks both `security -i` (macOS) and `secret-tool` (Linux), storing
-        // a single secret in a file.
-        write_script(
-            &dir.path().join("fake-keyring"),
-            &format!(
-                "dir='{d}'\necho \"$@\" >> \"$dir/keyring.log\"\n\
-                 case \"$1\" in\n\
-                 -i) awk '{{print $NF}}' > \"$dir/keyring.secret\";;\n\
-                 store) cat > \"$dir/keyring.secret\";;\n\
-                 find-generic-password|lookup) [ -s \"$dir/keyring.secret\" ] && cat \"$dir/keyring.secret\" || exit 44;;\n\
-                 esac\n",
-                d = dir.path().display()
-            ),
-        );
+        support::fake_keyring::install(dir.path());
         write_script(&dir.path().join("no-usb"), "echo 'Apple Keyboard'\n");
         Self { dir }
     }

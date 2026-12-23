@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 pub mod cwd_env;
+pub mod fake_keyring;
 pub mod private_home;
 
 pub use private_home::sopsy;
