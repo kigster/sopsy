@@ -46,7 +46,7 @@ fn decrypt(dir: &Path) -> Command {
 /// Write an identity file named `name` in `dir` and return its path.
 fn key_file(dir: &Path, name: &str) -> PathBuf {
     let path = dir.join(name);
-    std::fs::write(&path, "# placeholder identity\n").unwrap();
+    std::fs::write(&path, "AGE-PLUGIN-SE-1VESKKEGWFK8LM\n").unwrap();
     path
 }
 
@@ -96,20 +96,20 @@ fn an_inherited_sops_age_key_file_is_honored_without_sopsy_keys_file() {
     );
 }
 
-/// A `SOPSY_KEYS_FILE` that does not exist (a typo, a vanished temp dir) is
-/// still what sops gets, so it fails loudly rather than reading another file.
+/// A `SOPSY_KEYS_FILE` that does not exist (a typo, a vanished temp dir) fails
+/// loudly rather than reading another file.
 #[test]
-fn a_missing_sopsy_keys_file_still_overrides_the_inherited_one() {
+fn a_missing_sopsy_keys_file_does_not_fall_back_to_the_inherited_one() {
     let dir = TempDir::new().unwrap();
     let inherited = key_file(dir.path(), "b.txt");
     let missing = dir.path().join("missing.txt");
     let mut cmd = decrypt(dir.path());
     cmd.env("SOPSY_KEYS_FILE", &missing)
         .env("SOPS_AGE_KEY_FILE", &inherited);
-    assert_eq!(
-        child_key_file(&mut cmd),
-        format!("KEYFILE={}", missing.display())
-    );
+    cmd.assert()
+        .failure()
+        .stdout("")
+        .stderr(predicates::str::contains(missing.display().to_string()));
 }
 
 /// A user's literal `SOPS_AGE_KEY` (break-glass, CI) turns sopsy's key setup

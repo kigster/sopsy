@@ -77,6 +77,14 @@ That handle is **not** secret key material - the private key never leaves the Se
 >
 > Lose this file and you lose the *reference* to your Enclave key. [Restore it from a backup](#backups-of-your-keys-file); without one, run `sopsy join` again to mint a fresh identity and get re-approved. The portable **break-glass** key is the repo-wide safety net.
 
+### A keys file of your own
+
+`SOPSY_KEYS_FILE` names another keys file. sopsy adds new keys there, and uses only the keychain and 1Password keys listed beside it.
+
+- **If it supplies no key, sopsy stops** before it decrypts or re-keys anything, and names the file: when it is missing, cannot be read, or holds no valid key, and no keychain or 1Password key is listed beside it.
+- **`sops` also tries its own default keys file** (the table above), whatever sopsy tells it. So if the file you name holds a valid key that does not open a secret, but the default file has one that does, the secret is still decrypted. To keep two identities apart, do not leave either of them in the default file.
+- `SOPS_AGE_KEY` holds a key itself, so with it the file is not checked.
+
 ### Backups of your keys file
 
 The keys file lists every hardware key you have, and a Secure Enclave key exists only as its line there. So sopsy looks after it:

@@ -47,6 +47,7 @@ mod contents;
 mod files;
 mod health;
 mod identity;
+mod named;
 mod public_key;
 mod restore;
 #[cfg(test)]
@@ -65,6 +66,8 @@ pub(crate) use sources::Sources;
 
 /// For the vault index, which deserves the same care as the keys file.
 pub(crate) use files::{Replacement, read as read_regular_file, target as link_target};
+
+pub(crate) use named::ensure_named_keys;
 
 use backups::Backups;
 use identity::holds_secret_key;
@@ -101,11 +104,11 @@ pub fn keys_file() -> PathBuf {
 /// Whether the user names the keys file to use with [`KEYS_FILE_ENV`]. Then only
 /// that file counts, and what is listed beside it.
 pub(crate) fn is_keys_file_named() -> bool {
-    std::env::var_os(KEYS_FILE_ENV).is_some()
+    named::named().is_some()
 }
 
 fn resolve_keys_file() -> PathBuf {
-    if let Some(explicit) = std::env::var_os(KEYS_FILE_ENV) {
+    if let Some(explicit) = named::named() {
         return PathBuf::from(explicit);
     }
     if let Some(explicit) = std::env::var_os(SOPS_AGE_KEY_FILE_ENV) {
@@ -340,10 +343,10 @@ fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
 ///   platform default path across `sops`/`age` versions. Since [`keys_file`]
 ///   prefers [`KEYS_FILE_ENV`], `SOPSY_KEYS_FILE` replaces an inherited
 ///   `SOPS_AGE_KEY_FILE`.
-/// - A `SOPSY_KEYS_FILE` that does not exist is still handed to `sops`, so a
-///   mistyped or vanished path fails loudly instead of falling back to another
-///   identity. The one exception is a vault-only setup (a key listed beside that
-///   path comes from a vault): then the inherited variable is removed.
+/// - A `SOPSY_KEYS_FILE` that does not exist is still handed to `sops`, unless a
+///   key listed beside that path comes from a vault: then the inherited variable
+///   is removed. `sops` alone would not fail over such a path, so
+///   [`ensure_named_keys`] has to run first when a private key is needed.
 /// - For keys in a vault `sops` gets a command that prints them, in
 ///   `SOPS_AGE_KEY_CMD` (see [`crate::key_command`]). So neither sopsy nor what
 ///   `sops` starts, such as the editor of `sopsy edit`, ever holds one.

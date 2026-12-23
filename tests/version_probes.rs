@@ -75,6 +75,7 @@ fn no_command_starts_the_online_check_of_sops() {
         &init,
     ] {
         let machine = Machine::new();
+        machine.owns_a_key();
         sops_hangs_when(&machine, "[ \"$SOPS_DISABLE_VERSION_CHECK\" != 1 ]");
         if arguments != init {
             machine.repository_lists("age1qmine");
@@ -184,6 +185,7 @@ fn makes_a_key_with_a_sops_that_answers(answers: usize, arguments: &[&str]) -> b
     let machine = Machine::new();
     // For the commands that add a recipient to a repository.
     machine.repository_lists("age1qmine");
+    machine.owns_a_key();
     std::fs::write(
         machine.path("repo/.sopsy.yml"),
         "recipients:\n- name: me\n  public_key: age1qmine\n  state: active\n",
@@ -327,6 +329,7 @@ const WAITING: &str = "waiting for `sops --version`";
 fn decrypt_prints_only_the_secrets_while_it_waits() {
     let machine = Machine::new();
     machine.repository_lists("age1qmine");
+    machine.owns_a_key();
     sops_hangs_when(&machine, "true");
     impatient(&machine, &["decrypt", ".env.encrypted"])
         .assert()
@@ -340,6 +343,7 @@ fn decrypt_prints_only_the_secrets_while_it_waits() {
 fn a_terminal_is_told_what_sopsy_waits_for() {
     let machine = Machine::new();
     machine.repository_lists("age1qmine");
+    machine.owns_a_key();
     sops_hangs_when(&machine, "true");
     let sopsy = impatient(&machine, &[]);
     let line = format!(

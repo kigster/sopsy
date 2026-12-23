@@ -139,7 +139,7 @@ impl Registration {
 
         // Refuse a re-key through a symlink before any key is generated.
         if !no_updatekeys {
-            preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::Warn)?;
+            preflight_rekey_with_own_key(ui, &repo, &config.encrypted_globs, Fallback::Warn)?;
             require_rekeying_tools(ui, &repo, &[], None)?;
         }
         Ok(Self {

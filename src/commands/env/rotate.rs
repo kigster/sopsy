@@ -39,6 +39,7 @@ pub fn rotate_data_key(ui: &Ui, args: &RotateDataKeyArgs) -> Result<()> {
         ui.warn("no encrypted files found; nothing to rotate");
         return Ok(());
     }
+    crate::keystore::ensure_named_keys()?;
     prompt_for_yubikey_if_needed(ui)?;
 
     let mut failed = Vec::new();

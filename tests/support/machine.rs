@@ -237,6 +237,14 @@ impl Machine {
         std::fs::write(self.path("repo/.env"), "A=1\n").unwrap();
     }
 
+    /// Put an identity in the user's keys file, unless there is one: without,
+    /// sopsy decrypts nothing.
+    pub fn owns_a_key(&self) {
+        if !self.path("keys.txt").exists() {
+            std::fs::write(self.path("keys.txt"), "AGE-PLUGIN-SE-1VESKKEGWFK8LM\n").unwrap();
+        }
+    }
+
     /// Put a YubiKey identity for `recipient` in the user's keys file.
     pub fn owns_yubikey_key(&self, recipient: &str) {
         std::fs::write(
