@@ -24,9 +24,12 @@
 use std::ffi::OsString;
 use std::process::{Command, Output, Stdio};
 
+use self::piv::Piv;
 use super::{Availability, GeneratedIdentity, Store, tag};
 use crate::age::KeyType;
 use crate::error::{Error, Result};
+
+mod piv;
 
 /// The default name of the external binary this module drives.
 pub const PLUGIN_BIN: &str = "age-plugin-yubikey";
@@ -326,28 +329,87 @@ pub fn plugin_path() -> String {
 /// replacing the platform probe (`ioreg` on macOS, sysfs on Linux). For tests.
 pub const USB_LIST_BIN_ENV: &str = "SOPSY_USB_LIST_BIN";
 
-/// Whether the YubiKey store can be used: a PIV-capable YubiKey is plugged in
-/// and `age-plugin-yubikey` is installed.
+/// Whether the YubiKey store can be used: a YubiKey with PIV is plugged in and
+/// `age-plugin-yubikey` is installed. One that may have PIV counts, so ask
+/// [`doubt`] before calling the store available.
 pub fn probe() -> Availability {
-    match (device_present(), which::which(plugin_bin()).is_ok()) {
-        (true, true) => Availability::Ready,
-        (true, false) => Availability::MissingTool {
-            install: "brew install age-plugin-yubikey".into(),
+    match absence() {
+        Some(absence) => Availability::Unavailable {
+            reason: absence.to_string(),
         },
-        (false, _) => Availability::Unavailable {
-            reason: "no YubiKey with PIV (CCID) is plugged in".into(),
+        None if which::which(plugin_bin()).is_ok() => Availability::Ready,
+        None => Availability::MissingTool {
+            install: "brew install age-plugin-yubikey".into(),
         },
     }
 }
 
-/// Whether a PIV-capable YubiKey is connected.
-pub fn device_present() -> bool {
-    device_count() > 0
+/// Why no YubiKey can be used right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Absence {
+    /// None with a CCID interface is plugged in.
+    NotPluggedIn,
+    /// Those that are plugged in cannot hold an age key. Why, for the user.
+    WithoutPiv(String),
 }
 
-/// How many PIV-capable YubiKeys are connected.
+impl std::fmt::Display for Absence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Absence::NotPluggedIn => "no YubiKey with PIV (CCID) is plugged in",
+            Absence::WithoutPiv(why) => why,
+        })
+    }
+}
+
+/// `None` when a YubiKey that has PIV, or may have it, is plugged in.
+pub fn absence() -> Option<Absence> {
+    let mut reasons = Vec::new();
+    for device in piv::connected() {
+        match device.piv {
+            Piv::Missing(why) => reasons.push(why),
+            Piv::Present | Piv::Unknown(_) => return None,
+        }
+    }
+    Some(if reasons.is_empty() {
+        Absence::NotPluggedIn
+    } else {
+        Absence::WithoutPiv(reasons.join("; "))
+    })
+}
+
+/// [`absence`] by the USB name alone, for a command that decrypts. `ykman`
+/// selects another application on the YubiKey, which makes it forget the PIN
+/// it was given, so asking would cost the user a PIN each time.
+pub fn absence_by_name() -> Option<Absence> {
+    (!piv::may_be_connected()).then_some(Absence::NotPluggedIn)
+}
+
+/// Why sopsy cannot tell whether a plugged-in YubiKey has PIV. `None` when one
+/// surely has it, or none may.
+pub fn doubt() -> Option<String> {
+    let mut doubt = None;
+    for device in piv::connected() {
+        match device.piv {
+            Piv::Present => return None,
+            Piv::Unknown(why) => doubt = Some(why),
+            Piv::Missing(_) => {}
+        }
+    }
+    doubt.map(|why| {
+        format!(
+            "cannot tell whether this YubiKey has PIV, which sopsy needs: {why}. \
+             A Bio FIDO Edition or a Security Key does not have it"
+        )
+    })
+}
+
+/// How many YubiKeys that have PIV, or may have it, are connected.
 pub fn device_count() -> usize {
-    usb_listing().map_or(0, |listing| count_piv_yubikeys(&listing))
+    piv::connected()
+        .iter()
+        .filter(|device| !matches!(device.piv, Piv::Missing(_)))
+        .count()
 }
 
 /// Environment variable that overrides the `ykman` binary. For tests.
@@ -406,7 +468,8 @@ pub fn ykman_change(serial: Option<u32>, credential: Credential) -> Result<()> {
 ///
 /// YubiKeys hide their serial from USB by default, so this asks `ykman list
 /// --serials` when it is installed, and adds the serials of keys that already
-/// hold an age identity. It may return fewer serials than [`device_count`].
+/// hold an age identity, without those that have no PIV. It may return fewer
+/// serials than [`device_count`].
 pub fn known_serials() -> Vec<u32> {
     let mut command = Command::new(ykman_bin());
     command.args(["list", "--serials"]);
@@ -418,6 +481,12 @@ pub fn known_serials() -> Vec<u32> {
     serials.extend(list(true).unwrap_or_default().iter().map(|id| id.serial));
     serials.sort_unstable();
     serials.dedup();
+    let without_piv: Vec<u32> = piv::connected()
+        .into_iter()
+        .filter(|device| matches!(device.piv, Piv::Missing(_)))
+        .filter_map(|device| device.serial)
+        .collect();
+    serials.retain(|serial| !without_piv.contains(serial));
     serials
 }
 
@@ -430,14 +499,7 @@ fn usb_listing() -> Option<String> {
         ioreg.args(["-p", "IOUSB", "-w0"]);
         return capture(ioreg);
     }
-    let entries = std::fs::read_dir("/sys/bus/usb/devices").ok()?;
-    Some(
-        entries
-            .flatten()
-            .filter_map(|e| std::fs::read_to_string(e.path().join("product")).ok())
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
+    piv::sysfs_listing(std::path::Path::new("/sys/bus/usb/devices"))
 }
 
 fn capture(mut command: Command) -> Option<String> {
@@ -446,19 +508,6 @@ fn capture(mut command: Command) -> Option<String> {
         .status
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// A YubiKey exposes PIV through its CCID interface, so the product name must
-/// mention both (`YubiKey OTP+FIDO+CCID`). FIDO-only Security Keys can't hold
-/// an age key.
-fn count_piv_yubikeys(listing: &str) -> usize {
-    listing
-        .lines()
-        .filter(|line| {
-            let line = line.to_ascii_lowercase();
-            line.contains("yubikey") && line.contains("ccid")
-        })
-        .count()
 }
 
 /// Pick an existing identity to reuse instead of consuming a new slot: the
@@ -878,18 +927,6 @@ age1tag1qsecond
     }
 
     #[test]
-    fn counts_piv_capable_yubikeys_only() {
-        let ioreg = "+-o Root\n  +-o YubiKey OTP+FIDO+CCID@20130000  <class IOUSBHostDevice>\n";
-        assert_eq!(count_piv_yubikeys(ioreg), 1);
-        assert_eq!(count_piv_yubikeys("YubiKey CCID\nYubiKey FIDO+CCID\n"), 2);
-        assert_eq!(
-            count_piv_yubikeys("Security Key by Yubico\nYubiKey OTP+FIDO\n"),
-            0
-        );
-        assert_eq!(count_piv_yubikeys(""), 0);
-    }
-
-    #[test]
     fn ykman_changes_the_puk_or_pin_on_the_chosen_device() {
         assert_eq!(
             ykman_change_args(None, Credential::Puk),
@@ -1135,5 +1172,49 @@ age1tag1qsecond
         assert!(!ykman);
         assert!(serials.is_empty());
         assert!(matches!(absent, Availability::Unavailable { .. }));
+    }
+
+    /// `ykman` would make the YubiKey forget its PIN.
+    #[test]
+    #[serial_test::serial]
+    fn decrypting_goes_by_the_usb_name_without_asking_ykman() {
+        let dir = tempfile::tempdir().unwrap();
+        let asked = dir.path().join("asked");
+        let script =
+            |name: &str, body: &str| crate::test_support::write_sh_script(dir.path(), name, body);
+        let usb = script("usb", "echo '  +-o YubiKey FIDO+CCID@01100000'");
+        let ykman = script("ykman", &format!("touch '{}'", asked.display()));
+        let env = EnvGuard::new()
+            .set(USB_LIST_BIN_ENV, &usb)
+            .set(YKMAN_BIN_ENV, &ykman);
+        assert_eq!(absence_by_name(), None);
+        assert!(!asked.exists());
+        let _env = env.set(USB_LIST_BIN_ENV, dir.path().join("no-usb"));
+        assert_eq!(absence_by_name(), Some(Absence::NotPluggedIn));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn a_serial_without_piv_is_not_offered() {
+        let dir = tempfile::tempdir().unwrap();
+        let script =
+            |name: &str, body: &str| crate::test_support::write_sh_script(dir.path(), name, body);
+        let usb = script(
+            "usb",
+            "echo 'YubiKey FIDO+CCID@1'\necho 'YubiKey OTP+FIDO+CCID@2'",
+        );
+        let ykman = script(
+            "ykman",
+            "[ \"$*\" = 'list --serials' ] && printf '11111111\\n33333333\\n' && exit\n\
+             echo 'YubiKey C Bio - FIDO Edition (5.8.0) [FIDO+CCID] Serial: 11111111'\n\
+             echo 'YubiKey 5 NFC (5.7.4) [OTP+FIDO+CCID] Serial: 33333333'",
+        );
+        let _env = EnvGuard::new()
+            .set(USB_LIST_BIN_ENV, &usb)
+            .set(YKMAN_BIN_ENV, &ykman)
+            .set(PLUGIN_BIN_ENV, dir.path().join("no-plugin"));
+        assert_eq!(known_serials(), [33333333]);
+        assert_eq!(device_count(), 1);
+        assert_eq!(doubt(), None);
     }
 }

@@ -748,7 +748,7 @@ eval "$(sopsy completion zsh)"
 | `SOPSY_GIT_BIN`                    | Override the `git` binary path (for testing).                                                                                         |
 | `SOPSY_AGE_PLUGIN_SE_BIN`          | Override the `age-plugin-se` binary path (for testing). A binary set here is taken as a working Secure Enclave, on any platform.      |
 | `SOPSY_AGE_PLUGIN_YUBIKEY_BIN`     | Override the `age-plugin-yubikey` binary path (for testing).                                                                          |
-| `SOPSY_YKMAN_BIN`                  | Override the `ykman` binary that sets a separate YubiKey PUK (for testing).                                                           |
+| `SOPSY_YKMAN_BIN`                  | Override the `ykman` binary that sets a separate YubiKey PUK and tells whether a YubiKey has PIV (for testing).                       |
 | `SOPSY_USB_LIST_BIN`               | Override the USB device listing used to count plugged-in YubiKeys (for testing).                                                      |
 | `SOPSY_KEYCHAIN_BIN`               | Override the Keychain / Secret Service tool (`security` / `secret-tool`) used by the keychain store (for testing).                    |
 | `SOPSY_OP_BIN`                     | Override the 1Password CLI (`op`) (for testing).                    |

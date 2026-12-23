@@ -9,6 +9,7 @@ use crate::commands::{deps, key_tools};
 use crate::error::{Error, Result};
 use crate::hardware::retired::RecordedStore;
 use crate::hardware::vaults::{Placement, PlacementRequest};
+use crate::hardware::yubikey::Absence;
 use crate::hardware::{
     self, Availability, GeneratedIdentity, KeyOptions, Store, StoreKind, tag, yubikey,
 };
@@ -62,6 +63,11 @@ pub(crate) fn generate(
 ) -> Result<GeneratedIdentity> {
     crate::keystore::check_label(label)?;
     let store = choose_store(ui, key, allowed)?;
+    if store == Store::YubiKey
+        && let Some(doubt) = yubikey::doubt()
+    {
+        ui.warn(format!("{doubt}; trying it anyway"));
+    }
     if store == Store::YubiKey && key.post_quantum.key_type() == age::KeyType::PostQuantum {
         key_tools::offer_post_quantum_plugin(ui)?;
     }
@@ -327,11 +333,7 @@ fn choose_store_on(
     install: impl FnOnce() -> Result<bool>,
 ) -> Result<Store> {
     if key.store.store() == Some(Store::YubiKey) && ui.is_interactive() {
-        wait_for_yubikey(
-            ui,
-            yubikey::device_present,
-            "pick another store with --store",
-        )?;
+        wait_for_yubikey(ui, yubikey::absence, "pick another store with --store")?;
     }
     let (priority, _) = hardware::priority(allowed)?;
     if key.store.store().is_none() && ui.is_interactive() {
@@ -342,11 +344,7 @@ fn choose_store_on(
             .collect();
         if let Some(store) = enclave_or_another(ui, &order, &probe, install)? {
             if store == Store::YubiKey {
-                wait_for_yubikey(
-                    ui,
-                    yubikey::device_present,
-                    "pick another store with --store",
-                )?;
+                wait_for_yubikey(ui, yubikey::absence, "pick another store with --store")?;
             }
             return Ok(hardware::candidates(Some(store), allowed, &priority, &probe)?[0]);
         }
@@ -358,7 +356,7 @@ fn choose_store_on(
                     ui.warn(reason);
                 }
             }
-            return insert_yubikey_or(ui, fallback, yubikey::device_present);
+            return insert_yubikey_or(ui, fallback, yubikey::absence);
         }
     }
     let ready = hardware::candidates(key.store.store(), allowed, &priority, &probe)?;
@@ -408,10 +406,10 @@ fn missing_yubikey_fallback(
 fn insert_yubikey_or(
     ui: &Ui,
     fallback: Option<Store>,
-    present: impl Fn() -> bool,
+    absence: impl Fn() -> Option<Absence>,
 ) -> Result<Store> {
     let Some(fallback) = fallback else {
-        wait_for_yubikey(ui, present, "pick another store with --store")?;
+        wait_for_yubikey(ui, absence, "pick another store with --store")?;
         return Ok(Store::YubiKey);
     };
     let (letter, label) = match fallback {
@@ -422,31 +420,58 @@ fn insert_yubikey_or(
         ),
         Store::YubiKey => unreachable!("the fallback comes after the YubiKey"),
     };
-    let prompt = format!(
-        "No YubiKey detected. Insert it and press ENTER, or press `{letter}` to use {label} instead:"
-    );
+    let or_the_other = format!("and press ENTER, or press `{letter}` to use {label} instead:");
+    let mut prompt = match absence() {
+        None => return Ok(Store::YubiKey),
+        Some(absence) => format!("{} {or_the_other}", insert_one(&absence)),
+    };
     loop {
-        match ui.key_choice(&prompt, "--store", &[letter])? {
-            Some(_) => return Ok(fallback),
-            None if present() => return Ok(Store::YubiKey),
-            None => ui.warn("Still no YubiKey detected."),
+        if ui.key_choice(&prompt, "--store", &[letter])?.is_some() {
+            return Ok(fallback);
+        }
+        match absence() {
+            None => return Ok(Store::YubiKey),
+            Some(Absence::NotPluggedIn) => ui.warn("Still no YubiKey detected."),
+            Some(absence) => prompt = format!("{} {or_the_other}", insert_one(&absence)),
         }
     }
 }
 
-/// With no YubiKey plugged in, ask the user to insert one and check again
+/// What is wrong, and to insert a YubiKey: the start of a prompt.
+fn insert_one(absence: &Absence) -> String {
+    match absence {
+        Absence::NotPluggedIn => "No YubiKey detected. Insert it".to_string(),
+        Absence::WithoutPiv(why) => {
+            let mut letters = why.chars();
+            let first = letters.next().map(|letter| letter.to_ascii_uppercase());
+            format!(
+                "{}{}. Insert one with PIV",
+                first.map(String::from).unwrap_or_default(),
+                letters.as_str()
+            )
+        }
+    }
+}
+
+/// With no usable YubiKey plugged in, ask the user to insert one and check again
 /// until it shows up or they give up. `hint` ends the error when they do.
-fn wait_for_yubikey(ui: &Ui, present: impl Fn() -> bool, hint: &str) -> Result<()> {
-    while !present() {
+fn wait_for_yubikey(ui: &Ui, absence: impl Fn() -> Option<Absence>, hint: &str) -> Result<()> {
+    while let Some(absence) = absence() {
         let retry = ui.confirm(
-            "No YubiKey detected. Insert it (wait for it to blink), then continue?",
+            &format!(
+                "{} (wait for it to blink), then continue?",
+                insert_one(&absence)
+            ),
             "--store",
             true,
         )?;
         if !retry {
-            return Err(Error::Validation(format!(
-                "no YubiKey plugged in; insert one, or {hint}"
-            )));
+            return Err(Error::Validation(match absence {
+                Absence::NotPluggedIn => {
+                    format!("no YubiKey plugged in; insert one, or {hint}")
+                }
+                Absence::WithoutPiv(why) => format!("{why}; insert another one, or {hint}"),
+            }));
         }
     }
     Ok(())
@@ -491,7 +516,7 @@ pub(crate) fn prompt_for_yubikey_if_needed(ui: &Ui) -> Result<()> {
         Some(config) if needs_yubikey(&config, &user) => {
             wait_for_yubikey(
                 ui,
-                yubikey::device_present,
+                yubikey::absence_by_name,
                 "set SOPS_AGE_KEY to another key",
             )?;
             ui.info("Decrypting with your YubiKey: enter its PIN if asked.");
@@ -835,6 +860,10 @@ pub(crate) fn validate_public_key(key: &str) -> Result<String> {
 mod tests {
     use super::*;
 
+    fn absent_unless(present: impl Fn() -> bool) -> impl Fn() -> Option<Absence> {
+        move || (!present()).then_some(Absence::NotPluggedIn)
+    }
+
     #[test]
     fn waits_for_the_yubikey_until_it_is_inserted() {
         let checks = std::cell::Cell::new(0);
@@ -843,7 +872,7 @@ mod tests {
             checks.get() > 2 // missing twice, then plugged in
         };
         let ui = Ui::scripted(vec![Answer::Yes(true), Answer::Yes(true)]);
-        wait_for_yubikey(&ui, present, "hint").unwrap();
+        wait_for_yubikey(&ui, absent_unless(present), "hint").unwrap();
         assert_eq!(checks.get(), 3);
     }
 
@@ -943,22 +972,21 @@ mod tests {
     fn pressing_e_uses_the_enclave_and_enter_waits_for_the_yubikey() {
         let ui = Ui::scripted(vec![Answer::Text("e".into())]);
         assert_eq!(
-            insert_yubikey_or(&ui, Some(Store::Enclave), || false).unwrap(),
+            insert_yubikey_or(&ui, Some(Store::Enclave), absent_unless(|| false)).unwrap(),
             Store::Enclave
         );
 
-        let plugged = std::cell::Cell::new(false);
+        let checks = std::cell::Cell::new(0);
         let ui = Ui::scripted(vec![
             Answer::Text(String::new()),
             Answer::Text(String::new()),
         ]);
         let present = || {
-            let now = plugged.get();
-            plugged.set(true); // missing on the first ENTER, there on the second
-            now
+            checks.set(checks.get() + 1);
+            checks.get() > 2 // missing at first and on the first ENTER
         };
         assert_eq!(
-            insert_yubikey_or(&ui, Some(Store::Enclave), present).unwrap(),
+            insert_yubikey_or(&ui, Some(Store::Enclave), absent_unless(present)).unwrap(),
             Store::YubiKey
         );
     }
@@ -966,8 +994,30 @@ mod tests {
     #[test]
     fn giving_up_on_the_yubikey_is_an_error() {
         let ui = Ui::scripted(vec![Answer::Yes(false)]);
-        let err = wait_for_yubikey(&ui, || false, "hint").unwrap_err();
+        let err = wait_for_yubikey(&ui, absent_unless(|| false), "hint").unwrap_err();
         assert!(err.to_string().contains("no YubiKey plugged in"), "{err}");
+    }
+
+    #[test]
+    fn a_yubikey_without_piv_is_named_instead_of_not_detected() {
+        let without_piv = || Some(Absence::WithoutPiv("this YubiKey has no PIV".into()));
+        let ui = Ui::scripted(vec![Answer::Yes(false)]);
+        let err = wait_for_yubikey(&ui, without_piv, "a hint").unwrap_err();
+        assert!(
+            err.to_string()
+                .ends_with("this YubiKey has no PIV; insert another one, or a hint"),
+            "{err}"
+        );
+        assert_eq!(
+            insert_one(&without_piv().unwrap()),
+            "This YubiKey has no PIV. Insert one with PIV"
+        );
+        // ENTER with the same YubiKey asks again.
+        let ui = Ui::scripted(vec![Answer::Text(String::new()), Answer::Text("k".into())]);
+        assert_eq!(
+            insert_yubikey_or(&ui, Some(Store::KEYCHAIN), without_piv).unwrap(),
+            Store::KEYCHAIN
+        );
     }
 
     #[test]

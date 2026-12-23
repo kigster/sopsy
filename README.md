@@ -234,7 +234,7 @@ brew install sops age age-plugin-se age-plugin-yubikey ykman   # age-plugin-se: 
 | `age`                | The modern encryption library SOPS uses under the hood.          |
 | `age-plugin-se`      | Secure Enclave keys on a Mac with Apple Silicon or a T2 chip; on Linux, encrypts to them. |
 | `age-plugin-yubikey` | YubiKey-backed `age` identities (PIV slot, PIN + touch).         |
-| `ykman`              | YubiKey Manager; sets a PUK separate from the PIN.               |
+| `ykman`              | YubiKey Manager; sets a separate PUK, tells if a key has PIV.    |
 | `git`                | sopsy is repository-aware (already present on most Macs).        |
 
 > [!IMPORTANT]

@@ -327,7 +327,7 @@ fn post_quantum_recipients_line(sops_reads_them: bool) -> std::result::Result<St
 /// Probe every private-key store and show the `auto` order, so a member can
 /// see where `sopsy join` would put their key and why.
 fn store_checks(ui: &Ui) {
-    use crate::hardware::{self, Availability, Store};
+    use crate::hardware::{self, Availability, Store, yubikey};
 
     ui.header("Key stores");
     for store in Store::ALL {
@@ -343,7 +343,10 @@ fn store_checks(ui: &Ui) {
             store.kind().as_str()
         );
         match store.probe() {
-            Availability::Ready => ui.success(format!("{label}: available")),
+            Availability::Ready => match (store == Store::YubiKey).then(yubikey::doubt).flatten() {
+                Some(doubt) => ui.warn(format!("{label}: {doubt}")),
+                None => ui.success(format!("{label}: available")),
+            },
             Availability::MissingTool { install } => ui.failure(format!(
                 "{label}: its tool is not installed, run `{install}`"
             )),
