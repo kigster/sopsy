@@ -863,8 +863,8 @@ mod tests {
             _ => probe(s),
         };
         for order in [
-            [Store::Enclave, Store::YubiKey, Store::Keychain],
-            [Store::YubiKey, Store::Enclave, Store::Keychain],
+            [Store::Enclave, Store::YubiKey, Store::KEYCHAIN],
+            [Store::YubiKey, Store::Enclave, Store::KEYCHAIN],
         ] {
             assert_eq!(missing_yubikey_fallback(&order, by_hand), None);
             assert!(hardware::candidates(None, None, &order, by_hand).is_err());
@@ -874,12 +874,12 @@ mod tests {
         assert_eq!(missing_yubikey_fallback(&order, by_hand), Some(None));
         // The Enclave was left out, or ranked below the keychain.
         for order in [
-            &[Store::YubiKey, Store::Keychain][..],
-            &[Store::YubiKey, Store::Keychain, Store::Enclave],
+            &[Store::YubiKey, Store::KEYCHAIN][..],
+            &[Store::YubiKey, Store::KEYCHAIN, Store::Enclave],
         ] {
             assert_eq!(
                 missing_yubikey_fallback(order, by_hand),
-                Some(Some(Store::Keychain))
+                Some(Some(Store::KEYCHAIN))
             );
         }
         // Plugged in: no question.
@@ -1356,7 +1356,7 @@ esac"
         };
         let err = after_a_no(0).unwrap_err().to_string();
         assert!(err.contains("no key was made"), "{err}");
-        assert_eq!(after_a_no(2).unwrap(), Store::Keychain);
+        assert_eq!(after_a_no(2).unwrap(), Store::KEYCHAIN);
     }
 
     #[test]

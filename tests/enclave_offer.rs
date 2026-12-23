@@ -39,9 +39,9 @@ fn homebrew_has_the_plugin() -> bool {
 }
 
 /// A Mac with neither the plugin nor a YubiKey, whose repository has the
-/// member "me". `brew install age-plugin-se` installs a fake that makes
+/// member "me", or is new when `command` is `init`. `brew install age-plugin-se` installs a fake that makes
 /// [`NEW_KEY`], unless `brew.broken` exists.
-fn mac_without_the_plugin() -> Machine {
+fn mac_without_the_plugin(command: &[&str]) -> Machine {
     let machine = Machine::new();
     machine.remove("age-plugin-se");
     write_executable(machine.path("usb"), "#!/bin/sh\necho 'Apple Keyboard'\n");
@@ -60,6 +60,9 @@ fn mac_without_the_plugin() -> Machine {
                cp '{root}/fake-plugin' '{root}/homebrew/bin/age-plugin-se';;\nesac\n"
         ),
     );
+    if command[0] == "init" {
+        return machine;
+    }
     machine.repository_lists("age1qmine");
     let me = std::env::var("USER").unwrap_or_else(|_| "tester".into());
     std::fs::write(
@@ -82,13 +85,12 @@ fn at_the_offer(machine: &Machine, command: &[&str]) -> Terminal {
     terminal
 }
 
-const INIT: [&str; 6] = [
+const INIT: [&str; 5] = [
     "init",
     "--allow-stores",
     "any",
     "--skip-deps",
     "--no-emergency-keys",
-    "--overwrite",
 ];
 const COMMANDS: [&[&str]; 4] = [
     &["join", "grace"],
@@ -115,24 +117,18 @@ fn a_yes_installs_the_plugin_and_uses_the_enclave() {
         return;
     }
     for command in COMMANDS {
-        let machine = mac_without_the_plugin();
+        let machine = mac_without_the_plugin(command);
         let mut terminal = at_the_offer(&machine, command);
         terminal
             .send(ENTER)
             .expect("installed: age-plugin-se")
-            .expect("Created a Secure Enclave-backed identity");
-        // `keygen` prints the new handle; the others save it.
-        let prints = command == ["recipient", "keygen"];
-        terminal.expect(if prints {
-            NEW_IDENTITY
-        } else {
-            "Stored your identity in"
-        });
+            .expect("Created a Secure Enclave-backed identity")
+            .expect("Stored your identity in");
         assert!(!terminal.output.contains(MENU), "{}", terminal.output);
         drop(terminal);
         assert!(machine.log("brew").contains("install age-plugin-se"));
         let keys = std::fs::read_to_string(machine.path("keys.txt")).unwrap_or_default();
-        assert_eq!(keys.contains(NEW_IDENTITY), !prints, "{command:?}: {keys}");
+        assert!(keys.contains(NEW_IDENTITY), "{command:?}: {keys}");
         assert_eq!(machine.log("keyring"), "", "{command:?}");
     }
 }
@@ -143,7 +139,7 @@ fn after_a_no_enter_alone_makes_no_key() {
         return;
     }
     for command in COMMANDS {
-        let machine = mac_without_the_plugin();
+        let machine = mac_without_the_plugin(command);
         let before = machine.repository_files();
         let mut terminal = at_the_offer(&machine, command);
         terminal.send("n\r").expect(MENU).send(ENTER);
@@ -159,7 +155,7 @@ fn after_a_no_the_keychain_is_a_named_choice() {
         return;
     }
     for command in COMMANDS {
-        let machine = mac_without_the_plugin();
+        let machine = mac_without_the_plugin(command);
         let mut terminal = at_the_offer(&machine, command);
         terminal
             .send("n\r")
@@ -168,7 +164,7 @@ fn after_a_no_the_keychain_is_a_named_choice() {
             .send(&DOWN.repeat(2))
             .send(ENTER)
             .expect("a software key, weaker than a Secure Enclave")
-            .expect("Stored your identity in the macOS Keychain");
+            .expect("Stored your identity in macOS Keychain");
         drop(terminal);
         assert!(!machine.log("keyring").is_empty(), "{command:?}");
         assert!(!machine.log("brew").contains("install"));
@@ -182,7 +178,7 @@ fn ctrl_c_at_either_question_changes_nothing() {
     }
     for command in COMMANDS {
         for decline_first in [false, true] {
-            let machine = mac_without_the_plugin();
+            let machine = mac_without_the_plugin(command);
             let before = machine.repository_files();
             let mut terminal = at_the_offer(&machine, command);
             if decline_first {
@@ -201,7 +197,7 @@ fn a_failed_install_stops_with_the_reason() {
         return;
     }
     for command in COMMANDS {
-        let machine = mac_without_the_plugin();
+        let machine = mac_without_the_plugin(command);
         std::fs::write(machine.path("brew.broken"), "").unwrap();
         let before = machine.repository_files();
         let mut terminal = at_the_offer(&machine, command);
@@ -220,7 +216,7 @@ fn without_a_terminal_it_stops_and_installs_nothing() {
         return;
     }
     for command in COMMANDS {
-        let machine = mac_without_the_plugin();
+        let machine = mac_without_the_plugin(command);
         let before = machine.repository_files();
         for run in [Machine::piped, Machine::with_yes, Machine::with_consent] {
             run(&machine, command)

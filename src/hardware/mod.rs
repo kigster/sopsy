@@ -471,7 +471,7 @@ pub fn candidates(
 /// The error when `auto` would pass over `store`, whose tool must be installed
 /// by hand (`how`), for a software store or for nothing. `remedies` would make
 /// other stores work, and the software stores among `ready` already do.
-fn manual_install_needed(store: Store, how: &str, remedies: &[&str], ready: &[Store]) -> Error {
+fn manual_install_needed(store: Store, how: &str, remedies: &[String], ready: &[Store]) -> Error {
     let mut message = format!(
         "the {} is preferred here, but its tool is not installed: {how}. No key was made",
         store.display_name()
@@ -862,13 +862,13 @@ mod tests {
             candidates(None, allowed, order, by_hand(ready))
         };
         // Another hardware store is no downgrade.
-        let ready = &[Store::YubiKey, Store::Keychain][..];
+        let ready = &[Store::YubiKey, Store::KEYCHAIN][..];
         assert_eq!(auto(None, &Store::ALL, ready).unwrap(), ready);
         // The member ranked the keychain first, or left the Enclave out.
-        let keychain = &[Store::Keychain][..];
+        let keychain = &[Store::KEYCHAIN][..];
         for order in [
-            &[Store::Keychain, Store::Enclave][..],
-            &[Store::YubiKey, Store::Keychain],
+            &[Store::KEYCHAIN, Store::Enclave][..],
+            &[Store::YubiKey, Store::KEYCHAIN],
         ] {
             assert_eq!(auto(None, order, keychain).unwrap(), keychain);
         }
@@ -878,7 +878,7 @@ mod tests {
             keychain
         );
         // Asked for by name.
-        let named = candidates(Some(Store::Keychain), None, &[], by_hand(keychain));
+        let named = candidates(Some(Store::KEYCHAIN), None, &[], by_hand(keychain));
         assert_eq!(named.unwrap(), keychain);
         let err = candidates(Some(Store::Enclave), None, &[], by_hand(keychain)).unwrap_err();
         assert!(err.to_string().contains("fetch it"), "{err}");
@@ -891,12 +891,12 @@ mod tests {
                 .unwrap_err()
                 .to_string()
         };
-        let any = stop(None, &[Store::Keychain]);
+        let any = stop(None, &[Store::KEYCHAIN]);
         assert!(any.contains("plug in a YubiKey"), "{any}");
         assert!(any.contains("--store keychain"), "{any}");
         // No software store is allowed, or none works.
         for err in [
-            stop(Some(&[Store::Enclave, Store::YubiKey]), &[Store::Keychain]),
+            stop(Some(&[Store::Enclave, Store::YubiKey]), &[Store::KEYCHAIN]),
             stop(None, &[]),
         ] {
             assert!(err.contains("fetch it"), "{err}");

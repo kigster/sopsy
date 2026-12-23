@@ -62,6 +62,8 @@ fn pick_another(ui: &Ui, order: &[Store], probe: impl Fn(Store) -> Availability)
     for store in order.iter().copied() {
         let option = match (store, probe(store)) {
             (Store::Enclave, _) => continue,
+            // Such a store is used only when `--store` names it.
+            _ if !store.picked_by_auto() => continue,
             // It may still be plugged in.
             (Store::YubiKey, _) => "yubikey — keep the key on a YubiKey".to_string(),
             (_, Availability::Ready) if store.kind() == StoreKind::Software => format!(
@@ -147,7 +149,9 @@ mod tests {
         assert!(err.contains("sopsy deps"), "{err}");
         let picked = |down| after_a_no(&pick(down), &Store::ALL).unwrap();
         assert_eq!(picked(1), Some(Store::YubiKey));
-        assert_eq!(picked(2), Some(Store::Keychain));
+        assert_eq!(picked(2), Some(Store::KEYCHAIN));
+        // 1Password is only for `--store`: the menu ends before it.
+        assert!(after_a_no(&pick(3), &Store::ALL).is_err());
         // Nothing else is allowed: no menu.
         let none = Ui::scripted(vec![]);
         assert!(after_a_no(&none, &[Store::Enclave]).is_err());
@@ -187,8 +191,8 @@ mod tests {
             );
         };
         // The user ranked the keychain first, or left the Enclave out.
-        asks(&[Store::Keychain, Store::Enclave], missing());
-        asks(&[Store::YubiKey, Store::Keychain], missing());
+        asks(&[Store::KEYCHAIN, Store::Enclave], missing());
+        asks(&[Store::YubiKey, Store::KEYCHAIN], missing());
         asks(&Store::ALL, Availability::Ready);
         let absent = Availability::Unavailable {
             reason: "none".into(),
