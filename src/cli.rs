@@ -16,9 +16,11 @@ use crate::age::KeyType;
 use crate::hardware::yubikey::{PinPolicy, TouchPolicy};
 use crate::sops::FileType;
 
+mod keys_args;
 mod store_choice;
 mod write_args;
 
+pub use keys_args::{KeysCommand, KeysRestoreArgs};
 pub use store_choice::{StoreChoice, StoreChoiceParser};
 pub use write_args::{DESTINATION_GROUP, WriteArgs};
 
@@ -50,7 +52,8 @@ pub struct Cli {
 pub struct GlobalArgs {
     /// Never prompt: a question that needs an answer fails instead. On by
     /// default when stdout is not a TTY. As `--yes`/`-y` it also lets
-    /// `encrypt`/`decrypt` replace an existing output file, and lets
+    /// `encrypt`/`decrypt` replace an existing output file and
+    /// `keys restore` change your keys file, lets
     /// `recipient remove`/`rotate` and `rotate-data-key` re-key only the
     /// `encrypted_globs` matches when the `.sops.yaml` rules cannot be
     /// followed, and upgrades a sops, age or age-plugin-yubikey that is too old
@@ -167,6 +170,10 @@ pub enum Command {
     /// recipients. Run it after removing someone who may have kept a copy of
     /// the old data key.
     RotateDataKey(RotateDataKeyArgs),
+
+    /// Look after your keys file, which lists your own age identities.
+    #[command(subcommand)]
+    Keys(KeysCommand),
 
     /// Run `age-plugin-yubikey` with the given arguments, passed through
     /// unchanged: `sopsy yubikey --list`, `sopsy yubikey --identity`.

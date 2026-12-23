@@ -668,7 +668,7 @@ fn updatekeys_file(file: &Path) -> Result<()> {
 
 /// Truncate `text` to at most `max` characters for display, appending an
 /// ellipsis when something was cut.
-fn truncate(text: &str, max: usize) -> String {
+pub(crate) fn truncate(text: &str, max: usize) -> String {
     if text.chars().count() > max {
         let head: String = text.chars().take(max).collect();
         format!("{head}…")

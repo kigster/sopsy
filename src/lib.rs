@@ -162,6 +162,7 @@ fn dispatch(ui: &Ui, command: Command) -> Result<()> {
         Command::Set(args) => commands::env::set(ui, &args),
         Command::Unset(args) => commands::env::unset(ui, &args),
         Command::RotateDataKey(args) => commands::env::rotate_data_key(ui, &args),
+        Command::Keys(cmd) => commands::keys_file::run(ui, &cmd),
         Command::Yubikey(args) => crate::hardware::yubikey::passthrough(&args.args),
         Command::Enclave(args) => crate::hardware::enclave::passthrough(&args.args),
     }

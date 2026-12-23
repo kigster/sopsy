@@ -33,6 +33,7 @@ pub(crate) fn used_by(command: &Command) -> bool {
         Command::Completion(_)
             | Command::Deps(_)
             | Command::Enclave(_)
+            | Command::Keys(_)
             | Command::ListSupportedTypes
             | Command::Yubikey(_)
     )
