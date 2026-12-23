@@ -230,7 +230,7 @@ impl Machine {
     }
 
     fn command(&self, arguments: &[&str]) -> Command {
-        let mut command = Command::cargo_bin("sopsy").unwrap();
+        let mut command = support::sopsy();
         let root = self.dir.path().display();
         command
             .current_dir(self.path("repo"))

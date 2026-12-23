@@ -1,5 +1,6 @@
 //! A home directory that belongs to the tests, so that no test reads or writes
-//! the developer's own keys, whatever it forgets to override.
+//! the developer's own keys, whatever it forgets to override. Nor can one reach
+//! the developer's own package managers.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -63,6 +64,14 @@ fn has_ended(_process: i32) -> bool {
     false
 }
 
+/// The overrides that name the package managers sopsy upgrades tools with.
+pub const INSTALLER_VARIABLES: [&str; 2] = ["SOPSY_BREW_BIN", "SOPSY_CARGO_BIN"];
+
+/// A stand-in for both that refuses and says so.
+pub fn refusing_installer() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/refuse-installer.sh")
+}
+
 /// The variables that move every per-user file into [`path`].
 pub fn variables() -> [(&'static str, PathBuf); 2] {
     let home = path();
@@ -70,7 +79,8 @@ pub fn variables() -> [(&'static str, PathBuf); 2] {
 }
 
 /// The compiled `sopsy` with a home of its own and none of the developer's key
-/// settings. Every test starts sopsy through this.
+/// settings, and no `brew` or `cargo`: a test that needs one sets a fake. Every
+/// test starts sopsy through this.
 ///
 /// It leaves `SOPSY_KEYS_FILE` unset rather than pointing it into that home:
 /// it would win over the `SOPS_AGE_KEY_FILE` many tests set, and without it the
@@ -80,6 +90,9 @@ pub fn sopsy() -> Command {
     command.envs(variables());
     for name in KEY_VARIABLES {
         command.env_remove(name);
+    }
+    for name in INSTALLER_VARIABLES {
+        command.env(name, refusing_installer());
     }
     command
 }

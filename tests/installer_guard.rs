@@ -14,6 +14,7 @@ use std::path::Path;
 use assert_cmd::Command;
 use assert_fs::TempDir;
 use predicates::prelude::*;
+use support::private_home::{INSTALLER_VARIABLES, refusing_installer};
 
 /// A machine whose sops is Homebrew's and whose YubiKey plugin is Cargo's, both
 /// too old. `brew` and `cargo` on `PATH` log to `calls.log`.
@@ -48,7 +49,7 @@ fn machine_with_old_tools() -> TempDir {
 
 /// `sopsy --yes` on that machine, with no installer override at all.
 fn sopsy_without_fakes(root: &Path) -> Command {
-    let mut command = Command::cargo_bin("sopsy").unwrap();
+    let mut command = support::sopsy();
     command
         .current_dir(root)
         .env(
@@ -84,20 +85,33 @@ fn sopsy_without_fakes_never_reaches_an_installer_on_path() {
     }
 }
 
+/// Every test starts sopsy through this helper (see `tests/private_home.rs`), so
+/// the guard also holds when a test binary is run without Cargo.
+#[test]
+fn a_spawned_sopsy_gets_the_refusal_for_both_installers() {
+    let command = support::sopsy();
+    for name in INSTALLER_VARIABLES {
+        let (_, value) = command
+            .get_envs()
+            .find(|(known, _)| *known == name)
+            .unwrap_or_else(|| panic!("{name} is inherited"));
+        assert_eq!(value, Some(refusing_installer().as_os_str()), "{name}");
+    }
+}
+
 /// Under `cargo test`, whatever the profile, both overrides name a stand-in that
 /// refuses loudly.
 #[test]
 fn cargo_test_points_both_installers_at_the_refusal() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let refusal = root.join("tests/support/refuse-installer.sh");
-    Command::new(&refusal)
+    Command::new(refusing_installer())
         .args(["install", "something"])
         .assert()
         .code(97)
         .stderr(predicate::str::contains("REFUSED"));
 
     let config = std::fs::read_to_string(root.join(".cargo/config.toml")).unwrap();
-    for name in ["SOPSY_BREW_BIN", "SOPSY_CARGO_BIN"] {
+    for name in INSTALLER_VARIABLES {
         assert!(
             config.contains(&format!(
                 "{name} = {{ value = \"tests/support/refuse-installer.sh\", relative = true }}"

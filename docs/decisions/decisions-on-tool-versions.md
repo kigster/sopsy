@@ -69,7 +69,7 @@ sops on this machine would fail half way, so these stop first, and name the miss
 ## Tests never reach a real installer
 
 - Debug and test builds run only the `brew` or `cargo` that `SOPSY_BREW_BIN` or `SOPSY_CARGO_BIN` names, never one from `PATH` (`src/installer_guard.rs`).
-- Under `cargo test` and `cargo run`, `.cargo/config.toml` points both at `tests/support/refuse-installer.sh`, which fails loudly.
+- `support::sopsy()`, which starts sopsy in every integration test, points both at `tests/support/refuse-installer.sh`, which fails loudly. So does `.cargo/config.toml`, for the unit tests and `cargo run`.
 - `tests/installer_guard.rs` proves that a run with no fakes reaches neither.
 
 ```mermaid
