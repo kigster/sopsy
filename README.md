@@ -315,6 +315,7 @@ The CLI is `clap`-based, so `sopsy --help` and `sopsy <command> --help` are alwa
 | [`sopsy dotenv decrypt` / `run`](docs/commands.md#sopsy-dotenv) | Print safe `export` lines for direnv, or run a `/bin/sh` command line with the secrets. |
 | [`sopsy set` / `unset`](docs/commands.md#sopsy-set--sopsy-unset) | Change or remove one value without an editor. |
 | [`sopsy rotate-data-key`](docs/commands.md#sopsy-rotate-data-key) | Re-encrypt files under a new data key, for the same recipients. |
+| [`sopsy keys restore`](docs/commands.md#sopsy-keys) | Restore your keys file from one of the backups sopsy makes of it. |
 | [`sopsy yubikey` / `enclave`](docs/commands.md#sopsy-yubikey--sopsy-enclave) | Pass arguments straight to `age-plugin-yubikey` or `age-plugin-se`. |
 | [`sopsy deps`](docs/commands.md#sopsy-deps) | Install the external tools with Homebrew or Cargo; `--upgrade` brings them all to their latest release. |
 | [`sopsy completion`](docs/commands.md#sopsy-completion) | Print a shell completion script. |

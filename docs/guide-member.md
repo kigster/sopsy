@@ -194,6 +194,7 @@ flowchart TD
 | `sops` / `age-plugin-se` not found on PATH | `brew install sops age age-plugin-se`, then re-open your shell.             |
 | `edit` fails: *no matching creation rules* | The file name doesn't match a `.sops.yaml` `path_regex`. Rename or ask.     |
 | `edit` fails to decrypt (no key)           | Your key isn't in `.sops.yaml` yet — run `sopsy join` and get approved.     |
+| *keys.txt is damaged (line 5)*             | A line of your keys file is malformed. sopsy goes on with the others. `sopsy doctor` says what is wrong; `sopsy keys restore` lists the [backups](key-stores.md#backups-of-your-keys-file) to repair it from. |
 | Touch ID never prompts / decrypt hangs     | Enclave/Touch ID not enrolled. Check `sopsy doctor` **System** group.       |
 | `not inside a git repository`              | Run commands from within the cloned repo (or `git init`).                   |
 | `.sopsy.yml not found — run sopsy init`    | The repo wasn't bootstrapped with sopsy; the owner should run `sopsy init`. |

@@ -14,7 +14,7 @@ These apply to **every** subcommand (they are global and may appear before or af
 
 | Flag                               | Description                                                                                                                                                                                            |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `-y`, `--yes`, `--non-interactive` | Never prompt: a question that needs an answer fails with a clear error instead. Prompting is also off when stdout is not a TTY, but only the flag itself grants the consents below. For `encrypt`/`decrypt` it also allows replacing an existing output file. Passed explicitly (or with `SOPSY_ASSUME_YES=1`), it also lets sopsy upgrade a `sops`, `age` or `age-plugin-yubikey` that is too old for the key at hand, with Homebrew or Cargo, without asking; a piped run without it never upgrades. `SOPSY_ASSUME_YES` counts as a yes whenever it is set, `SOPSY_ASSUME_YES=0` included. It never approves a key or confirms a portable key is stored; automation sets `SOPSY_ASSUME_YES=1` for those. |
+| `-y`, `--yes`, `--non-interactive` | Never prompt: a question that needs an answer fails with a clear error instead. Prompting is also off when stdout is not a TTY, but only the flag itself grants the consents below. For `encrypt`/`decrypt` it also allows replacing an existing output file, and for `keys restore` changing your keys file. Passed explicitly (or with `SOPSY_ASSUME_YES=1`), it also lets sopsy upgrade a `sops`, `age` or `age-plugin-yubikey` that is too old for the key at hand, with Homebrew or Cargo, without asking; a piped run without it never upgrades. `SOPSY_ASSUME_YES` counts as a yes whenever it is set, `SOPSY_ASSUME_YES=0` included. It never approves a key or confirms a portable key is stored; automation sets `SOPSY_ASSUME_YES=1` for those. |
 | `--no-color`                       | Disable colored output. Also honored via the `NO_COLOR` environment variable.                                                                                                                          |
 | `-v`, `--verbose`                  | Increase verbosity (show debug detail such as the resolved editor and file type).                                                                                                                      |
 | `-g`, `--git`                      | After a command changes files, `git add` exactly those files and print ready-to-paste `git commit` / `git push` / `gh pr create` instructions. A no-op for commands that don't modify committed files. |
@@ -103,10 +103,11 @@ sopsy init -y -n ci-bot --allow-stores any \
 
 Print a colorful, grouped health report and **always exit 0** - it is purely informational and safe to paste into a bug report. Takes no flags. Unlike the startup check, it never upgrades sops; it only reports.
 
-It reports five groups:
+It reports six groups:
 
 - **System** - macOS version, Apple Silicon, Secure Enclave, Touch ID (macOS only; a neutral "n/a" line elsewhere).
 - **Key stores** - which stores this machine can use (Secure Enclave, YubiKey, keychain), the `auto` order, and the store `auto` would pick. It warns about a [plaintext private key](key-stores.md#moving-off-the-file-store) in the keys file sopsy uses, by path and line.
+- **Keys file** - malformed lines (with the reason), keys listed twice, permissions that let other users in, and the number and age of the [backups](key-stores.md#backups-of-your-keys-file). It never prints an identity.
 - **Tools** - where `sops`, `age`, and `git` resolve on `PATH`, and whether sops reads post-quantum keys (3.12.0 or newer; ✗ with the upgrade command otherwise).
 - **Repository** - git presence, `.sops.yaml` (and whether it lists post-quantum recipients your sops cannot read), `.sopsy.yml` presence and parsing (and whether it still names the removed `file` store), and the `.sopsy.sha` integrity checksum. A missing or stale checksum is **repaired** here - the doctor's one write - so after a legitimate manual edit of `.sopsy.yml`, run `sopsy doctor` and commit both files.
 - **Recipients** - a loud reminder if no break-glass recipient is configured.
@@ -569,6 +570,26 @@ sopsy rotate-data-key
 sopsy rotate-data-key .env.encrypted
 ```
 
+## `sopsy keys`
+
+Look after your keys file, the per-user `keys.txt` that lists your own age identities.
+
+### `keys restore`
+
+```bash
+sopsy keys restore [BACKUP] [--replace-existing] [-n]
+```
+
+Restore the keys file from one of the [backups](key-stores.md#backups-of-your-keys-file) sopsy saves before each change. Without `BACKUP` it lists them, newest first, with the names of the keys in each.
+
+It shows by name and public key what it would add, keep and remove, and which malformed lines it would fix. Then it asks. It saves the current file first, so a restore can be undone with another one.
+
+| Flag | Description |
+| --- | --- |
+| `--replace-existing` | Make the file match the backup: keys that only the current file has are removed. Without it they are kept. Refused when the file holds a plaintext private key, which no backup has. |
+| `-n`, `--dry-run` | Show what would change, and change nothing. |
+| `-y`, `--yes` | Do not ask. |
+
 ## `sopsy yubikey` / `sopsy enclave`
 
 Run `age-plugin-yubikey` or `age-plugin-se` with your arguments, passed through unchanged, so you never need the plugin's own name. `--help` shows the plugin's help.
@@ -648,7 +669,7 @@ eval "$(sopsy completion zsh)"
 | `SOPSY_KEYS_FILE`                  | Override where sopsy stores/reads the age identity (default: the per-user `sops` keys file). Wins over `SOPS_AGE_KEY_FILE`.           |
 | `SOPS_AGE_KEY_FILE`                | Standard `sops` var for the age identity file; unless `SOPSY_KEYS_FILE` is set, sopsy honors it and stores there.                     |
 | `SOPS_AGE_KEY`                     | Standard `sops` var holding a literal age identity - how CI decrypts (see [`recipient ci`](#recipient-ci)). sopsy never overrides it. |
-| `SOPSY_CONFIG_DIR`                 | The directory for sopsy's own files, such as the list of projects (default: `$XDG_CONFIG_HOME/sopsy`, else `~/.config/sopsy`). It does not move the age identity file; `SOPSY_KEYS_FILE` does. |
+| `SOPSY_CONFIG_DIR`                 | The directory for sopsy's own files, such as the list of projects and the backups of your keys file (default: `$XDG_CONFIG_HOME/sopsy`, else `~/.config/sopsy`). It does not move the age identity file; `SOPSY_KEYS_FILE` does. |
 | `SOPSY_REMEMBER_PROJECTS`          | Set it to `0` to stop sopsy keeping [a list of the projects you use it in](how-it-works.md#the-list-of-your-projects).                 |
 | `SOPSY_SOPS_BIN`                   | Override the `sops` binary path (primarily for testing).                                                                              |
 | `SOPSY_GIT_BIN`                    | Override the `git` binary path (for testing).                                                                                         |
