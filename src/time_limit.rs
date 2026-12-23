@@ -8,6 +8,10 @@ use std::time::{Duration, Instant};
 
 /// What `command` prints, like [`Command::output`]. One that takes longer than
 /// `limit` is killed, which is a [`ErrorKind::TimedOut`] error. It gets no input.
+///
+/// Only `command` itself is killed. What it started, such as the tool behind a
+/// wrapper script, goes on: ending that too takes a process group of its own,
+/// which Ctrl-C at the terminal would no longer reach.
 pub(crate) fn output(command: &mut Command, limit: Duration) -> io::Result<Output> {
     answer(command, None, limit, None)
 }

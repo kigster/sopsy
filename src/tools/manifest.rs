@@ -16,6 +16,7 @@ use super::installer::Installer;
 use super::tool::{Version, version_of};
 use crate::brew;
 use crate::error::Result;
+use crate::file_state::FileState;
 use crate::real_home_guard;
 use crate::sops::display_version;
 use crate::ui::stderr;
@@ -139,15 +140,6 @@ struct Copy {
     file: FileState,
 }
 
-/// Enough to tell whether an executable was replaced: Homebrew keeps each version
-/// at a path of its own, and Cargo writes a new file.
-#[derive(Debug, Clone, PartialEq)]
-struct FileState {
-    resolved: PathBuf,
-    length: u64,
-    modified: Option<SystemTime>,
-}
-
 impl Watched<'_> {
     fn copy(&self) -> Option<Copy> {
         let executable = self.package.executable;
@@ -161,14 +153,9 @@ impl Watched<'_> {
                 .filter(|path| path.is_file())
                 .or_else(|| self.unlinked_copy(path.file_name()?)),
         }?;
-        let metadata = path.metadata().ok()?;
         Some(Copy {
             version: version_of(&path).ok(),
-            file: FileState {
-                resolved: path.canonicalize().ok()?,
-                length: metadata.len(),
-                modified: metadata.modified().ok(),
-            },
+            file: FileState::of(&path).ok()?,
             path,
         })
     }
@@ -255,11 +242,7 @@ mod tests {
         let copy = |version, keg: &str| Copy {
             path: "/opt/homebrew/bin/ykman".into(),
             version,
-            file: FileState {
-                resolved: keg.into(),
-                length: 1,
-                modified: None,
-            },
+            file: FileState::fake(keg),
         };
         let cases = [
             ("installed", None, Some(copy(NEW, "a")), Some("install")),

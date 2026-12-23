@@ -4,19 +4,39 @@
 //! time limit, so a tool that does not answer cannot hang sopsy: its version
 //! counts as unreadable.
 
-use std::ffi::{OsStr, OsString};
-use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::io::{ErrorKind, IsTerminal};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
 use crate::error::{Error, Result};
+use crate::file_state::FileState;
 use crate::time_limit;
+use crate::ui::stderr;
 
 /// How long a tool may take to tell its version. That takes milliseconds, but
 /// macOS checks a new executable the first time it runs.
 const ANSWER_LIMIT: Duration = Duration::from_secs(10);
+
+/// The user is told what sopsy waits for after this part of the limit: a fifth,
+/// so 2 seconds.
+const SLOW_SHARE: u32 = 5;
+
+#[cfg(not(any(test, debug_assertions)))]
+fn answer_limit() -> Duration {
+    ANSWER_LIMIT
+}
+
+/// Tests shorten the limit with `SOPSY_TOOL_ANSWER_SECONDS`, which a release
+/// build does not read.
+#[cfg(any(test, debug_assertions))]
+fn answer_limit() -> Duration {
+    std::env::var("SOPSY_TOOL_ANSWER_SECONDS")
+        .ok()
+        .and_then(|seconds| seconds.parse().ok())
+        .map_or(ANSWER_LIMIT, Duration::from_secs)
+}
 
 /// Tells sops not to ask GitHub for its latest release, which `sops --version`
 /// does otherwise. Behind a proxy that never answers, it waits for ever.
@@ -35,22 +55,61 @@ pub(crate) fn version_of(tool: &str, binary: &OsStr) -> Result<(u32, u32, u32)> 
 
 /// What `<binary> --version` prints.
 pub(crate) fn printed(tool: &str, binary: &OsStr) -> Result<String> {
-    printed_within(tool, binary, ANSWER_LIMIT)
+    printed_within(tool, binary, answer_limit())
+}
+
+/// Before a key whose type depends on the version of `tool` is made: ask one that
+/// did not answer once more, since only its first start may be slow. Returns
+/// whether it answers only now. Still no answer is an error that ends with
+/// `advice`, as a guess could make a weaker key.
+pub(crate) fn ask_again_for_key(tool: &str, binary: &OsStr, advice: &str) -> Result<bool> {
+    if !matches!(printed(tool, binary), Err(Error::NoAnswer { .. })) {
+        return Ok(false);
+    }
+    if let Some(file) = state(binary) {
+        silent().retain(|known| *known != file);
+    }
+    match printed(tool, binary) {
+        Err(silence @ Error::NoAnswer { .. }) => Err(Error::Validation(format!(
+            "{silence}, twice. No key was made; {advice}"
+        ))),
+        _ => Ok(true),
+    }
+}
+
+/// The tools that did not answer. One command asks for a version several times,
+/// and should wait only once. An upgrade puts another file there, which is asked.
+fn silent() -> MutexGuard<'static, Vec<FileState>> {
+    static SILENT: Mutex<Vec<FileState>> = Mutex::new(Vec::new());
+    SILENT.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+fn state(binary: &OsStr) -> Option<FileState> {
+    FileState::of(&which::which(binary).ok()?).ok()
+}
+
+/// Do `work`, and `tell` the user when it is not done after `patience`.
+fn telling_after<T>(patience: Duration, tell: impl FnOnce() + Send, work: impl FnOnce() -> T) -> T {
+    let (done, waiting) = mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            if waiting.recv_timeout(patience) == Err(mpsc::RecvTimeoutError::Timeout) {
+                tell();
+            }
+        });
+        let result = work();
+        drop(done);
+        result
+    })
 }
 
 fn printed_within(tool: &str, binary: &OsStr, limit: Duration) -> Result<String> {
-    /// Tools that did not answer. One command asks for a version several times,
-    /// and should wait only once.
-    static SILENT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-    let silent = || SILENT.lock().unwrap_or_else(|err| err.into_inner());
-    let no_answer = || {
-        Error::Validation(format!(
-            "`{tool} --version` did not answer within {} seconds",
-            limit.as_secs()
-        ))
+    let no_answer = || Error::NoAnswer {
+        tool: tool.to_string(),
+        seconds: limit.as_secs(),
     };
-    let file = resolved(binary);
-    if silent().contains(&file) {
+    let file = state(binary);
+    if file.as_ref().is_some_and(|file| silent().contains(file)) {
         return Err(no_answer());
     }
     let mut command = Command::new(binary);
@@ -59,9 +118,16 @@ fn printed_within(tool: &str, binary: &OsStr, limit: Duration) -> Result<String>
         .env(NO_ONLINE_CHECK.0, NO_ONLINE_CHECK.1)
         .env("LC_ALL", "C")
         .env("LANG", "C");
-    let output = match time_limit::output(&mut command, limit) {
+    let explain = || {
+        if std::io::stderr().is_terminal() {
+            stderr::info(format!("waiting for `{tool} --version`…"));
+        }
+    };
+    let output = match telling_after(limit / SLOW_SHARE, explain, || {
+        time_limit::output(&mut command, limit)
+    }) {
         Err(err) if err.kind() == ErrorKind::TimedOut => {
-            silent().push(file);
+            silent().extend(file);
             return Err(no_answer());
         }
         output => output?,
@@ -74,13 +140,6 @@ fn printed_within(tool: &str, binary: &OsStr, limit: Duration) -> Result<String>
         });
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// The executable itself, whatever name or link leads to it. An upgrade puts
-/// another one there.
-fn resolved(binary: &OsStr) -> PathBuf {
-    let path = which::which(binary).unwrap_or_else(|_| OsString::from(binary).into());
-    path.canonicalize().unwrap_or(path)
 }
 
 /// `sops 3.13.2 (latest)` → `(3, 13, 2)`: the first word that starts with a
@@ -162,9 +221,21 @@ mod tests {
             let err = printed_within("tool", tool.as_os_str(), Duration::from_secs(1)).unwrap_err();
             assert_eq!(
                 err.to_string(),
-                "validation failed: `tool --version` did not answer within 1 seconds"
+                "`tool --version` did not answer within 1 seconds"
             );
         }
         assert_eq!(std::fs::read_to_string(log).unwrap(), "run\n");
+    }
+
+    #[test]
+    fn only_slow_work_is_explained() {
+        let told = std::sync::atomic::AtomicBool::new(false);
+        let tell = || told.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(telling_after(Duration::from_secs(60), tell, || 1), 1);
+        assert!(!told.load(std::sync::atomic::Ordering::SeqCst));
+        telling_after(Duration::from_millis(1), tell, || {
+            std::thread::sleep(Duration::from_millis(300));
+        });
+        assert!(told.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

@@ -229,9 +229,9 @@ fn portable_key_ceremony(
         PortableKeyType::Wanted(wanted) => portable_key_type(ui, wanted)?,
         PortableKeyType::Settled(settled) => settled,
     };
+    let sops_reads_post_quantum = crate::sops::reads_new_key(key_type)?;
     let spinner = ui.spinner(format!("Generating a portable age key pair for {label}…"));
-    let keypair =
-        age::generate_keypair_for(key_type, crate::sops::installed_supports_post_quantum());
+    let keypair = age::generate_keypair_for(key_type, sops_reads_post_quantum);
     spinner.finish_and_clear();
     let keypair = keypair?;
 

@@ -16,7 +16,8 @@
 //! needs a plugin that knows it. Files answer both questions first, so a
 //! repository without such keys costs no process.
 //!
-//! A tool whose version cannot be read gets a warning. Everything goes to
+//! A tool whose version cannot be read gets a warning. A sops that did not answer
+//! in time is asked again before a key is made. Everything goes to
 //! stderr, so a command whose stdout is data stays clean. A missing sops is not
 //! reported here: the command that needs it does. The check costs one `sops
 //! --version` (about 10 ms, no network) when sops is current.
@@ -25,7 +26,7 @@ use std::path::Path;
 
 use crate::cli::{Command, RecipientCommand, SecretsCommand};
 use crate::commands::recipient::current_repo_root;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::sops;
 use crate::tools::{self, AGE_TAG_HELPERS, Outcome, Requirement, SOPS_POST_QUANTUM};
 use crate::ui::{Ui, stderr};
@@ -112,10 +113,13 @@ fn rekeys(command: &RecipientCommand) -> bool {
 }
 
 /// Upgrade an outdated sops, or explain what still works.
-fn check_sops(ui: &Ui) -> Result<()> {
+pub(crate) fn check_sops(ui: &Ui) -> Result<()> {
     match tools::ensure(ui, &SOPS_POST_QUANTUM)? {
         Outcome::Met => {}
         Outcome::Unmet(problem) => warn_about_fallback(&problem),
+        Outcome::Unknown(problem) if matches!(sops::version(), Err(Error::NoAnswer { .. })) => {
+            stderr::warn(format!("{problem}; sopsy asks again before it makes a key"));
+        }
         Outcome::Unknown(problem) => stderr::warn(format!(
             "{problem}; new keys are classic X25519, not post-quantum, until it reports one"
         )),
