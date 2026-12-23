@@ -291,3 +291,29 @@ fn the_line_stands_out_only_on_a_terminal_with_color() {
         assert!(output.contains("Your YubiKey needs your PIN"), "{output:?}");
     }
 }
+
+#[test]
+fn approve_says_how_each_member_unlocks_the_secrets() {
+    let machine = Machine::new("once", "cached");
+    let member = |name: &str, key: &str, store: &str| {
+        format!("  - name: {name}\n    public_key: {key}\n    state: pending\n{store}")
+    };
+    machine.write(
+        ".sopsy.yml",
+        &format!(
+            "recipients:\n  - name: ada\n    public_key: {MINE}\n    store: yubikey\n{}{}{}",
+            member("grace", "age1yubikey1qgrace", "    store: yubikey\n"),
+            member("alan", MAC, "    store: enclave\n"),
+            member("bob", OTHERS, ""),
+        ),
+    );
+    machine
+        .sopsy(&["approve", "grace", "alan", "bob"])
+        .env("SOPSY_ASSUME_YES", "1")
+        .assert()
+        .success()
+        .stdout(contains("grace: their YubiKey unlocks it"))
+        .stdout(contains("alan: Touch ID unlocks it"))
+        .stdout(contains("bob: ").not())
+        .stderr(contains(NOTICE));
+}
