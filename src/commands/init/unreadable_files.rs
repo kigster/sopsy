@@ -33,6 +33,7 @@ pub(super) fn report(ui: &Ui, root: &Path, public_key: Option<&str>) -> Result<(
     if files.len() > MOST_NAMED {
         ui.warn(format!("  … and {} more", files.len() - MOST_NAMED));
     }
+    ui.warn("Files without `.encrypted` in the name are not checked.");
     ui.warn(format!(
         "If sopsy was set up here before, stop, restore {CONFIG_FILE_NAME}, .sopsy.sha and \
          .sops.yaml from git, and run `sopsy join` to ask for access."
@@ -74,7 +75,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_long_list_is_cut_and_every_file_counts() {
+    fn links_and_files_for_the_key_do_not_count() {
         let directory = assert_fs::TempDir::new().unwrap();
         let root = directory.path();
         let made = std::process::Command::new("git")
@@ -82,14 +83,13 @@ mod tests {
             .arg(root)
             .status();
         assert!(made.unwrap().success());
-        for number in 0..=MOST_NAMED {
+        for number in 0..3 {
             let contents = format!("A=ENC[x]\nage1key{number}\n");
             std::fs::write(root.join(format!("{number}.encrypted")), contents).unwrap();
         }
         std::os::unix::fs::symlink("0.encrypted", root.join("link.encrypted")).unwrap();
         let count = |key| encrypted_for_others(root, key).unwrap().len();
-        assert_eq!(count(None), MOST_NAMED + 1);
-        assert_eq!(count(Some("age1key7")), MOST_NAMED);
-        report(&Ui::scripted(vec![]), root, None).unwrap();
+        assert_eq!(count(None), 3);
+        assert_eq!(count(Some("age1key2")), 2);
     }
 }

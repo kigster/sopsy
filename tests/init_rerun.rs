@@ -571,6 +571,63 @@ fn a_first_init_lists_the_encrypted_files_it_cannot_open() {
         "{printed}"
     );
     assert!(printed.contains("from git"), "{printed}");
+    assert!(
+        printed.contains("Files without `.encrypted` in the name are not checked"),
+        "{printed}"
+    );
+}
+
+/// Anyone can have named the files, and there may be thousands.
+#[test]
+fn a_first_init_prints_a_short_list_of_harmless_names() {
+    let sandbox = Sandbox::new();
+    let encrypted = |name: &str| {
+        std::fs::write(sandbox.path().join(name), "A=ENC[x]\n").unwrap();
+    };
+    let list = || {
+        let output = sandbox
+            .sopsy()
+            .env("SOPSY_SOPS_BIN", "/nonexistent/sops")
+            .args(INIT)
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    // git sorts these before the numbered ones.
+    encrypted("!clear\u{1b}[2J.encrypted");
+    encrypted("!line\nbreak.encrypted");
+    encrypted("!turn\u{202e}txt.encrypted");
+    for number in 0..17 {
+        encrypted(&format!("{number:02}.encrypted"));
+    }
+    let names = |printed: &str| {
+        let names = printed.lines().filter_map(|line| line.split_once("  - "));
+        names.map(|(_, name)| name.to_string()).collect::<Vec<_>>()
+    };
+
+    // Twenty files are all named, and nothing is counted.
+    let printed = list();
+    let named = names(&printed);
+    assert_eq!(named.len(), 20, "{printed:?}");
+    assert_eq!(
+        named[..4],
+        [
+            r"!clear\u{1b}[2J.encrypted",
+            r"!line\nbreak.encrypted",
+            r"!turn\u{202e}txt.encrypted",
+            "00.encrypted",
+        ]
+    );
+    for raw in ['\u{1b}', '\u{202e}'] {
+        assert!(!printed.contains(raw), "{printed:?}");
+    }
+    assert!(!printed.contains("more"), "{printed:?}");
+
+    encrypted("17.encrypted");
+    encrypted("18.encrypted");
+    let printed = list();
+    assert_eq!(names(&printed), named);
+    assert!(printed.contains("  … and 2 more\n"), "{printed:?}");
 }
 
 /// The former admin's key opens every file, so there is nothing to warn about.

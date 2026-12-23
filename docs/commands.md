@@ -111,7 +111,9 @@ Once `.sopsy.yml` has an active member, `init` keeps everything and only puts ba
 
 `--overwrite` starts over instead. It first lists the members and settings that are lost, by name, and asks. Without a terminal it needs `-y`. Other encrypted files are not re-keyed: the people who can read them now still can, and nobody else. If `.sopsy.yml` cannot be read, sopsy cannot tell whether its `encrypted_globs` select more files, and says so. It keeps a copy of that file beside it as `.sopsy.yml.<date>.<time>.bak`, unless your `.gitignore` lets git track `*.bak` files.
 
-Without a `.sopsy.yml`, `init` sets the repository up from the start. If there are already encrypted files your key cannot read, it lists them before it asks anything about the setup. Restore the three config files from git and run `sopsy join` instead, if sopsy was set up there before.
+Without a `.sopsy.yml`, `init` sets the repository up from the start. If the repository already has files that are encrypted, but not for your key, it lists them before it asks anything about the setup. If sopsy was set up there before, restore `.sopsy.yml`, `.sopsy.sha` and `.sops.yaml` from git and run `sopsy join` instead.
+
+That list holds only files with `.encrypted` in the name that git does not ignore and you may read. An encrypted `config/prod.yaml` or `secrets/app.enc` is not mentioned, so no list does not mean that there are no encrypted files.
 
 ## `sopsy doctor`
 
