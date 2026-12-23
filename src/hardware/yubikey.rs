@@ -275,14 +275,51 @@ pub fn makes_tag_recipients() -> Result<bool> {
     Ok(version()? >= TAG_RECIPIENTS_SINCE)
 }
 
-/// Whether `args` already name a key type: `--type tag`, `--type=tag`, or the
-/// short `-t` (alone or in a cluster of short flags).
-fn names_key_type(args: &[String]) -> bool {
-    args.iter().any(|arg| {
-        arg == "--type"
-            || arg.starts_with("--type=")
-            || (arg.starts_with('-') && !arg.starts_with("--") && arg.contains('t'))
+/// The key type `args` name for the plugin: `--type tag`, `--type=tag`, or the
+/// short `-t` (alone or ending a cluster of short flags). Empty when the flag
+/// comes without a value, which the plugin rejects.
+fn forwarded_key_type(args: &[String]) -> Option<&str> {
+    args.iter().enumerate().find_map(|(at, arg)| {
+        let attached = match arg.strip_prefix("--") {
+            Some("type") => "",
+            Some(long) => return long.strip_prefix("type="),
+            None => arg.strip_prefix('-')?.split_once('t')?.1,
+        };
+        Some(match attached {
+            "" => args.get(at + 1).map_or("", String::as_str),
+            value => value,
+        })
     })
+}
+
+/// Refuse a forwarded `--type` that contradicts `--pq` or `--no-pq`. Without
+/// either flag, a forwarded type simply wins.
+pub fn check_forwarded_key_type(key_type: KeyType, extra_args: &[String]) -> Result<()> {
+    let contradicted = match (key_type, forwarded_key_type(extra_args)) {
+        (KeyType::PostQuantum, Some("tag")) => "--pq",
+        (KeyType::Classic, Some("tagpq")) => "--no-pq",
+        _ => return Ok(()),
+    };
+    Err(Error::Validation(format!(
+        "{contradicted} contradicts the `--type` passed to {PLUGIN_BIN} after `--`; drop one"
+    )))
+}
+
+/// Whether a new key made with these arguments is post-quantum.
+pub fn makes_post_quantum_key(key_type: KeyType, extra_args: &[String]) -> Result<bool> {
+    match forwarded_key_type(extra_args) {
+        Some(forwarded) => Ok(forwarded == "tagpq"),
+        None => Ok(key_type != KeyType::Classic && makes_tag_recipients()?),
+    }
+}
+
+/// Where the plugin sopsy runs is, for messages.
+pub fn plugin_path() -> String {
+    let bin = plugin_bin();
+    which::which(&bin)
+        .unwrap_or_else(|_| bin.into())
+        .display()
+        .to_string()
 }
 
 /// Environment variable naming a command whose stdout lists USB devices,
@@ -463,7 +500,7 @@ pub fn list(all: bool) -> Result<Vec<SlotIdentity>> {
 /// depends on the plugin's default. A `--type` in `extra_args` replaces it.
 pub fn generate(options: &GenerateOptions, extra_args: &[String]) -> Result<GeneratedIdentity> {
     let mut args = options.to_args()?;
-    if !names_key_type(extra_args) && makes_tag_recipients()? {
+    if forwarded_key_type(extra_args).is_none() && makes_tag_recipients()? {
         args.push(options.type_arg().to_string());
     }
     args.extend(extra_args.iter().cloned());
@@ -472,7 +509,8 @@ pub fn generate(options: &GenerateOptions, extra_args: &[String]) -> Result<Gene
 }
 
 /// Re-derive the identity stub for an existing key (`--identity`), without
-/// consuming a new slot.
+/// consuming a new slot. Refuses a post-quantum key whose seed the plugin says
+/// is gone: it can be encrypted to, but never decrypts.
 pub fn identity_for(serial: u32, slot: u8) -> Result<GeneratedIdentity> {
     let args = vec![
         "--identity".to_string(),
@@ -480,6 +518,13 @@ pub fn identity_for(serial: u32, slot: u8) -> Result<GeneratedIdentity> {
         format!("--slot={}", validate_slot(slot)?),
     ];
     let output = run(&args)?;
+    // `warn-hybrid-seed-missing` in the plugin, which still exits 0.
+    if String::from_utf8_lossy(&output.stderr).contains("holds a hybrid identity") {
+        return Err(Error::Validation(format!(
+            "the post-quantum key in YubiKey slot {slot} has lost its ML-KEM seed, so it cannot \
+             decrypt anything; pick another slot, or pass --always-new-slot for a new key"
+        )));
+    }
     single_identity(&String::from_utf8_lossy(&output.stdout))
 }
 
@@ -955,20 +1000,42 @@ age1tag1qsecond
 
     #[test]
     fn a_forwarded_key_type_is_recognised_in_every_spelling() {
-        let names = |args: &[&str]| {
-            names_key_type(&args.iter().map(ToString::to_string).collect::<Vec<_>>())
-        };
+        let owned = |args: &[&str]| args.iter().map(ToString::to_string).collect::<Vec<_>>();
         for given in [
-            &["--type", "tag"][..],
-            &["--type=tagpq"],
+            &["--force", "--type", "tag"][..],
+            &["--type=tag"],
             &["-t", "tag"],
             &["-ttag"],
             &["-ft", "tag"],
         ] {
-            assert!(names(given), "{given:?}");
+            assert_eq!(forwarded_key_type(&owned(given)), Some("tag"), "{given:?}");
         }
-        assert!(!names(&["--force", "--touch-policy=never", "-f", "tag"]));
-        assert!(!names(&[]));
+        assert_eq!(forwarded_key_type(&owned(&["--type"])), Some(""));
+        for other in [&["--force", "--touch-policy=never", "-f", "tag"][..], &[]] {
+            assert_eq!(forwarded_key_type(&owned(other)), None);
+        }
+
+        let check = |key_type, arg: &str| check_forwarded_key_type(key_type, &owned(&[arg]));
+        assert!(check(KeyType::PostQuantum, "--type=tag").is_err());
+        assert!(check(KeyType::Classic, "--type=tagpq").is_err());
+        assert!(check(KeyType::PostQuantum, "--type=tagpq").is_ok());
+        assert!(check(KeyType::PreferPostQuantum, "--type=tag").is_ok());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn a_post_quantum_key_without_its_seed_is_refused() {
+        // `warn-hybrid-seed-missing` in 0.6.0's age_plugin_yubikey.ftl.
+        let _plugin = FakePlugin::running(
+            "echo 'Warning: Slot 3 holds a hybrid identity, but its ML-KEM private key is' >&2\n\
+             printf '%s\\n' '#       Serial: 1, Slot: 3' '#    Recipient: age1tagpq1qx' \
+             'AGE-PLUGIN-YUBIKEY-1QX'",
+        );
+        let err = identity_for(1, 3).unwrap_err();
+        assert!(
+            err.to_string().contains("slot 3 has lost its ML-KEM seed"),
+            "{err}"
+        );
     }
 
     #[test]

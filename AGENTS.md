@@ -93,7 +93,7 @@ flowchart LR
 
 See `docs/guide-owner.md` and `docs/guide-member.md`. The secrets workflow sopsy automates:
 
-- **Keys.** Each member holds a private age key. On macOS it lives in the Secure Enclave and never leaves the laptop. Only **public** keys are committed.
+- **Keys.** Each member holds a private age key. On macOS it lives in the Secure Enclave and never leaves the laptop. (Of an `age1tagpq1…` YubiKey key only the P-256 half never leaves; the ML-KEM seed can be read off the device.) Only **public** keys are committed.
 - **`.sops.yaml`.** Its `creation_rules` map a `path_regex` (e.g. `\.encrypted$`) to the list of recipient `age` public keys.
 - **`.sopsy.yml`** is sopsy's own metadata:
   - each member's `name` (full or first name) and `username` (`$USER`)

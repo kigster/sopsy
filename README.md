@@ -69,10 +69,6 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 > <details>
 > <summary><h4>Breaking changes between 2.0.0 → 2.3.0</h4></summary>
 >
-> **Breaking changes between 2.3.0 → the next release**
->
-> - **`recipient add` and `join -p` with an `age1tag1…` key may need `--store`.** Both hardware stores make such keys, so sopsy no longer assumes a YubiKey. Where the repository allows only one of `enclave` and `yubikey`, pass `--store yubikey` (or `enclave`). Entries already in `.sopsy.yml` keep working.
->
 > **Breaking changes between 2.2.0 → 2.3.0**
 >
 > - **New software and portable keys are post-quantum by default.** With sops 3.12.0+ and age 1.3.0+, sopsy asks `age-keygen` for hybrid ML-KEM-768 + X25519 keys: an `age1pq1…` recipient of about 2,000 characters and an `AGE-SECRET-KEY-PQ-1…` secret. This covers the `keychain` and `file` stores and the break-glass and CI keys. Every member then needs sops 3.12.0 or newer to encrypt, edit or re-key. Pass `--no-pq` for a classic key. Existing classic keys and repositories keep working unchanged. See [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
@@ -134,7 +130,7 @@ Each member's private key lives in one of four **key stores**, strongest first. 
 | `keychain` | The macOS Keychain or the Linux Secret Service       | Your login session              | [Keychain keys](docs/key-stores.md#keychain-keys)                      |
 | `file`     | A plaintext `keys.txt` (mode `0600`)                 | Nothing: anyone who can read it | [Plaintext key file](docs/key-stores.md#plaintext-key-file)            |
 
-The hardware stores never let the private key out (a post-quantum YubiKey key has a second half that can be read: see [its key types](docs/key-stores.md#which-yubikey-key-types-sopsy-makes)). The two software stores are for machines with neither, and sopsy warns when it uses them.
+The hardware stores never let the private key out, with one exception: an `age1tagpq1…` YubiKey key has a P-256 half that never leaves, but the seed of its post-quantum half can be read off the YubiKey, with the PIN, or without one if the PIN policy is `never` ([details](docs/key-stores.md#which-yubikey-key-types-sopsy-makes)). The two software stores are for machines with neither, and sopsy warns when it uses them.
 
 Software and portable keys (`keychain`, `file`, break-glass and CI) are **post-quantum** by default: hybrid ML-KEM-768 + X25519, which needs sops 3.12.0 or newer. sopsy checks sops before most commands and can upgrade it with `brew upgrade sops`; `--no-pq` makes a classic X25519 key. See [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
 
@@ -277,7 +273,7 @@ git commit -m "Add encrypted secrets managed by sopsy"
 >
 > Never `git add .env` or any plaintext secret. `sopsy init` configures `.gitignore` to prevent this, and `sopsy check` will fail the build if a plaintext secret is ever tracked - but the first line of defense is you.
 
-The `sopsy init` run prints your **public recipient** prominently. That string (`age1se1...` for a Secure Enclave key, `age1tagpq1...` or `age1yubikey1...` for a YubiKey) is what your teammates and admins need to grant you access - it is safe to share. The matching **private key never leaves the hardware**.
+The `sopsy init` run prints your **public recipient** prominently. That string (`age1se1...` for a Secure Enclave key, `age1tagpq1...` or `age1yubikey1...` for a YubiKey) is what your teammates and admins need to grant you access - it is safe to share. The matching private key of an `age1se1...` or `age1yubikey1...` key **never leaves the hardware**. The same is true of the P-256 half of an `age1tagpq1...` key, but the seed of its post-quantum half can be read off the YubiKey, with the PIN, or without one if the PIN policy is `never`.
 
 > [!TIP]
 >

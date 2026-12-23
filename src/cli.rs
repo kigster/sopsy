@@ -507,14 +507,17 @@ pub struct PostQuantumArgs {
     /// Generate a post-quantum hybrid key (ML-KEM-768 + X25519), the default.
     /// Every member then needs sops 3.12.0 or newer. The flag insists: it
     /// fails when this machine's sops or age is too old, where the default
-    /// falls back to a classic key. A YubiKey makes ML-KEM-768 + P-256 and
-    /// needs age-plugin-yubikey 0.6.0. Refused with `--store enclave`, which
+    /// falls back to a classic key. A YubiKey makes ML-KEM-768 + P-256,
+    /// needs age-plugin-yubikey 0.6.0, and every member who encrypts needs
+    /// age-plugin-tagpq, which comes with age. Refused with `--store enclave`, which
     /// makes its own key type.
     #[arg(long = "pq", overrides_with = "no_pq", help_heading = KEY_HEADING, display_order = 1)]
     pub pq: bool,
 
     /// Generate a classic X25519 key, which every sops reads: for a team
-    /// whose members cannot upgrade sops yet. On a YubiKey, a P-256 key.
+    /// whose members cannot upgrade sops yet. A YubiKey
+    /// makes a P-256 key instead, which with age-plugin-yubikey 0.6.0 is no more
+    /// compatible: members who encrypt to it need age-plugin-tag, from age.
     #[arg(long = "no-pq", overrides_with = "pq", help_heading = KEY_HEADING, display_order = 2)]
     pub no_pq: bool,
 }
@@ -760,8 +763,9 @@ pub enum RecipientCommand {
 pub struct PresenceArgs {
     /// Generate the key without a presence gate: for the Secure Enclave,
     /// `--access-control none` (no Touch ID / passcode); for a YubiKey, touch
-    /// policy `never` (the PIN is kept). The private key still never leaves the
-    /// device. Rejected for software stores, and ignored with `--age-public-key`.
+    /// policy `never` (the PIN is kept). An Enclave or P-256 private key still
+    /// never leaves the device; the post-quantum half of an `age1tagpq1…` YubiKey
+    /// key can be read off it with the PIN, and a touch never protected it. Rejected for software stores, and ignored with `--age-public-key`.
     #[arg(short = 't', long = "without-touch-id", help_heading = KEY_HEADING)]
     pub without_touch_id: bool,
 }
@@ -886,8 +890,9 @@ pub struct RecipientAddArgs {
     pub public_key: Option<String>,
 
     /// Where this key's private half lives, recorded in `.sopsy.yml`. Needed
-    /// for plain `age1…`, `age1tag1…` and `age1tagpq1…` keys when the repo
-    /// restricts key stores.
+    /// when the repo restricts key stores and the key does not tell: a plain
+    /// `age1…` key, or an `age1tag1…` / `age1tagpq1…` one where `enclave` is
+    /// the only hardware store allowed.
     #[arg(long, value_enum)]
     pub store: Option<StoreChoice>,
 

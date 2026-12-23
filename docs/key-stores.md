@@ -76,7 +76,7 @@ This matters when simulating a **team on a single Mac** - e.g. exercising the ow
 
 ## YubiKey keys
 
-A YubiKey keeps your private key in one of its PIV slots, so it never touches the disk. That suits machines without a Secure Enclave: Intel Macs and Linux. sopsy drives [`age-plugin-yubikey`](https://github.com/str4d/age-plugin-yubikey) to make the key, and `sops` calls the same plugin to decrypt with it. Only the public recipient (`age1tagpq1…`, `age1tag1…` or `age1yubikey1…`) is committed.
+A YubiKey keeps your private key on the device, so it never touches the disk. That suits machines without a Secure Enclave: Intel Macs and Linux. sopsy drives [`age-plugin-yubikey`](https://github.com/str4d/age-plugin-yubikey) to make the key, and `sops` calls the same plugin to decrypt with it. Only the public recipient (`age1tagpq1…`, `age1tag1…` or `age1yubikey1…`) is committed.
 
 ```bash
 brew install age-plugin-yubikey ykman   # ykman is only needed to set a separate PUK
@@ -103,7 +103,7 @@ sequenceDiagram
     U->>S: sopsy init -s yubikey
     S->>U: which YubiKey? reuse a slot or make a new one? separate PUK?
     S->>P: generate (slot, PIN policy, touch policy)
-    P->>Y: create the key in a PIV slot (PIN, touch)
+    P->>Y: create the key in a PIV slot (PIN; a touch for a classic key)
     Y-->>P: public key
     P-->>S: age1tagpq1… + identity handle
     S->>S: handle → keys.txt, recipient → .sops.yaml
@@ -190,7 +190,7 @@ To have every member's `auto` prefer a plugged-in YubiKey over the Secure Enclav
 - `--pq` and `--no-pq` also limit which existing keys sopsy offers to reuse. With neither, any key with the same PIN and touch policies is reused, so an `age1yubikey1…` key made by 0.5.x keeps working under its own public key.
 - **Everyone who encrypts or re-keys needs age's tag plugins** once a repository lists an `age1tag1…` or `age1tagpq1…` key: sops 3.13.3 runs `age-plugin-tag` or `age-plugin-tagpq` from `PATH`. Homebrew's `age` 1.4.0 installs both. Decrypting does not need them.
 - **What a post-quantum key protects.** The P-256 half is a PIV key that never leaves the YubiKey. No YubiKey does ML-KEM yet, so the plugin keeps that half's seed on the YubiKey as data that can be read off it: encrypted behind the PIN, or in plain form with the PIN policy `never`. A touch does not protect it. Whoever copies the seed still needs the YubiKey, or a quantum computer that breaks P-256. See the plugin's [hybrid key storage](https://github.com/str4d/age-plugin-yubikey/blob/v0.6.0/README.md#hybrid-key-storage).
-- **The prefix does not name the store.** `age-plugin-se` makes `age1tag1…` and `age1tagpq1…` keys too, so sopsy goes by the `store:` in `.sopsy.yml`, which `join` records. When you add such a key by hand to a repository that allows only one of the two hardware stores, say which one it is: `sopsy recipient add alex -p age1tagpq1… --store yubikey`.
+- **The prefix does not name the store.** `age-plugin-se` makes `age1tag1…` and `age1tagpq1…` keys too, so sopsy goes by the `store:` in `.sopsy.yml`, which `join` records. For a key added by hand without `--store`, sopsy records `yubikey` where that is the only hardware store the repository allows, records no store where both are, and asks for `--store` where only `enclave` is.
 
 ### Several keys on one YubiKey
 

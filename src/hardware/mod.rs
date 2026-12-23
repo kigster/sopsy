@@ -4,7 +4,7 @@
 //! yields a [`GeneratedIdentity`]: the public recipient that gets committed to
 //! `.sops.yaml`, plus the local identity `sops` needs to decrypt. For hardware
 //! stores that identity is a non-secret handle — the private key never leaves
-//! the device. For `keychain` and `file` it is the secret key itself.
+//! the device, except the ML-KEM half of a post-quantum YubiKey key ([`yubikey`]). For `keychain` and `file` it is the secret key itself.
 //!
 //! Stores fall into three groups, ranked most secure first:
 //!
@@ -51,7 +51,8 @@ pub enum Store {
 /// How strongly a store protects the private key, used to rank stores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StoreKind {
-    /// Generated inside a device and never exportable.
+    /// Held by a device. Never exportable, except the ML-KEM half of a
+    /// post-quantum YubiKey key.
     Hardware,
     /// Software key encrypted at rest (e.g. an OS keychain).
     Software,

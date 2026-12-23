@@ -236,7 +236,7 @@ fn only_a_post_quantum_yubikey_key_says_half_of_it_can_be_read() {
             .sopsy(&args)
             .success()
             .stdout(predicate::function(|out: &str| {
-                out.contains("can be read off it") == expected
+                out.contains("can be read off it: with the PIN") == expected
             }));
     }
 }
@@ -271,17 +271,115 @@ fn a_tag_key_is_refused_for_a_store_that_cannot_make_one() {
     }
 }
 
+/// A `.sopsy.yml` with a pending entry for `key` and no `store:`.
+fn with_undeclared_request(allowed: &[&str], key: &str) -> Sandbox {
+    let sandbox = Sandbox::new(allowed);
+    let config = sandbox.read(".sopsy.yml").replacen(
+        "recipients:\n",
+        &format!(
+            "recipients:\n  - name: carol\n    public_key: {key}\n    state: pending\n    \
+             requested_at: 2020-01-01T00:00:00Z\n"
+        ),
+        1,
+    );
+    std::fs::write(sandbox.path().join(".sopsy.yml"), config).unwrap();
+    sandbox
+}
+
 #[test]
-fn a_tag_key_without_a_store_is_accepted_only_where_both_makers_are() {
+fn an_undeclared_tag_key_is_a_yubikey_where_that_is_the_only_hardware_store() {
+    for allowed in [&["yubikey"][..], &["yubikey", "keychain"]] {
+        for key in [TAG, HYBRID] {
+            let added = Sandbox::new(allowed);
+            added
+                .sopsy(&["recipient", "add", "carol", "-p", key])
+                .success();
+            let approved = with_undeclared_request(allowed, key);
+            approved
+                .sopsy(&["approve", "carol", "--allow-expired"])
+                .success();
+            for sandbox in [added, approved] {
+                let config = sandbox.read(".sopsy.yml");
+                assert!(config.contains("store: yubikey"), "{config}");
+                assert!(sandbox.read(".sops.yaml").contains(key));
+            }
+        }
+    }
+}
+
+/// Where only `enclave` is allowed the store must be declared, and each
+/// command says how in its own terms: `approve` has no `--store`.
+#[test]
+fn an_undeclared_tag_key_is_refused_where_only_the_enclave_is_allowed() {
+    Sandbox::new(&["enclave"])
+        .sopsy(&["recipient", "add", "carol", "-p", TAG])
+        .failure()
+        .stderr(predicate::str::contains("pass --store to declare it"));
+    with_undeclared_request(&["enclave"], TAG)
+        .sopsy(&["approve", "carol", "--allow-expired"])
+        .failure()
+        .stderr(
+            predicate::str::contains("set `store:` on their .sopsy.yml entry")
+                .and(predicate::str::contains("pass --store").not()),
+        );
+}
+
+#[test]
+fn an_unreadable_plugin_version_stops_before_a_slot_is_used() {
+    for flags in [&[][..], &["--pq"]] {
+        let sandbox = Sandbox::new(&[]);
+        sandbox.install_plugin("(development build)");
+        let mut args = vec!["join", "carol", "--store", "yubikey"];
+        args.extend(flags);
+        sandbox
+            .sopsy(&args)
+            .failure()
+            .stderr(predicate::str::contains(
+                "could not read the age-plugin-yubikey version",
+            ));
+        let log = sandbox.read("plugin.log");
+        assert!(
+            log.contains("--version") && !log.contains("--generate"),
+            "{log}"
+        );
+    }
+}
+
+#[test]
+fn a_type_that_contradicts_the_flag_is_refused_before_a_slot_is_used() {
+    for (flag, forwarded) in [("--pq", "--type=tag"), ("--no-pq", "--type=tagpq")] {
+        let sandbox = Sandbox::new(&[]);
+        sandbox.install_plugin("0.6.0");
+        sandbox
+            .sopsy(&["join", "carol", "-s", "yubikey", flag, "--", forwarded])
+            .failure()
+            .stderr(predicate::str::contains(format!("{flag} contradicts")));
+        assert!(!sandbox.read("plugin.log").contains("--generate"));
+    }
+}
+
+/// The plugin needs a touch to make a classic key, not a post-quantum one.
+#[test]
+fn a_touch_is_announced_only_when_the_plugin_asks_for_one() {
+    for (args, touch) in [(&[][..], false), (&["--no-pq"], true)] {
+        let sandbox = Sandbox::new(&[]);
+        sandbox.install_plugin("0.6.0");
+        let mut command = vec!["join", "carol", "-s", "yubikey"];
+        command.extend(args);
+        let assert = sandbox.sopsy(&command).success();
+        let out = String::from_utf8_lossy(&assert.get_output().stdout).into_owned();
+        assert_eq!(out.contains("you must touch the YubiKey"), touch, "{out}");
+    }
+}
+
+#[test]
+fn a_tag_key_without_a_store_is_recorded_without_one_where_both_are_allowed() {
     let both = Sandbox::new(&["onchip", "exthardware"]);
     both.sopsy(&["recipient", "add", "carol", "-p", TAG])
         .success();
     assert!(!both.read(".sopsy.yml").contains("store:"));
 
     let one = Sandbox::new(&["yubikey"]);
-    one.sopsy(&["recipient", "add", "carol", "-p", TAG])
-        .failure()
-        .stderr(predicate::str::contains("pass --store to declare it"));
     one.sopsy(&["recipient", "add", "carol", "-p", TAG, "--store", "enclave"])
         .failure()
         .stderr(predicate::str::contains("allows only: yubikey"));
@@ -290,13 +388,7 @@ fn a_tag_key_without_a_store_is_accepted_only_where_both_makers_are() {
 /// An entry written without a `store:` still loads and can be approved.
 #[test]
 fn a_pending_tag_key_without_a_store_still_loads() {
-    let sandbox = Sandbox::new(&[]);
-    let mut config = sandbox.read(".sopsy.yml");
-    config.push_str(&format!(
-        "  - name: carol\n    public_key: {TAG}\n    state: pending\n    \
-         requested_at: 2020-01-01T00:00:00Z\n"
-    ));
-    std::fs::write(sandbox.path().join(".sopsy.yml"), config).unwrap();
+    let sandbox = with_undeclared_request(&[], TAG);
     sandbox.sopsy(&["recipient", "list"]).success();
     sandbox
         .sopsy(&["approve", "carol", "--allow-expired"])

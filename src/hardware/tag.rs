@@ -3,7 +3,7 @@
 //! - `age1tag1…`: P-256.
 //! - `age1tagpq1…`: post-quantum hybrid, ML-KEM-768 + P-256.
 //!
-//! Both `age-plugin-yubikey` (0.6.0+) and `age-plugin-se` (0.3.0+) make them,
+//! Both `age-plugin-yubikey` (0.6.0+) and `age-plugin-se` (0.2.0+) make them,
 //! so the prefix proves a hardware key but not which store holds it: only a
 //! declared `store:` says that. Encrypting to one needs `age-plugin-tag` or
 //! `age-plugin-tagpq` on `PATH`, which come with age.

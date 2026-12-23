@@ -21,11 +21,11 @@ Decided 2026-12-20, for release 2.3.0.
 
 ## YubiKey keys follow the same flags
 
-- With `age-plugin-yubikey` 0.6.0 or newer, sopsy passes `--type=tagpq`, or `--type=tag` under `--no-pq`, so the key never depends on the plugin's default. 0.5.x does not know the flag and is not passed it. A `--type` the user forwards after `--` replaces sopsy's.
+- With `age-plugin-yubikey` 0.6.0 or newer, sopsy passes `--type=tagpq`, or `--type=tag` under `--no-pq`, so the key never depends on the plugin's default. 0.5.x does not know the flag and is not passed it. A `--type` the user forwards after `--` replaces sopsy's, and is refused when it contradicts `--pq` or `--no-pq`.
 - Post-quantum is the default here too. Both types need the same thing of a team (age's `age-plugin-tag` or `age-plugin-tagpq` on `PATH`), so classic buys no compatibility.
 - The trade-off is accepted and documented: no YubiKey does ML-KEM, so that half's seed can be read off the device. The P-256 half cannot, so the key is never weaker than a classic one.
 - `--pq` and `--no-pq` never reuse a key of the other type. Without a flag any existing key is reused.
-- `age1tag1…` and `age1tagpq1…` do not say which store holds the key, since `age-plugin-se` makes them too. The declared `store:` decides, and it must be a hardware store. Without a declaration such a key is accepted only where both hardware stores are allowed, and no store is recorded.
+- `age1tag1…` and `age1tagpq1…` do not say which store holds the key, since `age-plugin-se` makes them too. The declared `store:` decides, and it must be a hardware store. Without a declaration, such a key is a YubiKey key where `yubikey` is the only hardware store allowed, is accepted with no store recorded where both are, and is refused where only `enclave` is.
 - Rejected: reading `age1tag1…` as a YubiKey key and `age1tagpq1…` as a Secure Enclave one. Each plugin makes both.
 
 ## Existing repositories keep working
