@@ -26,6 +26,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::error::{Error, Result};
+use crate::hardware::yubikey_touch;
 
 mod linked_config;
 mod pq;
@@ -80,10 +81,13 @@ pub(crate) fn command() -> Result<Command> {
 
 /// [`command`] for a run that opens `file` with the user's private key. It fails
 /// when they name a keys file that supplies none, as `sops` would then use
-/// another.
+/// another. Says so when the user has to touch their YubiKey, so start it at
+/// once.
 pub(crate) fn decrypting_command(file: &Path) -> Result<Command> {
     crate::keystore::ensure_named_keys_open([file])?;
-    command()
+    let command = command()?;
+    yubikey_touch::announce(file);
+    Ok(command)
 }
 
 /// Supported sops input/output formats. `dotenv` is the primary use case for
@@ -254,10 +258,18 @@ pub fn edit(file: &Path, editor: Option<&str>, sops_args: &[String]) -> Result<(
     if status.success() {
         return Ok(());
     }
+    // What sops said went straight to the terminal, so only its exit code is known.
+    let could_not_open = status.code() == Some(COULD_NOT_RETRIEVE_KEY);
+    let advice = if could_not_open && yubikey_touch::was_announced() {
+        "\n\nPerhaps a touch of your YubiKey was missed. If so, run the command again, and touch \
+         the YubiKey when it blinks."
+    } else {
+        ""
+    };
     Err(failure(
         status.code(),
         &format!(
-            "sops exited unsuccessfully while editing {}",
+            "sops exited unsuccessfully while editing {}{advice}",
             file.display()
         ),
     ))

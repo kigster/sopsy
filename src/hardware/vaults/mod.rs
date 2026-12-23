@@ -274,6 +274,12 @@ pub(crate) fn hold_a_key() -> Result<bool> {
     Ok(!index::entries()?.is_empty())
 }
 
+/// The public keys of the user's keys in a vault. Asks no vault.
+pub(crate) fn public_keys() -> Result<Vec<String>> {
+    let entries = index::entries()?.into_iter();
+    Ok(entries.map(|entry| entry.public_key).collect())
+}
+
 /// The user's vault keys, for a `sops` that cannot run a command.
 #[derive(Default)]
 pub(crate) struct ReadKeys {

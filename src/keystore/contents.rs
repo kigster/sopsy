@@ -42,6 +42,16 @@ impl Identity {
         self.text.trim()
     }
 
+    /// The comments since the last `# sopsy: name` line, which starts an entry:
+    /// one above it may be left from an entry that was deleted.
+    pub(super) fn own_comments(&self) -> &[String] {
+        let start = self
+            .comments
+            .iter()
+            .rposition(|comment| comment.starts_with(LABEL_PREFIX));
+        &self.comments[start.unwrap_or(0)..]
+    }
+
     /// Whether the identity itself is good, spaces around it or not.
     pub(super) fn is_usable(&self) -> bool {
         matches!(self.entry.flaw, None | Some(Flaw::SurroundedBySpaces))
@@ -208,8 +218,15 @@ pub(super) fn identities(contents: &[u8]) -> Vec<Identity> {
 }
 
 /// The text sopsy adds to a keys file for one identity.
-pub(super) fn entry_text(label: &str, public_key: &str, identity: &str) -> String {
-    format!("{LABEL_PREFIX}{label}\n# public key: {public_key}\n{identity}\n")
+/// `notes` are comment lines.
+pub(super) fn entry_text(
+    label: &str,
+    public_key: &str,
+    identity: &str,
+    notes: &[String],
+) -> String {
+    let notes: String = notes.iter().map(|note| format!("{note}\n")).collect();
+    format!("{LABEL_PREFIX}{label}\n# public key: {public_key}\n{notes}{identity}\n")
 }
 
 /// `contents` with `addition` on lines of its own at the end.

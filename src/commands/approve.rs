@@ -26,7 +26,9 @@ use crate::commands::recipient::{
 };
 use crate::config::{CONFIG_FILE_NAME, Config, MemberState, Recipient};
 use crate::error::{Error, Result};
+use crate::hardware::Store;
 use crate::hardware::retired::{self, RecordedStore};
+use crate::hardware::vaults::VaultKind;
 use crate::ui::{Ui, printable};
 
 /// Run `sopsy approve`.
@@ -167,7 +169,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
         let paths = membership_paths(&repo)?;
         crate::git::stage_and_advise(ui, &repo, &paths, &subject)?;
     }
-    print_next_steps(ui, &approved_names, staged);
+    print_next_steps(ui, &approved, staged);
     Ok(())
 }
 
@@ -343,7 +345,8 @@ fn confirm_vouch(ui: &Ui, name: &str, public_key: &str) -> Result<bool> {
 /// When `staged` is set (the `--git` flow), the concrete commit/push commands
 /// were already printed by [`crate::git::stage_and_advise`], so the manual
 /// `git add` line is replaced with a pointer to them.
-fn print_next_steps(ui: &Ui, names: &[String], staged: bool) {
+fn print_next_steps(ui: &Ui, approved: &[Recipient], staged: bool) {
+    let names: Vec<&str> = approved.iter().map(|member| member.name.as_str()).collect();
     let joined = names.join(", ");
     ui.header("Next steps");
     ui.info("You (the approver):");
@@ -360,9 +363,27 @@ fn print_next_steps(ui: &Ui, names: &[String], staged: bool) {
     }
     ui.info("  2. Push to the PR branch and merge it (rebase first if main moved).");
     ui.info(format!(
-        "{} then pull main and can `sopsy edit`/`sopsy decrypt` — Touch ID unlocks it.",
+        "{} then pull main and can `sopsy edit`/`sopsy decrypt`.",
         printable(&joined)
     ));
+    for member in approved {
+        if let Some(how) = how_it_unlocks(member.store) {
+            ui.info(format!("  {}: {how}.", printable(&member.name)));
+        }
+    }
+}
+
+/// How a member with a key in `store` opens the secrets. `None` when the store is
+/// not recorded.
+fn how_it_unlocks(store: Option<RecordedStore>) -> Option<&'static str> {
+    Some(match store?.usable()? {
+        Store::Enclave => "Touch ID unlocks it",
+        Store::YubiKey => {
+            "their YubiKey unlocks it, after its PIN and a touch if the key asks for them"
+        }
+        Store::Vault(VaultKind::Keychain) => "their login keychain unlocks it",
+        Store::Vault(VaultKind::OnePassword) => "1Password unlocks it",
+    })
 }
 
 /// Refuse to approve on a branch that changed any encrypted file `approve`

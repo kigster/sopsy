@@ -26,6 +26,23 @@ pub fn info(msg: impl AsRef<str>) {
     print("ℹ", Style::new().blue().bold(), msg.as_ref());
 }
 
+/// Print a line the user must act on: black on yellow and blinking, where the
+/// terminal does that.
+pub fn attention(msg: impl AsRef<str>) {
+    let ui = super::fatal::stderr_ui(std::io::stderr().is_terminal(), super::no_color_env());
+    let _ = writeln!(std::io::stderr(), "{}", attention_line(&ui, msg.as_ref()));
+}
+
+fn attention_line(ui: &Ui, msg: &str) -> String {
+    if !ui.color_enabled() {
+        return msg.to_string();
+    }
+    ui.paint(
+        &format!(" {msg} "),
+        Style::new().black().on_yellow().blink(),
+    )
+}
+
 /// Write one line; a failed write (stderr closed) is ignored, as a notice
 /// must never fail the command it precedes.
 fn print(glyph: &str, style: Style, msg: &str) {
@@ -56,7 +73,18 @@ mod tests {
     }
 
     #[test]
+    fn a_line_to_act_on_is_black_on_yellow_and_blinks_only_in_color() {
+        let ui = |color| Ui::resolve(color, false, false, true, false);
+        assert_eq!(attention_line(&ui(false), "Touch it"), "Touch it");
+        assert_eq!(
+            attention_line(&ui(true), "Touch it"),
+            "\u{1b}[30;43;5m Touch it \u{1b}[0m"
+        );
+    }
+
+    #[test]
     fn printing_never_panics() {
+        attention("a call to act");
         warn("a warning");
         success("a success");
         info("an info");

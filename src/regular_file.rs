@@ -9,7 +9,7 @@ use std::path::Path;
 ///
 /// A pipe has no end until someone writes to it, and a device may have none at
 /// all. The file is therefore opened without blocking, and its type is checked
-/// on the open handle, where it can no longer change.
+/// again on the open handle, where it can no longer change.
 pub(crate) fn read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let file = open_regular(path)?;
     let mut contents = Vec::new();
@@ -50,14 +50,21 @@ pub(crate) fn contains(path: &Path, wanted: &[u8]) -> io::Result<bool> {
     }
 }
 
+/// Checks the type before opening too: to open a pipe is enough to let its
+/// writer go on, and what it writes would be lost to the reader it is for.
 fn open_regular(path: &Path) -> io::Result<File> {
-    let file = open_without_blocking(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::new(
+    let require_regular = |metadata: std::fs::Metadata| {
+        if metadata.is_file() {
+            return Ok(());
+        }
+        Err(io::Error::new(
             ErrorKind::InvalidInput,
             "it is not a regular file",
-        ));
-    }
+        ))
+    };
+    require_regular(std::fs::metadata(path)?)?;
+    let file = open_without_blocking(path)?;
+    require_regular(file.metadata()?)?;
     Ok(file)
 }
 

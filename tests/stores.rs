@@ -277,6 +277,8 @@ fn init_without_allow_stores_defaults_to_hardware_only() {
         &p.join("age-plugin-yubikey"),
         "case \"$*\" in --version) echo 'age-plugin-yubikey 0.5.1'; exit 0;; *--list*) exit 0;; esac\n\
          printf '%s\\n' '#       Serial: 12345678, Slot: 1' \
+         '#   PIN policy: Once   (A PIN is required once per session, if set)' \
+         '# Touch policy: Cached (A physical touch is required for decryption)' \
          '#    Recipient: age1tag1qfake' \
          '# Legacy recipient: age1yubikey1qfakelegacy' \
          'AGE-PLUGIN-YUBIKEY-1VESKKEGQRTNPX'\n",
@@ -311,6 +313,12 @@ fn init_without_allow_stores_defaults_to_hardware_only() {
         "non-interactive default must record hardware only:\n{config}"
     );
     assert!(config.contains("store: yubikey"), "{config}");
+    // What the key asks for is noted for later: the handle does not hold it.
+    let keys = sb.read("age-keys.txt");
+    assert!(
+        keys.contains("# PIN policy: once\n# Touch policy: cached\nAGE-PLUGIN-YUBIKEY-1"),
+        "{keys}"
+    );
 }
 
 #[test]

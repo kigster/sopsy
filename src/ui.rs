@@ -56,14 +56,16 @@ macro_rules! out {
     }};
 }
 
-/// Whether the `NO_COLOR` convention asks for plain output.
+/// Whether the environment asks for plain output: with the `NO_COLOR`
+/// convention, or a `TERM=dumb` terminal, which shows the codes as text.
 pub(crate) fn no_color_env() -> bool {
     std::env::var_os("NO_COLOR").is_some()
+        || std::env::var_os("TERM").is_some_and(|terminal| terminal == "dumb")
 }
 
 /// The color rule for output written to any stream, used by [`Ui::new`] and
 /// the help screens: `wanted` (no `--no-color`), the stream is a terminal, and
-/// `NO_COLOR` is unset.
+/// [`no_color_env`] is false.
 pub(crate) fn color_for_stream(wanted: bool, stream_is_terminal: bool, no_color_env: bool) -> bool {
     wanted && stream_is_terminal && !no_color_env
 }

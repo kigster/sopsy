@@ -66,6 +66,12 @@ use crate::cli::{Cli, Command, SecretsCommand};
 use crate::error::Result;
 use crate::ui::Ui;
 
+/// What the user may do about `error`, to print before it. `None` when it speaks
+/// for itself.
+pub fn advice_on(error: &error::Error) -> Option<&'static str> {
+    hardware::yubikey_touch::explain_failure(&error.to_string())
+}
+
 /// Parse arguments, build the UI layer, and dispatch to the requested command.
 ///
 /// This is the single entry point used by the binary. It returns a

@@ -26,6 +26,7 @@ pub mod retired;
 pub mod tag;
 pub mod vaults;
 pub mod yubikey;
+pub mod yubikey_touch;
 
 use std::fmt;
 use std::str::FromStr;
@@ -513,6 +514,8 @@ pub struct GeneratedIdentity {
     /// What `sops` reads locally: a plugin handle (`AGE-PLUGIN-SE-1…`) for
     /// hardware stores, the `AGE-SECRET-KEY-…` for a vault.
     pub identity: String,
+    /// When a YubiKey key asks for the PIN and a touch; empty for another store.
+    pub policies: yubikey_touch::Policies,
 }
 
 impl fmt::Debug for GeneratedIdentity {
@@ -621,6 +624,7 @@ pub fn generate(
                     store,
                     public_key: pair.public_key.clone(),
                     identity: secret,
+                    policies: Default::default(),
                 },
                 false,
             ))
@@ -648,7 +652,12 @@ pub fn persist(
             placement,
         ),
         Store::Enclave | Store::YubiKey => {
-            let path = keystore::store_identity(label, &identity.public_key, &identity.identity)?;
+            let path = keystore::store_identity(
+                label,
+                &identity.public_key,
+                &identity.identity,
+                &identity.policies.to_comments(),
+            )?;
             Ok(path.display().to_string())
         }
     }
@@ -796,6 +805,7 @@ mod tests {
             store: Store::KEYCHAIN,
             public_key: "age1x".into(),
             identity: "AGE-SECRET-KEY-1SHH".into(),
+            policies: Default::default(),
         };
         assert!(!format!("{secret:?}").contains("SHH"));
         let stub = GeneratedIdentity {
