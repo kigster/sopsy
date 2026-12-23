@@ -67,6 +67,25 @@ jobs:
       - name: Run tests
         run: cargo test --all
 
+  # The job above never compiles the macOS-only code, so lint that here.
+  clippy-macos:
+    name: clippy (macOS)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Clippy (deny warnings)
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
   coverage:
     name: coverage
     runs-on: ubuntu-latest
