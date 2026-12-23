@@ -69,6 +69,15 @@ impl Project {
             .collect()
     }
 
+    /// The files with several key groups, which sopsy cannot judge.
+    pub(crate) fn with_key_groups(&self) -> Vec<&Path> {
+        self.files
+            .iter()
+            .filter(|(_, file)| file.has_key_groups)
+            .map(|(name, _)| name.as_path())
+            .collect()
+    }
+
     /// The names of the variables in its dotenv files.
     pub(crate) fn variables(&self) -> Vec<&str> {
         self.files

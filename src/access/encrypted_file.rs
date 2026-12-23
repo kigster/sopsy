@@ -22,6 +22,9 @@ pub(crate) struct EncryptedFile {
     pub(crate) recipients: BTreeSet<String>,
     /// Whether a key of another kind opens it too, such as a cloud KMS key.
     pub(crate) has_other_key: bool,
+    /// Whether it has several groups of keys and needs keys from more than one
+    /// (Shamir secret sharing). Its recipients then do not say who can open it.
+    pub(crate) has_key_groups: bool,
     /// The names of its variables, when it is a dotenv file.
     pub(crate) variables: Option<Vec<String>>,
 }
@@ -77,6 +80,8 @@ impl EncryptedFile {
     fn from_flat_metadata<'a>(pairs: impl Iterator<Item = (&'a str, &'a str)>) -> Self {
         let mut file = Self::default();
         for (name, value) in pairs {
+            // `sops` writes key groups only when there are several.
+            file.has_key_groups |= name.trim().starts_with("key_groups__list_1__");
             let Some((list, field)) = name.trim().rsplit_once("__map_") else {
                 continue;
             };
@@ -117,7 +122,9 @@ impl EncryptedFile {
         self.has_other_key |= OTHER_KINDS
             .iter()
             .any(|kind| list(kind).is_some_and(|keys| !keys.is_empty()));
-        for group in list("key_groups").into_iter().flatten() {
+        let groups = list("key_groups").map_or(&[][..], Vec::as_slice);
+        self.has_key_groups |= groups.len() > 1;
+        for group in groups {
             self.add_keys(group);
         }
     }
@@ -173,6 +180,31 @@ mod tests {
             assert_eq!(recipients(&file), ["age1one"], "{text}");
             assert!(file.has_other_key, "{text}");
             assert_eq!(file.key_count(), 2);
+        }
+    }
+
+    #[test]
+    fn several_key_groups_are_told_from_one() {
+        let dotenv = |groups: usize| {
+            let keys: String = (0..groups)
+                .map(|at| {
+                    format!("sops_key_groups__list_{at}__map_age__list_0__map_recipient=age1{at}\n")
+                })
+                .collect();
+            format!("A=ENC[x]\n{keys}sops_mac=x\n")
+        };
+        let yaml = |groups: usize| {
+            let keys: String = (0..groups)
+                .map(|at| format!("    - age:\n        - recipient: age1{at}\n"))
+                .collect();
+            format!("a: ENC[x]\nsops:\n  key_groups:\n{keys}")
+        };
+        for (groups, expected) in [(1, false), (2, true)] {
+            for text in [dotenv(groups), yaml(groups)] {
+                let file = EncryptedFile::parse(&text).unwrap();
+                assert_eq!(file.has_key_groups, expected, "{text}");
+                assert_eq!(file.recipients.len(), groups, "{text}");
+            }
         }
     }
 

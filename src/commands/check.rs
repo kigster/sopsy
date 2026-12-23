@@ -198,7 +198,10 @@ fn warn_about_single_keys(ui: &Ui, repo: &Path, files: &[PathBuf]) {
         .iter()
         .filter_map(|file| EncryptedFile::read(&repo.join(file)))
         .collect();
-    let single = files.iter().filter(|file| file.key_count() == 1).count();
+    let single = files
+        .iter()
+        .filter(|file| file.key_count() == 1 && !file.has_key_groups)
+        .count();
     if single > 0 && usage_of(&files) == Usage::Real {
         ui.warn(format!(
             "only one key opens {single} of {} encrypted file(s): if it is lost, so are they. Add \

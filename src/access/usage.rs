@@ -1,6 +1,7 @@
 //! Whether a project keeps real secrets, or someone only tried sopsy in it.
 
 use super::EncryptedFile;
+use crate::commands::init::example_variables;
 
 /// More variables than a trial has.
 const TRIAL_VARIABLES: usize = 2;
@@ -26,24 +27,33 @@ const SECRET_ENDS: [&str; 2] = ["_KEY", "_DSN"];
 pub(crate) enum Usage {
     /// Its secrets would be missed.
     Real,
-    /// It has one or two variables, and none is named like a secret.
+    /// It has one or two variables, and none is named like a secret, or only
+    /// those `sopsy init` writes as an example.
     Trial,
 }
 
 /// Judge by the names of the variables in `files`, which `sops` leaves readable.
-/// A file that is not a dotenv file is taken for real use.
+/// A file that is not a dotenv file is taken for real use. One with no variable
+/// but those of `init`'s example says nothing, whatever they are named.
 pub(crate) fn usage_of<'a>(files: impl IntoIterator<Item = &'a EncryptedFile>) -> Usage {
     let mut count = 0;
     for file in files {
         let Some(variables) = &file.variables else {
             return Usage::Real;
         };
+        if variables.iter().all(|name| is_example(name)) {
+            continue;
+        }
         count += variables.len();
         if count > TRIAL_VARIABLES || variables.iter().any(|name| looks_secret(name)) {
             return Usage::Real;
         }
     }
     Usage::Trial
+}
+
+fn is_example(name: &str) -> bool {
+    example_variables().any(|example| example == name)
 }
 
 fn looks_secret(name: &str) -> bool {
@@ -71,7 +81,7 @@ mod tests {
             "OPENAI_API_KEY",
             "PGPASSWORD",
             "SSH_PRIVATE_FILE",
-            "DATABASE_URL",
+            "REPLICA_DATABASE_URL",
             "SIGNING_KEY",
             "SENTRY_DSN",
         ] {
@@ -85,6 +95,26 @@ mod tests {
             assert_eq!(usage_of(&[dotenv(names)]), Usage::Trial, "{names:?}");
         }
         assert_eq!(usage_of(&[]), Usage::Trial);
+    }
+
+    #[test]
+    fn the_example_of_init_is_a_trial_until_something_is_added() {
+        let example: Vec<&str> = example_variables().collect();
+        assert!(
+            example.iter().any(|name| looks_secret(name)),
+            "the rule would not be needed"
+        );
+        assert_eq!(usage_of(&[dotenv(&example)]), Usage::Trial);
+        for name in &example {
+            assert_eq!(usage_of(&[dotenv(&[name])]), Usage::Trial, "{name}");
+        }
+        let extended = [&example[..], &["HELLO"]].concat();
+        assert_eq!(usage_of(&[dotenv(&extended)]), Usage::Real);
+        for real in [dotenv(&["APP_TOKEN"]), EncryptedFile::default()] {
+            assert_eq!(usage_of(&[dotenv(&example), real]), Usage::Real);
+        }
+        let with_trial = [dotenv(&example), dotenv(&["HELLO"])];
+        assert_eq!(usage_of(&with_trial), Usage::Trial);
     }
 
     #[test]

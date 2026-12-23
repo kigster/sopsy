@@ -93,7 +93,23 @@ fn report_access(ui: &Ui, machine: &ThisMachine, project: &Project, name: &str) 
         }
         return;
     }
+    let grouped = project.with_key_groups();
+    if !grouped.is_empty() {
+        ui.warn(format!(
+            "{name}: sopsy cannot judge {}, which need{} keys from several key groups",
+            files(grouped.len()),
+            if grouped.len() == 1 { "s" } else { "" }
+        ));
+        list_files(ui, grouped.iter().copied());
+        if grouped.len() == project.files.len() {
+            return;
+        }
+    }
     let lost = project.lost_with(machine);
+    if lost.is_empty() && !grouped.is_empty() {
+        ui.info(format!("{name}: another key can open its other files"));
+        return;
+    }
     if lost.is_empty() {
         ui.success(format!("{name}: another key can open it"));
         return;

@@ -39,7 +39,8 @@ impl ThisMachine {
         }
     }
 
-    /// Whether `file` could not be opened any more without this machine.
+    /// Whether `file` could not be opened any more without this machine. Never
+    /// so for one with key groups, which sopsy cannot judge.
     /// `kept_elsewhere` are public keys whose private half is stored offline.
     pub(crate) fn is_only_way_into(
         &self,
@@ -47,6 +48,7 @@ impl ThisMachine {
         kept_elsewhere: &BTreeSet<String>,
     ) -> bool {
         !file.has_other_key
+            && !file.has_key_groups
             && file
                 .recipients
                 .iter()
@@ -73,7 +75,7 @@ mod tests {
         let file = |keys: &[&str], has_other_key| EncryptedFile {
             recipients: keys.iter().map(|key| key.to_string()).collect(),
             has_other_key,
-            variables: None,
+            ..EncryptedFile::default()
         };
         for (keys, has_other_key, expected) in [
             (&["age1se1mac"][..], false, true),

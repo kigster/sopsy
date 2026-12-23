@@ -10,7 +10,8 @@ A project whose every key is on one machine is lost with that machine. sopsy war
 - **Another way in** is a break-glass key, a YubiKey, an Enclave key that is not in this keys file, a CI key, or a key of another kind `sops` supports, such as a cloud KMS key.
 - A YubiKey counts even when its handle is in this keys file: it can be plugged in elsewhere.
 - Each encrypted file is judged on its own, since files of one project may have different keys.
-- **Recipients come from the encrypted files**, not from `.sops.yaml`, which only says what the next encryption would use. When the two differ, sopsy says so.
+- **Recipients come from the encrypted files**, not from `.sops.yaml`, which only says what the next encryption would use. When the two differ, sopsy says so. The advice names `sops updatekeys FILE`, because no sopsy command re-keys a file without a change of members; `sopsy rotate-data-key` keeps the file's recipients.
+- A file that needs keys from several key groups (Shamir secret sharing) is not judged, and sopsy says so.
 - When a key in the keys file has no public key noted above it, sopsy says that it cannot tell.
 
 ## Real use or a trial
@@ -21,7 +22,7 @@ The names of dotenv variables are readable without a key. A project is in real u
 - It has more than two variables.
 - It has an encrypted file that is not a dotenv file.
 
-A project straight from `sopsy init` counts as real, because its example variables are `DATABASE_URL` and `API_KEY`. A warning too many is better than one too few.
+A file with no variable but those of the example `sopsy init` writes says nothing about use, so a project straight from `init` is a trial, although `DATABASE_URL` and `API_KEY` look like secrets. The names come from the template itself. One more variable in the file, or another file in real use, makes the project real. A real project that uses only those names still gets the mild note.
 
 ## Where sopsy warns
 

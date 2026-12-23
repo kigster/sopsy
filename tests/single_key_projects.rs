@@ -164,6 +164,50 @@ fn a_trial_gets_a_mild_note() {
     assert!(!report.contains('✗'), "{report}");
 }
 
+/// Nothing useful is in the file yet, whatever its variables are named.
+#[test]
+fn a_project_straight_from_init_is_a_trial() {
+    let home = Home::new();
+    for (variables, mark) in [
+        (&["DATABASE_URL", "API_KEY"][..], 'ℹ'),
+        (&["DATABASE_URL"], 'ℹ'),
+        (&["DATABASE_URL", "API_KEY", "HELLO"], '✗'),
+    ] {
+        let project = home.project("fresh", variables, &[HERE]);
+        let report = home.doctor(&project, &[]);
+        assert!(
+            report.contains(&format!("{mark} this project: nobody could open it again")),
+            "{variables:?}: {report}"
+        );
+    }
+}
+
+/// Any one key of such a file is not enough, so counting them would mislead.
+#[test]
+fn a_file_with_key_groups_is_not_judged() {
+    let home = Home::new();
+    let project = home.project("grouped", &["APP_TOKEN"], &[HERE, YUBIKEY]);
+    let grouped = format!(
+        "APP_TOKEN=ENC[x]\n\
+         sops_key_groups__list_0__map_age__list_0__map_recipient={HERE}\n\
+         sops_key_groups__list_1__map_age__list_0__map_recipient={YUBIKEY}\nsops_mac=ENC[y]\n"
+    );
+    std::fs::write(project.join("app.encrypted"), &grouped).unwrap();
+    let report = home.doctor(&project, &[]);
+    assert!(
+        report.contains("cannot judge 1 file, which needs keys from several key groups"),
+        "{report}"
+    );
+    assert!(
+        report.contains("another key can open its other files"),
+        "{report}"
+    );
+    std::fs::write(project.join(".env.encrypted"), &grouped).unwrap();
+    let report = home.doctor(&project, &[]);
+    assert!(report.contains("cannot judge 2 files"), "{report}");
+    assert!(!report.contains("another key can open"), "{report}");
+}
+
 #[test]
 fn files_are_judged_one_by_one() {
     let home = Home::new();
@@ -274,6 +318,7 @@ fn check_warns_about_a_single_key_and_still_passes() {
         (&["APP_TOKEN"][..], &[HERE][..], true),
         (&["APP_TOKEN"], &[HERE, ALSO_HERE], false),
         (&["HELLO"], &[HERE], false),
+        (&["DATABASE_URL", "API_KEY"], &[HERE], false),
     ] {
         let project = home.project("checked", variables, recipients);
         let warning = contains("only one key opens 1 of 1 encrypted file(s)");
