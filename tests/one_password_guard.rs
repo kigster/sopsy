@@ -60,7 +60,11 @@ fn a_debug_build_never_reaches_an_op_on_path() {
             .current_dir(root)
             .env(
                 "PATH",
-                format!("{}:{}", root.display(), std::env::var("PATH").unwrap()),
+                format!(
+                    "{}:{}",
+                    root.display(),
+                    support::private_home::search_path()
+                ),
             )
             .env("SOPSY_KEYS_FILE", root.join("keys.txt"))
             .env("SOPSY_CONFIG_DIR", root)

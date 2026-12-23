@@ -31,7 +31,7 @@ pub const RECIPIENT_PREFIX: &str = "age1se1";
 
 /// Resolve the `age-plugin-se` binary to invoke, honoring [`PLUGIN_BIN_ENV`].
 fn plugin_bin() -> OsString {
-    std::env::var_os(PLUGIN_BIN_ENV).unwrap_or_else(|| OsString::from(PLUGIN_BIN))
+    crate::hardware_guard::tool_binary(PLUGIN_BIN_ENV, PLUGIN_BIN)
 }
 
 /// Run the plugin with `args` on the user's terminal, for `sopsy enclave`.

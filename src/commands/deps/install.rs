@@ -180,7 +180,7 @@ impl Step {
 pub fn offer_install(ui: &Ui) -> Result<()> {
     let missing: Vec<&'static Package> = packages()
         .into_iter()
-        .filter(|tool| which::which(tool.name).is_err())
+        .filter(|tool| crate::hardware_guard::find_on_path(tool.name).is_none())
         .chain(one_password_cli::missing())
         .collect();
     if missing.is_empty() {

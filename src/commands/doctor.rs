@@ -197,16 +197,16 @@ fn capture_combined(bin: &str, args: &[&str]) -> Option<String> {
 fn tool_checks(ui: &Ui) {
     ui.header("Tools");
     for tool in REQUIRED_TOOLS {
-        match which::which(tool) {
-            Ok(path) => report_installed(ui, tool, &path),
-            Err(_) => ui.failure(format!("{tool} not found on PATH")),
+        match crate::hardware_guard::find_on_path(tool) {
+            Some(path) => report_installed(ui, tool, &path),
+            None => ui.failure(format!("{tool} not found on PATH")),
         }
     }
     // The key-store plugins are optional: which one a member needs depends on
     // where their key lives, and "Key stores" below says what is missing.
     for tool in dependencies() {
         if !REQUIRED_TOOLS.contains(&tool)
-            && let Ok(path) = which::which(tool)
+            && let Some(path) = crate::hardware_guard::find_on_path(tool)
         {
             report_installed(ui, tool, &path);
         }

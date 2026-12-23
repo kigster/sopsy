@@ -484,7 +484,7 @@ fn a_session_without_a_keyring_is_told_why_before_a_key_is_made() {
     let sandbox = Sandbox::new();
     let bin = sandbox.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let path = format!("{}:{}", bin.display(), support::private_home::search_path());
     write_script(
         &bin.join("secret-tool"),
         &format!(

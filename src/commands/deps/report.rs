@@ -28,9 +28,9 @@ pub(super) struct Outdated {
 pub(super) fn report_and_collect_missing(ui: &Ui) -> Vec<&'static Package> {
     let mut missing = Vec::new();
     for tool in super::packages() {
-        match which::which(tool.name) {
-            Ok(path) => report_installed(ui, tool.name, &path),
-            Err(_) => {
+        match crate::hardware_guard::find_on_path(tool.name) {
+            Some(path) => report_installed(ui, tool.name, &path),
+            None => {
                 ui.warn(format!("{} is not installed", tool.name));
                 missing.push(tool);
             }
