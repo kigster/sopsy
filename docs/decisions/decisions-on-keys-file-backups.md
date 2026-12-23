@@ -18,11 +18,15 @@ The keys file (`keys.txt`) lists a member's own age identities. A Secure Enclave
 - **The newest 20 are kept, for each keys file.** Counting them together would let a script with its own `SOPSY_KEYS_FILE` push out the backups of the real one.
 - The directory has mode 0700 and the files 0600.
 
+- **A killed sopsy may leave a temporary file** named `.sopsy-…` beside `keys.txt` or in the backups directory. It may be a full copy, so `doctor` names it once it is over a minute old. sopsy never deletes one: it cannot prove that `keys.txt` has everything in it.
+
 ## `sopsy keys restore`
 
 - **It merges by default.** Entries that only the current file has are kept, so a restore never loses a key by accident. `--replace-existing` makes the file match the backup and lists what goes.
-- **`--replace-existing` refuses to remove a plaintext private key**, since no backup has it.
-- **It removes malformed lines**, and repairs one that only has spaces around it. A malformed line with a private key becomes a comment instead.
+- **`--replace-existing` refuses to remove a plaintext private key**, commented out or not, since no backup has it.
+- **A merge loses no line.** A malformed line becomes a comment, starting with `# malformed:`, and one that only has spaces around it loses those. Comments stay: one may be a private key put out of use, which no backup has, and a malformed line may be the last trace of an Enclave key.
+- **The plan names what happens to each line that changes**, and says when the backup has no good copy of a malformed key.
+- **It says that a restored Secure Enclave entry works only on the Mac that made it.**
 - It saves the current file first, asks at a terminal, and never prints an identity.
 
 ## Reading a damaged file

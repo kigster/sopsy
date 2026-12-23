@@ -107,7 +107,7 @@ It reports six groups:
 
 - **System** - macOS version, Apple Silicon, Secure Enclave, Touch ID (macOS only; a neutral "n/a" line elsewhere).
 - **Key stores** - which stores this machine can use (Secure Enclave, YubiKey, keychain), the `auto` order, and the store `auto` would pick. It warns about a [plaintext private key](key-stores.md#moving-off-the-file-store) in the keys file sopsy uses, by path and line.
-- **Keys file** - malformed lines (with the reason), keys listed twice, permissions that let other users in, and the number and age of the [backups](key-stores.md#backups-of-your-keys-file). It never prints an identity.
+- **Keys file** - malformed lines (with the reason), keys listed twice, permissions that let other users in, the number and age of the [backups](key-stores.md#backups-of-your-keys-file), and temporary files a killed sopsy left behind, which may hold a copy of your keys. It never prints an identity.
 - **Tools** - where `sops`, `age`, and `git` resolve on `PATH`, and whether sops reads post-quantum keys (3.12.0 or newer; ✗ with the upgrade command otherwise).
 - **Repository** - git presence, `.sops.yaml` (and whether it lists post-quantum recipients your sops cannot read), `.sopsy.yml` presence and parsing (and whether it still names the removed `file` store), and the `.sopsy.sha` integrity checksum. A missing or stale checksum is **repaired** here - the doctor's one write - so after a legitimate manual edit of `.sopsy.yml`, run `sopsy doctor` and commit both files.
 - **Recipients** - a loud reminder if no break-glass recipient is configured.
@@ -582,11 +582,11 @@ sopsy keys restore [BACKUP] [--replace-existing] [-n]
 
 Restore the keys file from one of the [backups](key-stores.md#backups-of-your-keys-file) sopsy saves before each change. Without `BACKUP` it lists them, newest first, with the names of the keys in each.
 
-It shows by name and public key what it would add, keep and remove, and which malformed lines it would fix. Then it asks. It saves the current file first, so a restore can be undone with another one.
+It shows by name and public key what it would add, keep and remove, and what happens to each malformed line. Then it asks. No line of the current file is lost: a malformed one becomes a comment starting with `# malformed:`, and only spaces around a key are removed. It saves the current file first, so a restore can be undone with another one.
 
 | Flag | Description |
 | --- | --- |
-| `--replace-existing` | Make the file match the backup: keys that only the current file has are removed. Without it they are kept. Refused when the file holds a plaintext private key, which no backup has. |
+| `--replace-existing` | Make the file match the backup: whatever only the current file has is removed, comments included, and listed first. Without it everything is kept. Refused when the file holds a plaintext private key, commented out or not, which no backup has. |
 | `-n`, `--dry-run` | Show what would change, and change nothing. |
 | `-y`, `--yes` | Do not ask. |
 

@@ -71,14 +71,14 @@ The keys file lists every hardware key you have, and a Secure Enclave key exists
 ```bash
 sopsy keys restore                                          # list the backups
 sopsy keys restore keys-2026-12-23T01-50-00.000Z.txt -n     # show what would change
-sopsy keys restore keys-2026-12-23T01-50-00.000Z.txt        # add what is missing, remove malformed lines
+sopsy keys restore keys-2026-12-23T01-50-00.000Z.txt        # add what is missing, comment out malformed lines
 ```
 
 The copies are not encrypted, because an Enclave or YubiKey entry is useless without the hardware. A plaintext private key (`AGE-SECRET-KEY-…`) is not, so sopsy leaves it out of the copy and tells you.
 
 > [!NOTE]
 >
-> A backup brings back the *reference* to a key. It does not help when the Mac or the YubiKey itself is gone: that is what the break-glass key is for.
+> A backup brings back the *reference* to a key, not the key. A Secure Enclave entry works only on the Mac that made it, and a YubiKey entry only with that YubiKey. On a new Mac, a restored Enclave entry is useless: get a new key with `sopsy join`. When the hardware itself is gone, that is what the break-glass key is for.
 
 ### Console session, Touch ID, and one-laptop testing
 

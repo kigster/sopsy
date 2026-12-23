@@ -47,7 +47,7 @@ pub(super) fn check(line: &str) -> Result<(), Flaw> {
     let trimmed = line.trim();
     Err(if is_valid(trimmed) {
         Flaw::SurroundedBySpaces
-    } else if is_handle(trimmed) || trimmed.starts_with(SECRET_KEY_PREFIX) {
+    } else if starts_like_an_identity(trimmed) {
         Flaw::Damaged
     } else {
         Flaw::NotAnIdentity
@@ -77,6 +77,16 @@ fn is_plugin_name(name: &str) -> bool {
 /// Whether `identity` names a key a plugin holds, valid or not.
 pub(super) fn is_handle(identity: &str) -> bool {
     identity.starts_with(HANDLE_PREFIX)
+}
+
+/// Whether `identity` names a key in a Mac's Secure Enclave.
+pub(super) fn is_enclave_handle(identity: &str) -> bool {
+    identity.starts_with("AGE-PLUGIN-SE-")
+}
+
+/// Whether `text` starts as an identity does, valid or not.
+pub(super) fn starts_like_an_identity(text: &str) -> bool {
+    is_handle(text) || text.starts_with(SECRET_KEY_PREFIX)
 }
 
 /// Whether `line` holds an age secret key, commented out or not.

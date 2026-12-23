@@ -249,7 +249,7 @@ fn a_restored_backup_brings_no_malformed_line() {
         .args(["keys", "restore", &home.backups()[0], "-y"])
         .assert()
         .success()
-        .stdout(contains("skip in the backup, line 6, damaged"));
+        .stdout(contains("do not restore line 6 (damaged"));
     assert_eq!(home.read_keys(), entry("ada", HANDLES[0]));
 }
 
@@ -286,6 +286,7 @@ fn restore_merges_unless_told_to_replace() {
     restore(&["-y"])
         .success()
         .stdout(contains("add: ada (age1se1qada)"))
+        .stdout(contains("only on the Mac that made it"))
         .stdout(contains("keep, not in the backup: bob"));
     let merged = entry("bob", HANDLES[1]) + &entry("ada", HANDLES[0]);
     assert_eq!(home.read_keys(), merged);
@@ -318,9 +319,65 @@ fn restore_repairs_a_damaged_file() {
         .args(["keys", "restore", &backup, "-y"])
         .assert()
         .success()
-        .stdout(contains("fix in the file, line 6, damaged"))
+        .stdout(contains("comment out line 6 (damaged").and(contains("no good copy of it")))
         .stdout(contains(DAMAGED_LINE).not());
-    assert_eq!(home.read_keys(), entry("ada", HANDLES[0]));
+    assert_eq!(
+        home.read_keys(),
+        entry("ada", HANDLES[0]) + &entry("eve", &format!("# malformed: {DAMAGED_LINE}"))
+    );
+    home.sopsy()
+        .arg("doctor")
+        .assert()
+        .success()
+        .stdout(contains("1 key valid").and(contains("is malformed").not()));
+}
+
+/// Our own docs tell members to comment out an old plaintext key, and no backup
+/// has it.
+#[test]
+fn restore_keeps_a_commented_out_private_key() {
+    let home = Home::with_two_keys();
+    let backup = home.backups().remove(0);
+    let secret = "# AGE-SECRET-KEY-1STANDIN";
+    let damaged = format!(
+        "{}# sopsy: old\n{secret}\n{}",
+        entry("ada", HANDLES[0]),
+        entry("bob", DAMAGED_LINE)
+    );
+    home.write_keys(&damaged);
+    home.sopsy()
+        .args(["keys", "restore", &backup, "-y", "--replace-existing"])
+        .assert()
+        .failure()
+        .stderr(contains("plaintext private key (line 5)").and(contains("STANDIN").not()));
+    assert_eq!(home.read_keys(), damaged);
+    home.sopsy()
+        .args(["keys", "restore", &backup, "-y"])
+        .assert()
+        .success()
+        .stdout(contains("comment out line 8"))
+        .stdout(contains("noted as bob (age1se1qbob)").and(contains("STANDIN").not()));
+    assert_eq!(
+        home.read_keys(),
+        damaged.replace(DAMAGED_LINE, &format!("# malformed: {DAMAGED_LINE}"))
+    );
+}
+
+/// Saving only ever adds at the end, whatever is in the file.
+#[test]
+fn a_new_key_leaves_every_other_line_alone() {
+    let home = Home::new();
+    let before = format!(
+        "# a note\r\n\n# AGE-SECRET-KEY-1STANDIN\n{}{}{DAMAGED_LINE}\n# last",
+        entry("ada", HANDLES[0]),
+        entry("ada", HANDLES[0])
+    );
+    home.write_keys(&before);
+    home.keygen("bob", HANDLES[1]).assert().success();
+    assert_eq!(
+        home.read_keys(),
+        format!("{before}\n{}", entry("bob", HANDLES[1]))
+    );
 }
 
 #[test]
@@ -477,6 +534,12 @@ fn doctor_reports_on_the_keys_file() {
         .stdout(contains("lists one key twice (lines 3, 6)"))
         .stdout(contains("mode 644").and(contains("chmod 600")))
         .stdout(contains("`sopsy keys restore`"));
+
+    let leftover = std::fs::File::create(home.path(".sopsy-abc")).unwrap();
+    leftover
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+        .unwrap();
+    doctor().stdout(contains(".sopsy-abc was left behind"));
 
     home.write_keys("age-encryption.org/v1\n");
     doctor().stdout(contains("encrypted with a passphrase"));

@@ -139,7 +139,7 @@ impl Backups {
         let source = source_name(source);
         let (copy, left_out) = without_secret_keys(contents);
         let mut file = tempfile::Builder::new()
-            .prefix(".sopsy-")
+            .prefix(files::TEMPORARY_PREFIX)
             .tempfile_in(&self.directory)?;
         file.write_all(format!("{HEADER}{source}\n").as_bytes())?;
         file.write_all(&copy)?;

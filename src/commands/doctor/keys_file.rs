@@ -57,6 +57,13 @@ fn report(ui: &Ui, health: &Health) {
             exposed.display()
         ));
     }
+    for leftover in &health.leftovers {
+        ui.warn(format!(
+            "{} was left behind when sopsy was killed. It may hold a copy of your keys, plaintext \
+             ones included: check that {path} has everything in it, then delete it",
+            leftover.display()
+        ));
+    }
     match health.backup_times {
         Some((newest, oldest)) => ui.success(format!(
             "{} of the keys file, the newest from {}, the oldest from {}: `sopsy keys restore` \

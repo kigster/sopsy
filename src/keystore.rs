@@ -49,7 +49,7 @@ pub use backups::{Backup, Saved};
 pub use contents::Entry;
 pub use health::{Health, health};
 pub use identity::Flaw;
-pub use restore::{Mode as RestoreMode, Plan as RestorePlan};
+pub use restore::{Malformed, Mode as RestoreMode, Plan as RestorePlan};
 
 use backups::Backups;
 use identity::holds_secret_key;
@@ -129,6 +129,8 @@ fn plaintext_keys_in(contents: &str) -> Vec<PlaintextKey> {
                 line: index + 1,
                 public_key: public_key.take(),
             });
+        } else if contents::is_disabled_entry(line) {
+            public_key = None;
         } else if line.starts_with('#') {
             if let Some(noted) = line.split_whitespace().find(|w| w.starts_with("age1")) {
                 public_key = Some(noted.to_string());

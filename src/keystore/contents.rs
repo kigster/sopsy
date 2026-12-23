@@ -53,6 +53,32 @@ pub(super) fn is_encrypted(contents: &[u8]) -> bool {
         .any(|start| contents.starts_with(start))
 }
 
+/// How a line `sops` rejects starts once sopsy has turned it into a comment.
+pub(super) const MALFORMED_PREFIX: &str = "# malformed: ";
+
+/// A line with its ending, as those two parts. `sops` takes one `\r` before the
+/// line feed for part of the ending, and one at the end of the file.
+pub(super) fn split_ending(raw: &[u8]) -> (&[u8], &[u8]) {
+    let line = raw.strip_suffix(b"\n").unwrap_or(raw);
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    raw.split_at(line.len())
+}
+
+/// The lines of `contents` as bytes, without their endings.
+pub(super) fn raw_lines(contents: &[u8]) -> impl Iterator<Item = &[u8]> {
+    contents
+        .split_inclusive(|&byte| byte == b'\n')
+        .map(|raw| split_ending(raw).0)
+}
+
+/// Whether the comment `line` is an entry that was put out of use, by sopsy or
+/// by hand. What is noted above it is about that entry, not about the next.
+pub(super) fn is_disabled_entry(line: &str) -> bool {
+    line.starts_with(MALFORMED_PREFIX)
+        || line.starts_with('#')
+            && identity::starts_like_an_identity(line.trim_start_matches(['#', ' ', '\t']))
+}
+
 /// The lines of `contents`, split as `sops` splits them.
 pub(super) fn lines(contents: &str) -> impl Iterator<Item = &str> {
     contents
@@ -78,7 +104,7 @@ pub(super) fn identities(contents: &[u8]) -> Vec<Identity> {
     for (index, line) in lines(&contents).enumerate() {
         if line.is_empty() {
             comments.clear();
-        } else if line == super::backups::LEFT_OUT {
+        } else if line == super::backups::LEFT_OUT || is_disabled_entry(line) {
             (label, public_key, comments) = (None, None, Vec::new());
         } else if line.starts_with('#') {
             if let Some(name) = line.strip_prefix(LABEL_PREFIX) {

@@ -20,6 +20,9 @@ pub struct Health {
     pub duplicates: Vec<Vec<usize>>,
     /// Files and directories that other users can get at, with their mode.
     pub exposed: Vec<(PathBuf, u32)>,
+    /// Temporary files that a killed sopsy left behind. One beside the keys file
+    /// may be a full copy of it.
+    pub leftovers: Vec<PathBuf>,
     /// How many backups of it there are.
     pub backup_count: usize,
     /// When the newest and the oldest of them were made.
@@ -51,12 +54,17 @@ fn examine(path: &Path, backups: Option<&Backups>) -> std::io::Result<Health> {
         None => Vec::new(),
     };
     let contents = contents.unwrap_or_default();
+    let mut leftovers = files::leftovers(files::directory_of(&files::target(path)?));
+    if let Some(backups) = backups {
+        leftovers.extend(files::leftovers(backups.directory()));
+    }
     Ok(Health {
         path: path.to_path_buf(),
         entries,
         is_encrypted: contents::is_encrypted(&contents),
         duplicates: duplicates(&contents),
         exposed,
+        leftovers,
         backup_count: saved.len(),
         backup_times: saved
             .first()
@@ -132,6 +140,17 @@ mod tests {
             backups.save(&path, b"x\n").unwrap();
         }
         restrict(backups.directory(), 0o750);
+        // Only the old ones are left behind; a new one may be in use.
+        let old = [
+            path.with_file_name(".sopsy-old"),
+            backups.directory().join(".sopsy-old"),
+        ];
+        for file in &old {
+            let file = std::fs::File::create(file).unwrap();
+            file.set_modified(SystemTime::now() - std::time::Duration::from_secs(3600))
+                .unwrap();
+        }
+        std::fs::write(path.with_file_name(".sopsy-new"), "").unwrap();
 
         let health = examine(&path, Some(&backups)).unwrap();
         let flaws: Vec<_> = health.entries.unwrap().iter().map(|e| e.flaw).collect();
@@ -146,6 +165,7 @@ mod tests {
         assert_eq!(health.duplicates, [[1, 3]]);
         let modes: Vec<u32> = health.exposed.iter().map(|(_, mode)| *mode).collect();
         assert_eq!(modes, [0o775, 0o640, 0o750]);
+        assert_eq!(health.leftovers, old);
         assert_eq!(health.backup_count, 2);
         let (newest, oldest) = health.backup_times.unwrap();
         assert!(newest > oldest);

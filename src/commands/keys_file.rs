@@ -121,32 +121,79 @@ fn is_agreed(ui: &Ui, keys_file: &Path) -> Result<bool> {
     ui.confirm(&format!("Change {}?", keys_file.display()), "--yes", false)
 }
 
+/// One line for each change, in the words of what really happens.
 fn describe_plan(ui: &Ui, plan: &RestorePlan) {
+    let merges = plan.mode == RestoreMode::Merge;
     for entry in &plan.added {
         ui.success(format!("add: {}", describe(entry)));
     }
-    for entry in &plan.removed {
-        ui.warn(format!("remove, not in the backup: {}", describe(entry)));
-    }
-    for entry in &plan.kept {
-        ui.info(format!("keep, not in the backup: {}", describe(entry)));
-    }
-    for (entries, action) in [
-        (&plan.mended, "fix in the file"),
-        (&plan.skipped, "skip in the backup"),
-    ] {
-        for entry in entries {
-            let Some(flaw) = entry.flaw else { continue };
-            let mut line = format!("{action}, line {}, {flaw}", entry.line);
-            if entry.label.is_some() || entry.public_key.is_some() {
-                line.push_str(&format!(": {}", describe(entry)));
-            }
-            ui.warn(line);
+    for entry in &plan.only_in_file {
+        let entry = describe(entry);
+        if merges {
+            ui.info(format!("keep, not in the backup: {entry}"));
+        } else {
+            ui.warn(format!("remove, not in the backup: {entry}"));
         }
     }
-    if !plan.kept.is_empty() {
+    for entry in &plan.trimmed {
+        ui.info(format!(
+            "remove the spaces around line {}: {}",
+            entry.line,
+            describe(entry)
+        ));
+    }
+    for malformed in &plan.malformed {
+        let action = if merges { "comment out" } else { "remove" };
+        let advice = match (malformed.has_good_copy, merges) {
+            (true, _) => "The restored file has a good copy of this key.",
+            (false, true) => {
+                "The backup has no good copy of it. It stays as a comment, in case you can repair it."
+            }
+            (false, false) => "The backup has no good copy of it.",
+        };
+        ui.warn(format!(
+            "{action} line {}. {advice}",
+            describe_malformed(&malformed.entry)
+        ));
+    }
+    if !plan.dropped_comments.is_empty() {
+        ui.warn(format!(
+            "remove the comments on {}",
+            keystore::line_numbers(&plan.dropped_comments)
+        ));
+    }
+    for entry in &plan.malformed_in_backup {
+        let action = if merges {
+            "do not restore"
+        } else {
+            "restore as a comment"
+        };
+        ui.warn(format!(
+            "{action} line {} of the backup",
+            describe_malformed(entry)
+        ));
+    }
+    if merges && !plan.only_in_file.is_empty() {
         ui.info("To remove the keys the backup lacks, add --replace-existing.");
     }
+    if plan.adds_enclave_key {
+        ui.info(
+            "A Secure Enclave key works only on the Mac that made it. On another Mac, get a new \
+             key with `sopsy join`.",
+        );
+    }
+}
+
+/// `5 (not an age identity), noted as ada (age1…)`.
+fn describe_malformed(entry: &Entry) -> String {
+    let mut text = entry.line.to_string();
+    if let Some(flaw) = entry.flaw {
+        text.push_str(&format!(" ({flaw})"));
+    }
+    if entry.label.is_some() || entry.public_key.is_some() {
+        text.push_str(&format!(", noted as {}", describe(entry)));
+    }
+    text
 }
 
 /// An entry by its name and public key, never by its identity.

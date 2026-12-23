@@ -2,6 +2,7 @@
 
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::regular_file;
 
@@ -48,6 +49,35 @@ pub(super) fn target(path: &Path) -> io::Result<PathBuf> {
     Err(io::Error::other("too many symlinks"))
 }
 
+/// How the name of a temporary file starts, beside a keys file and beside its
+/// backups.
+pub(super) const TEMPORARY_PREFIX: &str = ".sopsy-";
+
+/// A change takes far less, so an older temporary file is not in use.
+const LEFTOVER_AGE: Duration = Duration::from_secs(60);
+
+/// The temporary files in `directory` that a killed sopsy left there. None when
+/// it cannot be read.
+pub(super) fn leftovers(directory: &Path) -> Vec<PathBuf> {
+    let is_old = |entry: &std::fs::DirEntry| -> Option<bool> {
+        let metadata = entry.metadata().ok()?;
+        let age = metadata.modified().ok()?.elapsed().ok()?;
+        Some(metadata.is_file() && age > LEFTOVER_AGE)
+    };
+    let mut found: Vec<PathBuf> = std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            name.to_string_lossy().starts_with(TEMPORARY_PREFIX) && is_old(entry) == Some(true)
+        })
+        .map(|entry| entry.path())
+        .collect();
+    found.sort();
+    found
+}
+
 /// New contents for a file, on disk beside it but not yet in its place.
 pub(super) struct Replacement {
     file: tempfile::NamedTempFile,
@@ -59,7 +89,7 @@ impl Replacement {
     /// `target`, and wait until it is on the disk.
     pub(super) fn write(target: &Path, contents: &[u8]) -> io::Result<Self> {
         let mut file = tempfile::Builder::new()
-            .prefix(".sopsy-")
+            .prefix(TEMPORARY_PREFIX)
             .tempfile_in(directory_of(target))?;
         file.write_all(contents)?;
         file.as_file().sync_all()?;
@@ -85,7 +115,7 @@ impl Replacement {
     }
 }
 
-fn directory_of(path: &Path) -> &Path {
+pub(super) fn directory_of(path: &Path) -> &Path {
     path.parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."))

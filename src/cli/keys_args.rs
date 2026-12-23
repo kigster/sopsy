@@ -14,12 +14,12 @@ pub enum KeysCommand {
 #[derive(Debug, Args)]
 pub struct KeysRestoreArgs {
     /// The backup to restore, by the name the list shows. Without one, list the
-    /// backups. Keys that only the current file has are kept, and lines sops
-    /// cannot read are removed.
+    /// backups. Everything in the current file is kept, and lines sops cannot
+    /// read become comments.
     pub backup: Option<String>,
 
-    /// Make the file match the backup, so keys that only the current file has
-    /// are removed from it. The current file is backed up first.
+    /// Make the file match the backup, so whatever only the current file has is
+    /// removed from it. The current file is backed up first.
     #[arg(long, requires = "backup")]
     pub replace_existing: bool,
 
