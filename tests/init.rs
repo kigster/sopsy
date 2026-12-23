@@ -1199,9 +1199,11 @@ fn rerun_keeps_the_existing_encrypted_globs() {
     std::fs::remove_file(dir.path().join(".sopsy.sha")).unwrap();
 
     sopsy_in(dir.path()).args(args).assert().success();
-    let written = std::fs::read_to_string(dir.path().join(".sopsy.yml")).unwrap();
+    let globs = sopsy::config::Config::load_from_dir(dir.path())
+        .unwrap()
+        .encrypted_globs;
     assert!(
-        written.contains("config/*.encrypted.yaml"),
-        "re-run dropped the legacy glob:\n{written}"
+        globs.iter().any(|glob| glob == "config/*.encrypted.yaml"),
+        "re-run dropped the legacy glob: {globs:?}"
     );
 }

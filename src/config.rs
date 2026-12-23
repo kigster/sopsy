@@ -536,11 +536,16 @@ impl Config {
         crate::fs_guard::require_real_repo_file(&checksum_path)?;
         let yaml = self.to_yaml()?;
         crate::fs_guard::write_real_repo_file(path, &yaml)?;
+        self.save_checksum(path, &yaml)
+    }
+
+    /// Write the `.sopsy.sha` sidecar of the config at `path`, whose contents
+    /// are `raw`.
+    pub(crate) fn save_checksum(&self, path: &Path, raw: &str) -> Result<()> {
         crate::fs_guard::write_real_repo_file(
-            &checksum_path,
-            format!("{}\n", self.compute_checksum(&yaml)),
-        )?;
-        Ok(())
+            &Self::checksum_path(path),
+            format!("{}\n", self.compute_checksum(raw)),
+        )
     }
 
     /// Write the configuration to the conventional `.sopsy.yml` inside `dir`.

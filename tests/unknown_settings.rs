@@ -132,32 +132,34 @@ fn every_command_that_rewrites_the_file_keeps_them() {
 }
 
 #[test]
-fn init_run_again_keeps_them_and_says_so() {
-    for options in [&[][..], &["--overwrite"]] {
-        let sandbox = newer_repository();
-        let printed = init(&sandbox, options);
-        assert_keeps_everything(&sandbox, &format!("init {options:?}"));
-        assert!(
-            printed.contains("Kept settings this version of sopsy does not know: agent, future,"),
-            "{printed}"
-        );
-    }
+fn init_run_again_keeps_them() {
+    let sandbox = newer_repository();
+    init(&sandbox, &[]);
+    assert_keeps_everything(&sandbox, "init");
+
+    // Starting over loses the settings sopsy knows, but not these.
+    let printed = init(&sandbox, &["--overwrite"]);
+    assert_keeps_everything(&sandbox, "init --overwrite");
+    assert!(
+        printed.contains("Kept settings this version of sopsy does not know: agent, future,"),
+        "{printed}"
+    );
 }
 
 /// Nobody ran `doctor` after the edit, so the file fails its checksum.
 #[test]
-fn init_run_again_keeps_settings_edited_by_hand() {
+fn overwrite_keeps_settings_edited_by_hand() {
     let sandbox = newer_repository();
     std::fs::write(sandbox.path().join(".sopsy.sha"), "stale\n").unwrap();
-    init(&sandbox, &[]);
-    assert_keeps_everything(&sandbox, "init");
+    init(&sandbox, &["--overwrite"]);
+    assert_keeps_everything(&sandbox, "init --overwrite");
 }
 
 /// A name is not enough: someone else may run `init` under the same one.
 #[test]
 fn a_members_settings_do_not_pass_to_another_person() {
     let sandbox = newer_repository();
-    let printed = init_as(&sandbox, "bob", &[]);
+    let printed = init_as(&sandbox, "bob", &["--overwrite"]);
     let found = settings(&sandbox);
     assert_eq!(found["recipients"][0]["username"], "bob");
     assert_eq!(found["recipients"][0].get("laptop"), None);
@@ -206,7 +208,7 @@ fn init_refuses_a_file_it_cannot_read() {
         assert!(files(&sandbox) == before, "a refused init changed a file");
 
         let printed = init(&sandbox, &["--overwrite"]);
-        assert!(printed.contains("Everything in .sopsy.yml is replaced"));
+        assert!(printed.contains("everything in .sopsy.yml, settings from a newer sopsy"));
         assert_eq!(settings(&sandbox).get("agent"), None);
     }
 }

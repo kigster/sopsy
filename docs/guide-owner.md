@@ -77,7 +77,7 @@ In **interactive** mode, `init` then sets up the break-glass key right away, run
 
 > [!TIP]
 >
-> `init` is idempotent — re-running it preserves existing files unless you pass `--overwrite`. Run `sopsy doctor` afterward to confirm the toolchain and repo are healthy.
+> Running `init` again is safe: it [keeps everything and puts back what is missing](commands.md#running-init-again), unless you pass `--overwrite`. Run `sopsy doctor` afterward to confirm the toolchain and repo are healthy.
 
 ______________________________________________________________________
 

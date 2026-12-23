@@ -72,7 +72,7 @@ Before anything else, `init` installs missing supporting tools (the `sopsy deps`
 
 | Flag | Description |
 | --- | --- |
-| `--overwrite` | Replace an existing `.sops.yaml`, recreate `.env.encrypted`, and reset `encrypted_globs` in `.sopsy.yml`. [Settings this sopsy does not know](how-it-works.md#settings-from-a-newer-sopsy) are kept. |
+| `--overwrite` | Start over: replace `.sops.yaml` and `.env.encrypted`, and reset `.sopsy.yml`, members included. It lists what is lost and asks first; `-y` agrees. [Settings this sopsy does not know](how-it-works.md#settings-from-a-newer-sopsy) are kept. |
 | `--allow-ancestor-repo` | Proceed when the nearest git repository is a parent directory (for example `$HOME`) rather than the current one. |
 | `--skip-deps` | Do not install missing supporting tools. Useful on shared or managed machines where `brew install` must not run. |
 
@@ -97,7 +97,19 @@ sopsy init -y -n ci-bot --allow-stores any \
 
 > [!IMPORTANT]
 >
-> `init` must run inside a git repository - run `git init` first. It is idempotent: existing config files are kept unless `--overwrite` is given.
+> `init` must run inside a git repository - run `git init` first.
+
+### Running `init` again
+
+Once `.sopsy.yml` has an active member, `init` keeps everything and only puts back what is missing:
+
+- **It makes no key and admits nobody.** To ask for access, run `sopsy join`; to replace your key, run `sopsy recipient rotate`.
+- **A flag changes its own setting only.** `--allow-stores` changes the allowed stores. `--recipient-name` and `--username` change the member whose key you pass with `--age-public-key`. A key or person who is not listed is refused.
+- **A missing `.sops.yaml` or `.env.encrypted`** is written for every active member. The new `.env.encrypted` starts from `.env`, or from placeholders: restore the old one from git if you can.
+- **It warns when `.sops.yaml` and `.sopsy.yml` name different people,** and changes neither.
+- **It stops, and changes nothing,** when `.sopsy.yml` cannot be read or fails its checksum. After an edit by hand, run `sopsy doctor` first.
+
+`--overwrite` starts over instead. It first lists the members and settings that are lost, by name, and asks. Without a terminal it needs `-y`. Other encrypted files are not re-keyed: the people who can read them now still can, and nobody else. If `.sopsy.yml` cannot be read, a copy is kept beside it as `.sopsy.yml.<date>.<time>.bak`, unless your `.gitignore` lets git track `*.bak` files.
 
 ## `sopsy doctor`
 

@@ -195,6 +195,12 @@ impl Ui {
         self.yes_flag || self.assumes_yes()
     }
 
+    /// Whether the user accepted, with `-y/--yes` or [`ASSUME_YES_ENV`], what
+    /// `init --overwrite` lists as lost.
+    pub fn consents_to_starting_over(&self) -> bool {
+        self.yes_flag || self.assumes_yes()
+    }
+
     /// Whether the user consented in advance, with `-y/--yes` or
     /// [`ASSUME_YES_ENV`], to sopsy upgrading an outdated tool it depends on
     /// (`brew upgrade`, `cargo install`). A missing terminal alone never

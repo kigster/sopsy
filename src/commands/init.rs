@@ -6,8 +6,9 @@
 //! SOPS-ready: `.sops.yaml` (creation rules), `.env.example`, an encrypted
 //! `.env.encrypted`, `.gitignore` safety rules, and sopsy's own `.sopsy.yml`.
 //!
-//! Every step is idempotent: existing files are preserved unless `--overwrite` is
-//! given, so re-running `init` is always safe.
+//! Run again, it keeps everything that is there and puts back what is missing
+//! ([`rerun`]). `--overwrite` starts over, after listing what that loses
+//! ([`reset`]).
 
 use std::path::Path;
 use std::time::Duration;
@@ -23,6 +24,13 @@ use crate::hardware::{self, Availability, Store, StoreKind};
 use crate::sops::{self, FileType};
 use crate::ui::Ui;
 use crate::{git, keystore};
+
+mod agreement;
+mod existing;
+mod rerun;
+mod reset;
+
+use existing::Existing;
 
 /// Default recipient name when none is supplied. The init-time recipient is
 /// the repository's *admin*: the first entry in `.sopsy.yml`, whose public key
@@ -52,50 +60,48 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     })?;
     guard_repo_root(ui, &cwd, &root, args)?;
     refuse_linked_files(&root)?;
-    refuse_unreadable_config(ui, &root, args.overwrite)?;
     ui.success(format!("Git repository: {}", root.display()));
 
-    // 2. Install missing supporting tools (`sopsy deps`), then preflight the
+    // 2. An earlier `init` left something: keep it, or agree to lose it.
+    let existing = existing::find(&root, args.overwrite)?;
+    if args.overwrite {
+        reset::confirm(ui, args, &root, &existing)?;
+    } else if let Existing::Config(config) = &existing
+        && config.recipients.iter().any(|member| !member.is_pending())
+    {
+        return rerun::run(ui, args, &root, config);
+    }
+
+    // 3. Install missing supporting tools (`sopsy deps`), then preflight the
     //    ones we depend on, and an existing `.sops.yaml` (so a broken one
     //    fails before a key is generated for it).
-    if !args.skip_deps {
-        crate::commands::deps::offer_install(ui)?;
-    }
-    sops::ensure_available()?;
-    ui.success("Found `sops`.");
+    find_tools(ui, args)?;
     let sops_yaml = root.join(".sops.yaml");
-    if sops_yaml.exists() && !args.overwrite {
+    let keeps_sops_yaml = sops_yaml.exists() && !args.overwrite;
+    if keeps_sops_yaml {
         check_existing_sops_yaml(&sops_yaml)?;
     }
 
-    // 3. Decide which key stores members may use, then acquire the admin's
+    // 4. Decide which key stores members may use, then acquire the admin's
     //    recipient (an existing key, or one generated in an allowed store).
-    let required = resolve_allow_stores(ui, args)?;
-    let allowed = if required.is_empty() {
-        None
-    } else {
-        Some(hardware::expand_selectors(&required)?)
-    };
+    let mut config = starting_config(ui, args, &existing)?;
+    let allowed = config.allowed_stores()?;
     //    sops must be able to encrypt to it, and to whoever a kept `.sops.yaml`
     //    already lists, before any file is written.
-    let keeps_sops_yaml = sops_yaml.exists() && !args.overwrite;
     if keeps_sops_yaml {
         key_tools::require_rekeying_tools(ui, &root, &[], None)?;
     }
-    //    The emergency key of step 10 may need a newer age: ask now, so that
+    //    The emergency key of step 11 may need a newer age: ask now, so that
     //    canceling the prompt leaves nothing behind.
-    let emergency_key_type = if wants_break_glass(ui, args) {
-        Some(key_tools::portable_key_type(
-            ui,
-            args.key.post_quantum.key_type(),
-        )?)
-    } else {
-        None
-    };
-    let recipient = acquire_recipient(ui, args, allowed.as_deref())?;
+    let emergency_key_type = emergency_key_type(ui, args)?;
+    let mut recipient = acquire_recipient(ui, args, allowed.as_deref())?;
     key_tools::require_encrypting_tools(ui, &recipient.public_key)?;
+    refuse_pending_member(&config, &recipient)?;
+    if let Existing::Config(previous) = &existing {
+        recipient = with_unknown_settings_of(&recipient, previous);
+    }
 
-    // 4. Print the public recipient prominently.
+    // 5. Print the public recipient prominently.
     ui.header("Your repository recipient");
     ui.info(format!("name: {}", recipient.name));
     if let Some(username) = &recipient.username {
@@ -103,9 +109,12 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     }
     ui.animated_line(&recipient.public_key);
 
-    // 5. `.sops.yaml` creation rules. An existing one keeps its rules and
+    // 6. `.sops.yaml` creation rules. An existing one keeps its rules and
     //    recipients, and gains the admin's key so the admin can decrypt.
-    if sops_yaml.exists() && !args.overwrite {
+    if matches!(existing, Existing::Unreadable(_)) {
+        reset::keep_copy(ui, &root)?;
+    }
+    if keeps_sops_yaml {
         if recipient::add_key_to_sops_yaml(&sops_yaml, &recipient.public_key)? > 0 {
             ui.success(
                 "Added your key to the existing .sops.yaml (pass --overwrite to replace it).",
@@ -118,7 +127,126 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
         ui.success("Wrote .sops.yaml creation rules.");
     }
 
-    // 6. `.env.example` with placeholder variables.
+    // 7. `.env.example` with placeholder variables.
+    ensure_env_example(ui, &root)?;
+
+    // 8. Keep plaintext secrets out of git *before* any ciphertext is created,
+    //    so even a crash mid-encryption lands in an ignored-by-default state.
+    ensure_gitignore(ui, &root)?;
+
+    // 9. `.env.encrypted`, seeded from `.env` if present else `.env.example`.
+    ensure_encrypted_env(ui, &root, args.overwrite)?;
+
+    // 10. Record sopsy's own state in `.sopsy.yml`, the admin first.
+    config.recipients.insert(0, recipient.clone());
+    if config.sops_version.is_none() {
+        config.sops_version = sops::version_text();
+    }
+    let config_path = config.save_to_dir(&root)?;
+    ui.success(format!("Wrote {}.", config_path.display()));
+    let kept = config.unknown_setting_names();
+    if !kept.is_empty() {
+        ui.info(format!(
+            "Kept settings this version of sopsy does not know: {}.",
+            kept.join(", ")
+        ));
+    }
+    if let Existing::Config(previous) = &existing {
+        warn_of_dropped_settings(ui, previous, &kept);
+    }
+    agreement::report(ui, &root, &config);
+
+    // 11. Create the break-glass emergency key while we're here — this is the
+    //     moment the owner is most likely to actually do it. Run with
+    //     staging suppressed so init emits a single --git summary at the end
+    //     rather than the ceremony advising separately (step 13).
+    let has_break_glass = maybe_setup_break_glass(&ui.without_git(), &root, emergency_key_type)?;
+
+    // 12. Final, colorful health summary.
+    print_summary(ui, &recipient, has_break_glass);
+
+    // 13. With --git, stage exactly the files init creates and print commit/PR
+    //     steps. This is the whole set (the break-glass ceremony above ran with
+    //     staging suppressed, so it lands here once, not twice).
+    stage_files(ui, &root)
+}
+
+/// The `.sopsy.yml` to add the admin to: a new one, or a file that has no
+/// active member yet, with all its settings.
+fn starting_config(ui: &Ui, args: &InitArgs, existing: &Existing) -> Result<Config> {
+    if let Existing::Config(existing) = existing
+        && !args.overwrite
+    {
+        let mut config = Config::clone(existing);
+        if let Some(allowed) = parse_allow_stores(&args.allow_stores)? {
+            config.key_policy = (!allowed.is_empty()).then_some(KeyPolicy { allowed });
+        }
+        return Ok(config);
+    }
+    let allowed = resolve_allow_stores(ui, args)?;
+    Ok(Config {
+        key_policy: (!allowed.is_empty()).then_some(KeyPolicy { allowed }),
+        // Kept even with --overwrite, and from a file edited by hand: a newer
+        // sopsy may rely on them.
+        unknown: match existing {
+            Existing::Config(previous) => previous.unknown.clone(),
+            _ => Default::default(),
+        },
+        ..Config::default()
+    })
+}
+
+/// Name the unknown settings of `previous` that are not among those `kept`:
+/// they belonged to members who are no longer listed.
+fn warn_of_dropped_settings(ui: &Ui, previous: &Config, kept: &[String]) {
+    let mut dropped = previous.unknown_setting_names();
+    dropped.retain(|name| !kept.contains(name));
+    if !dropped.is_empty() {
+        ui.warn(format!(
+            "Dropped settings this version of sopsy does not know, with the members they belong \
+             to: {}.",
+            dropped.join(", ")
+        ));
+    }
+}
+
+/// Refuse to list the admin twice, when `config` already has a pending request
+/// with that name or key.
+fn refuse_pending_member(config: &Config, admin: &Recipient) -> Result<()> {
+    let is_listed =
+        |member: &&Recipient| member.name == admin.name || member.public_key == admin.public_key;
+    match config.recipients.iter().find(is_listed) {
+        Some(member) => Err(Error::Validation(format!(
+            "{CONFIG_FILE_NAME} already has a pending request of `{}` with that name or key. \
+             Nothing was changed. Pass another --recipient-name, or take the request out of the \
+             file and run `sopsy doctor` to accept the edit",
+            member.name
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Install missing supporting tools unless `--skip-deps`, and check for `sops`.
+fn find_tools(ui: &Ui, args: &InitArgs) -> Result<()> {
+    if !args.skip_deps {
+        crate::commands::deps::offer_install(ui)?;
+    }
+    sops::ensure_available()?;
+    ui.success("Found `sops`.");
+    Ok(())
+}
+
+/// The type of break-glass key to make, or `None` to make none. It may offer to
+/// upgrade age.
+fn emergency_key_type(ui: &Ui, args: &InitArgs) -> Result<Option<KeyType>> {
+    if !wants_break_glass(ui, args) {
+        return Ok(None);
+    }
+    key_tools::portable_key_type(ui, args.key.post_quantum.key_type()).map(Some)
+}
+
+/// Create `.env.example` unless there is one.
+fn ensure_env_example(ui: &Ui, root: &Path) -> Result<()> {
     let env_example = root.join(".env.example");
     if env_example.exists() {
         ui.info(".env.example already present; keeping it.");
@@ -126,14 +254,16 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
         crate::fs_guard::write_real_repo_file(&env_example, ENV_EXAMPLE_TEMPLATE)?;
         ui.success("Created .env.example.");
     }
+    Ok(())
+}
 
-    // 7. Keep plaintext secrets out of git *before* any ciphertext is created,
-    //    so even a crash mid-encryption lands in an ignored-by-default state.
-    //    `.env.*` is broad, so explicitly un-ignore the plaintext template and
-    //    *all* encrypted artifacts — every `*.encrypted` file (e.g.
-    //    `.env.encrypted`, `.env.example.encrypted`, `config/foo.encrypted`) is
-    //    meant to be committed and must stay visible to git, or membership
-    //    changes can't re-key it.
+/// Add the missing rules that keep plaintext secrets out of git.
+///
+/// `.env.*` is broad, so explicitly un-ignore the plaintext template and *all*
+/// encrypted artifacts — every `*.encrypted` file (e.g. `.env.encrypted`,
+/// `.env.example.encrypted`, `config/foo.encrypted`) is meant to be committed
+/// and must stay visible to git, or membership changes can't re-key it.
+fn ensure_gitignore(ui: &Ui, root: &Path) -> Result<()> {
     let mut gitignore_changed = false;
     for pattern in [
         ".env",
@@ -150,106 +280,60 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
         // `FILE.<stamp>.bak`, whatever the file is called.
         crate::commands::secrets::BACKUP_GITIGNORE_PATTERN,
     ] {
-        gitignore_changed |= git::ensure_gitignored(&root, pattern)?;
+        gitignore_changed |= git::ensure_gitignored(root, pattern)?;
     }
     if gitignore_changed {
         ui.success("Updated .gitignore to keep plaintext secrets out of git.");
     } else {
         ui.info(".gitignore already protects plaintext secrets.");
     }
+    Ok(())
+}
 
-    // 8. `.env.encrypted`, seeded from `.env` if present else `.env.example`.
-    //    The seed is encrypted from a private temp file straight to a string, so
-    //    plaintext is *never* written to the committable artifact path — a failed
-    //    `sops` run can no longer leave a plaintext `.env.encrypted` behind (and
-    //    `!*.encrypted` un-ignores that path, so a leak there would be
-    //    committable). The ciphertext is written only on success.
+/// Encrypt `.env.encrypted` unless there is one, or anew when `overwrite`.
+///
+/// The seed is encrypted from a private temp file straight to a string, so
+/// plaintext is *never* written to the committable artifact path — a failed
+/// `sops` run can no longer leave a plaintext `.env.encrypted` behind (and
+/// `!*.encrypted` un-ignores that path, so a leak there would be committable).
+/// The ciphertext is written only on success.
+fn ensure_encrypted_env(ui: &Ui, root: &Path, overwrite: bool) -> Result<()> {
     let env_encrypted = root.join(".env.encrypted");
-    if env_encrypted.exists() && !args.overwrite {
+    if env_encrypted.exists() && !overwrite {
         ui.info(
             ".env.encrypted already present; leaving it untouched (pass --overwrite to recreate).",
         );
-    } else {
-        let seed = read_seed(&root)?;
-        // NamedTempFile is created 0600 in the system temp dir (outside the repo)
-        // and removed when it drops, so the plaintext seed never lands anywhere
-        // committable.
-        let seed_file = tempfile::NamedTempFile::new()?;
-        std::fs::write(seed_file.path(), &seed)?;
-        let spinner = ui.spinner("Encrypting .env.encrypted with sops…");
-        let ciphertext = sops::encrypt_to_bytes(seed_file.path(), FileType::Dotenv, &env_encrypted);
-        spinner.finish_and_clear();
-        crate::fs_guard::write_real_repo_file(&env_encrypted, ciphertext?)?;
-        ui.success("Encrypted .env.encrypted.");
+        return Ok(());
     }
-
-    // 9. Record sopsy's own state in `.sopsy.yml`. A re-run without --overwrite
-    //    keeps the globs an existing file selects (a legacy file without the
-    //    key gets the legacy layout's), so files it managed stay managed.
-    //    Settings this sopsy does not know are kept even with --overwrite, and
-    //    from a file edited by hand too: a newer sopsy may rely on them.
-    let encrypted_globs = match Config::load_from_dir(&root) {
-        Ok(existing) if !args.overwrite => existing.encrypted_globs,
-        _ => Config::default().encrypted_globs,
-    };
-    let previous = Config::load_unverified(root.join(CONFIG_FILE_NAME))
-        .map(|(previous, _)| previous)
-        .unwrap_or_default();
-    let previous_unknown = previous.unknown_setting_names();
-    let config = Config {
-        recipients: vec![with_unknown_settings_of(&recipient, &previous)],
-        sops_version: sops::version_text(),
-        key_policy: (!required.is_empty()).then_some(KeyPolicy { allowed: required }),
-        encrypted_globs,
-        unknown: previous.unknown,
-        ..Config::default()
-    };
-    let config_path = config.save_to_dir(&root)?;
-    ui.success(format!("Wrote {}.", config_path.display()));
-    let kept = config.unknown_setting_names();
-    if !kept.is_empty() {
-        ui.info(format!(
-            "Kept settings this version of sopsy does not know: {}.",
-            kept.join(", ")
-        ));
-    }
-    let dropped: Vec<String> = previous_unknown
-        .into_iter()
-        .filter(|name| !kept.contains(name))
-        .collect();
-    if !dropped.is_empty() {
-        ui.warn(format!(
-            "Dropped settings this version of sopsy does not know, with the members they belong \
-             to: {}.",
-            dropped.join(", ")
-        ));
-    }
-
-    // 10. Create the break-glass emergency key while we're here — this is the
-    //     moment the owner is most likely to actually do it. Run with
-    //     staging suppressed so init emits a single --git summary at the end
-    //     rather than the ceremony advising separately (step 12).
-    let has_break_glass = maybe_setup_break_glass(&ui.without_git(), &root, emergency_key_type)?;
-
-    // 11. Final, colorful health summary.
-    print_summary(ui, &recipient, has_break_glass);
-
-    // 12. With --git, stage exactly the files init creates and print commit/PR
-    //     steps. This is the whole set (the break-glass ceremony above ran with
-    //     staging suppressed, so it lands here once, not twice).
-    if ui.stage_requested() {
-        let sopsy_yml = root.join(CONFIG_FILE_NAME);
-        let files = [
-            root.join(".sops.yaml"),
-            root.join(".env.example"),
-            root.join(".env.encrypted"),
-            root.join(".gitignore"),
-            sopsy_yml.clone(),
-            Config::checksum_path(&sopsy_yml),
-        ];
-        git::stage_and_advise(ui, &root, &files, "Add sopsy-managed encrypted secrets")?;
-    }
+    let seed = read_seed(root)?;
+    // NamedTempFile is created 0600 in the system temp dir (outside the repo)
+    // and removed when it drops, so the plaintext seed never lands anywhere
+    // committable.
+    let seed_file = tempfile::NamedTempFile::new()?;
+    std::fs::write(seed_file.path(), &seed)?;
+    let spinner = ui.spinner("Encrypting .env.encrypted with sops…");
+    let ciphertext = sops::encrypt_to_bytes(seed_file.path(), FileType::Dotenv, &env_encrypted);
+    spinner.finish_and_clear();
+    crate::fs_guard::write_real_repo_file(&env_encrypted, ciphertext?)?;
+    ui.success("Encrypted .env.encrypted.");
     Ok(())
+}
+
+/// With `--git`, stage every file `init` manages and print the next steps.
+fn stage_files(ui: &Ui, root: &Path) -> Result<()> {
+    if !ui.stage_requested() {
+        return Ok(());
+    }
+    let sopsy_yml = root.join(CONFIG_FILE_NAME);
+    let files = [
+        root.join(".sops.yaml"),
+        root.join(".env.example"),
+        root.join(".env.encrypted"),
+        root.join(".gitignore"),
+        sopsy_yml.clone(),
+        Config::checksum_path(&sopsy_yml),
+    ];
+    git::stage_and_advise(ui, root, &files, "Add sopsy-managed encrypted secrets")
 }
 
 /// Whether `init` creates the break-glass emergency key: always when a person
@@ -627,29 +711,6 @@ fn render_sops_yaml(age_recipients: &str) -> String {
     )
 }
 
-/// Refuse to replace a `.sopsy.yml` in `root` that cannot be read, before a key
-/// is made or anything is written: whatever it says would be lost, a newer
-/// sopsy's settings included. `overwrite` agrees to that.
-fn refuse_unreadable_config(ui: &Ui, root: &Path, overwrite: bool) -> Result<()> {
-    let path = root.join(CONFIG_FILE_NAME);
-    if !path.exists() {
-        return Ok(());
-    }
-    match Config::load_unverified(&path) {
-        Ok(_) => Ok(()),
-        Err(error) if overwrite => {
-            ui.warn(format!(
-                "Everything in {CONFIG_FILE_NAME} is replaced, because it cannot be read: {error}"
-            ));
-            Ok(())
-        }
-        Err(error) => Err(Error::Validation(format!(
-            "{error}\nNothing was changed. Correct the file, or upgrade sopsy if a newer version \
-             wrote it. `sopsy init --overwrite` replaces it, and everything in it is lost"
-        ))),
-    }
-}
-
 /// Every file `init` reads or writes in the repository, refused up front when
 /// one is a symlink, so no key is generated for a run that would stop there.
 fn refuse_linked_files(root: &Path) -> Result<()> {
@@ -694,14 +755,19 @@ fn print_summary(ui: &Ui, recipient: &Recipient, has_break_glass: bool) {
     if has_break_glass {
         ui.blank();
     } else {
-        ui.banner_warn(
-            "IMPORTANT — Break-glass: create a separate emergency age key and store it offline \
+        print_break_glass_reminder(ui);
+    }
+    ui.animated_line("Happy encrypting!");
+}
+
+/// Say loudly that there is no break-glass key.
+fn print_break_glass_reminder(ui: &Ui) {
+    ui.banner_warn(
+        "IMPORTANT — Break-glass: create a separate emergency age key and store it offline \
              (e.g. in 1Password), shared with only a few admins: `sopsy recipient break-glass \
              -o break-glass`. Without it, losing the device or keychain that holds your key \
              means losing access to every secret.",
-        );
-    }
-    ui.animated_line("Happy encrypting!");
+    );
 }
 
 #[cfg(test)]
