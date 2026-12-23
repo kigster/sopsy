@@ -73,7 +73,7 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 >
 > **Keys and stores**
 >
-> - **New hardware keys are post-quantum (`age1tagpq1…`), and whoever encrypts to one needs `age-plugin-tagpq`.** It comes with age: 1.4.0 from Homebrew, or 1.3.2 and newer from age's release archive. This holds for a Secure Enclave key on macOS 26 and for a YubiKey key with `age-plugin-yubikey` 0.6.0. Existing `age1se1…` and `age1yubikey1…` keys stay as they are.
+> - **New hardware keys are post-quantum (`age1tagpq1…`), and whoever encrypts to one needs `age-plugin-tagpq`.** It comes with age: 1.4.0 from Homebrew, or 1.3.2 and newer from age's release archive. This holds for a Secure Enclave key on Apple Silicon with macOS 26, and for a YubiKey key with `age-plugin-yubikey` 0.6.0. Existing `age1se1…` and `age1yubikey1…` keys stay as they are.
 >   - **Before the first such key joins,** have every member, and every CI job that encrypts or re-keys, upgrade sopsy and run `sopsy deps`. Without the helper they can still decrypt, `edit` and `set`, but not `encrypt`, `approve`, change recipients or run `rotate-data-key`.
 >   - **sopsy 2.3.0 cannot `approve` or `recipient add` such a key.** Upgrade the approver, or make the key with `--no-pq`. For a YubiKey that key still needs `age-plugin-tag`, which comes with age too.
 >   - **The owner of an `age1tag1…` or `age1tagpq1…` key needs `age-plugin-se` 0.3.0 or `age-plugin-yubikey` 0.6.0.** With an older plugin, files that a teammate re-keys with age 1.4.0 stop opening until the plugin is upgraded. See [which plugin version decrypts a tag key](docs/key-stores.md#which-plugin-version-decrypts-a-tag-key).

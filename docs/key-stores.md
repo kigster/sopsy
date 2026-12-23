@@ -56,7 +56,7 @@ Each developer owns an individual key pair. On a Mac with a Secure Enclave (Appl
 
 - **What a post-quantum key takes here:** an Apple Silicon Mac with macOS 26 or newer, `age-plugin-se` 0.3.0 or newer, and `age-plugin-tagpq` on `PATH`, which comes with age. sopsy offers to upgrade the tools (see [Outdated tools](#outdated-tools)).
 - **The Enclave protects both halves.** The ML-KEM-768 key and the P-256 key are both generated and used inside the Enclave, behind the same Touch ID or passcode rule, and neither can be read out. This is unlike a [YubiKey](#which-yubikey-key-types-sopsy-makes), whose ML-KEM half can. The handle in `keys.txt` is longer because it refers to two keys.
-- **Older macOS:** the Enclave has [ML-KEM keys](https://developer.apple.com/documentation/cryptokit/secureenclave/mlkem768) only since macOS 26. Before that, `age-plugin-se` refuses to make one, so sopsy makes an `age1se1…` key.
+- **Older macOS, and Intel Macs:** the Enclave has [ML-KEM keys](https://developer.apple.com/documentation/cryptokit/secureenclave/mlkem768) only since macOS 26. Before that, `age-plugin-se` refuses to make one, so sopsy makes an `age1se1…` key. It does the same on an Intel Mac with a T2 chip, whatever its macOS.
 - **Existing `age1se1…` keys keep working** and are never replaced by themselves. A classic key cannot be turned into a post-quantum one; `sopsy recipient rotate -s enclave` swaps in a new key when you choose to.
 - **One key can have several names.** `age1se1…` and `age1tag1…` are the same P-256 key written two ways, and a post-quantum key also has an `age1se1…` name for its P-256 half. sopsy registers a post-quantum key only as `age1tagpq1…`: encrypting to the other name leaves out the ML-KEM half.
 - **Teammates and CI:** everyone who encrypts or re-keys needs `age-plugin-tagpq` for an `age1tagpq1…` key, on Linux too, and `age-plugin-se` for an `age1se1…` one. Decrypting with their own key needs neither.
@@ -118,7 +118,7 @@ Homebrew installs `age-plugin-se` only on Apple Silicon with macOS 26 or newer. 
 | 26 or newer (Intel with a T2 chip) | [the latest](https://github.com/remko/age-plugin-se/releases/latest) |
 | 13 to 15 | [0.1.4](https://github.com/remko/age-plugin-se/releases/tag/v0.1.4); newer releases need macOS 26 |
 
-Follow the plugin's own steps for a [pre-built binary](https://github.com/remko/age-plugin-se#pre-built-binary). The downloads are not notarized by Apple, so macOS may block the file until you do the step for trusting it. Release 0.1.4 makes `age1se1…` keys only, which is the kind sopsy uses in the Enclave.
+Follow the plugin's own steps for a [pre-built binary](https://github.com/remko/age-plugin-se#pre-built-binary). The downloads are not notarized by Apple, so macOS may block the file until you do the step for trusting it. On all these Macs a new key is a classic `age1se1…` one: release 0.1.4 makes no other kind, and sopsy makes a post-quantum `age1tagpq1…` key only on Apple Silicon with macOS 26 or newer.
 
 Once `age-plugin-se` is on your `PATH`, `sopsy doctor` shows the Enclave as available. Until you do, `--store auto` stops on such a Mac instead of using the keychain:
 
