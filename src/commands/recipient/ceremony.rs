@@ -2,7 +2,7 @@
 //! disk for the operator to store offline, delete the local copies, then
 //! register the recipient and re-key.
 
-use super::key_files::KeyFiles;
+use super::key_files::{INTERRUPTED, KeyFiles};
 use super::portable_key::{PortableKeyKind, PortableKeyType, Registration, generate};
 use super::*;
 use crate::cli::RecipientBreakGlassArgs;
@@ -70,7 +70,7 @@ fn file_ceremony(
 
     let paths = KeyFiles::paths(output, overwrite)?;
     let keypair = generate(ui, kind, key_type)?;
-    let files = KeyFiles::write(paths, &keypair.identity, &keypair.public_key)?;
+    let files = KeyFiles::write(paths, &keypair.identity, &keypair.public_key, overwrite)?;
     ui.success(format!("wrote private key to {}", files.private.display()));
     ui.success(format!("wrote public key to {}", files.public.display()));
 
@@ -82,15 +82,21 @@ fn file_ceremony(
     ui.info(format!("  • {}", files.private.display()));
     ui.info(format!("  • {}", files.public.display()));
     ui.warn("Both files will be DELETED from this machine as soon as you type `stored`.");
+    ui.warn(
+        "Copy them, do not move them. Ctrl-C deletes them too and registers nothing: a copy you \
+         already stored then opens nothing.",
+    );
     if assume_yes {
         ui.info(format!(
             "{ASSUME_YES_ENV} set — assuming the keys are stored; continuing."
         ));
-    } else {
-        ui.wait_for_word(
-            "Type `stored` and press ENTER once both files are in a secure, offline store:",
-            "stored",
-        )?;
+    } else if let Err(err) = ui.wait_for_word(
+        "Type `stored` and press ENTER once both files are in a secure, offline store:",
+        "stored",
+    ) {
+        drop(files);
+        crate::ui::stderr::warn(INTERRUPTED);
+        return Err(err);
     }
 
     // The only surviving private key now lives in the out-of-band store (a

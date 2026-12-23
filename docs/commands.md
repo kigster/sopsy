@@ -335,7 +335,9 @@ sopsy recipient break-glass -o break-glass
 
 > [!IMPORTANT]
 >
-> This step is interactive by design: it waits for you to type `stored` before it deletes the only local copy. A bare ENTER, or anything typed before the question, does not count. Input must be a terminal, and sopsy must run in its foreground. sopsy deletes the files only if they still hold the key it made. Otherwise it leaves the changed file there and registers nothing.
+> This step is interactive by design: it waits for you to type `stored` before it deletes the only local copy. A bare ENTER, or anything typed before the question, does not count. Input must be a terminal, and sopsy must run in its foreground. sopsy deletes the files only if they still hold the key it made. If the private file changed or is gone, sopsy cannot tell which key you stored, or whether you stored one, so it registers nothing: copy the file, do not move it.
+>
+> Ctrl-C deletes the files as well and registers nothing, and so does closing the terminal. Ctrl-Z only suspends sopsy, with both files still on disk: continue with `fg`.
 >
 > If re-keying fails after that, sopsy puts the repository files back and says so. The key you stored then opens nothing: do not keep it, and run the command again for a new one.
 >

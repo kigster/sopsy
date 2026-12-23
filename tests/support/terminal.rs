@@ -124,6 +124,12 @@ impl Terminal {
         assert_eq!(unsafe { libc::kill(self.child.id() as _, signal) }, 0);
     }
 
+    /// Whether the child has ended.
+    pub fn has_ended(&mut self) -> bool {
+        self.read();
+        self.child.try_wait().unwrap().is_some()
+    }
+
     /// Wait for the child to end.
     pub fn finish(&mut self) -> ExitStatus {
         let deadline = Instant::now() + PATIENCE;

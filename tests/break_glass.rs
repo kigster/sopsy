@@ -112,6 +112,7 @@ fn an_interrupted_ceremony_leaves_no_key_and_registers_none() {
             }
             None => terminal.signal(libc::SIGTERM),
         }
+        terminal.expect("A copy you already stored opens nothing");
         assert!(!terminal.finish().success(), "{}", terminal.output);
         assert_eq!(machine.repository_files(), before, "{keys:?}");
     }
@@ -135,6 +136,154 @@ fn a_file_that_changed_meanwhile_is_kept_and_nothing_is_registered() {
         "AGE-SECRET-KEY-1ANOTHER\n"
     );
     assert!(!is_registered(&machine));
+}
+
+/// Something took the only copy, so nobody can say that it was stored.
+#[test]
+fn a_file_that_is_gone_registers_nothing() {
+    let machine = repository();
+    let before = machine.repository_files();
+    let mut terminal = Terminal::start(machine.at_a_terminal(&CEREMONY));
+    terminal.expect("do not move them").expect(QUESTION);
+    std::fs::remove_file(machine.path("repo/bg.private")).unwrap();
+    terminal.send("stored\r").expect("cannot find");
+    assert!(!terminal.finish().success());
+    assert_eq!(machine.repository_files(), before, "{}", terminal.output);
+}
+
+/// An `age-keygen` that takes a second and makes another key each time.
+fn with_a_new_key_each_time() -> Machine {
+    let machine = repository();
+    write_executable(
+        machine.path("cargo/bin/age-keygen"),
+        "#!/bin/sh\n[ \"$1\" = --version ] && echo 'age-keygen 1.4.0' && exit\nsleep 1\n\
+         echo \"# public key: age1pq1key$$\"; echo \"AGE-SECRET-KEY-PQ-1KEY$$\"\n",
+    );
+    machine
+}
+
+/// Both look for the files before either writes them.
+#[test]
+fn of_two_runs_at_once_only_one_makes_a_key() {
+    let machine = with_a_new_key_each_time();
+    let mut runs = [(), ()].map(|()| Terminal::start(machine.at_a_terminal(&CEREMONY)));
+    // One ends by itself; the other waits for the word.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let (refused, waits) = loop {
+        assert!(std::time::Instant::now() < deadline, "both runs made a key");
+        if let Some(at) = (0..2).find(|&at| runs[at].has_ended()) {
+            break (at, 1 - at);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    runs[refused].expect("already exists");
+    runs[waits].expect(QUESTION);
+    let stored = std::fs::read_to_string(machine.path("repo/bg.private")).unwrap();
+    let number = stored.split("PQ-1KEY").nth(1).unwrap().trim();
+    runs[waits].send("stored\r").expect("`break-glass` added");
+    assert!(runs[waits].finish().success());
+    let members = std::fs::read_to_string(machine.path("repo/.sopsy.yml")).unwrap();
+    assert!(
+        members.contains(&format!("age1pq1key{number}")),
+        "{members}"
+    );
+}
+
+#[test]
+fn a_run_whose_key_was_replaced_registers_nothing() {
+    let machine = with_a_new_key_each_time();
+    let mut first = Terminal::start(machine.at_a_terminal(&CEREMONY));
+    first.expect(QUESTION);
+    let replacing = [&CEREMONY[..], &["--overwrite"]].concat();
+    let mut second = Terminal::start(machine.at_a_terminal(&replacing));
+    second.expect(QUESTION).send("stored\r").expect("added");
+    assert!(second.finish().success());
+    first.send("stored\r").expect("cannot find");
+    assert!(!first.finish().success());
+    let members = std::fs::read_to_string(machine.path("repo/.sopsy.yml")).unwrap();
+    assert_eq!(members.matches("age1pq1key").count(), 1, "{members}");
+}
+
+/// Ada pulls while sopsy waits.
+#[test]
+fn members_that_arrive_during_the_wait_are_kept() {
+    let machine = repository();
+    let members = machine.path("repo/.sopsy.yml");
+    let pull = |name: &str| {
+        let mut text = std::fs::read_to_string(&members).unwrap();
+        text.push_str(&format!("- name: {name}\n  public_key: age1q{name}\n"));
+        std::fs::write(&members, text).unwrap();
+    };
+    let mut terminal = Terminal::start(machine.at_a_terminal(&CEREMONY));
+    terminal.expect(QUESTION);
+    pull("grace");
+    terminal.send("stored\r").expect("`break-glass` added");
+    assert!(terminal.finish().success());
+    let text = std::fs::read_to_string(&members).unwrap();
+    assert!(
+        text.contains("age1qgrace") && text.contains(PUBLIC_KEY),
+        "{text}"
+    );
+}
+
+/// The name was free when sopsy started.
+#[test]
+fn a_name_taken_during_the_wait_is_refused() {
+    let machine = repository();
+    let members = machine.path("repo/.sopsy.yml");
+    let mut terminal = Terminal::start(machine.at_a_terminal(&CEREMONY));
+    terminal.expect(QUESTION);
+    let pulled = "recipients:\n- name: break-glass\n  public_key: age1qpulled\n";
+    std::fs::write(&members, pulled).unwrap();
+    terminal
+        .send("stored\r")
+        .expect("`break-glass` already exists")
+        .expect("decrypts nothing");
+    assert!(!terminal.finish().success());
+    assert_eq!(std::fs::read_to_string(&members).unwrap(), pulled);
+}
+
+/// A directory that became read-only keeps the plaintext key: say where.
+#[test]
+fn a_key_file_that_cannot_be_deleted_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    for keys in ["\x03", "stored\r"] {
+        let machine = repository();
+        let keys_directory = machine.path("keys");
+        std::fs::create_dir(&keys_directory).unwrap();
+        let mode = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&keys_directory, mode).unwrap();
+        };
+        let ceremony = ["recipient", "break-glass", "-o", "../keys/bg"];
+        let mut terminal = Terminal::start(machine.at_a_terminal(&ceremony));
+        terminal.expect(QUESTION);
+        mode(0o500);
+        if std::fs::File::create(keys_directory.join("probe")).is_ok() {
+            return; // root may write anywhere
+        }
+        terminal
+            .send(keys)
+            .expect("could not delete ../keys/bg.private")
+            .expect("in plaintext: delete it yourself")
+            .expect("no recipient was");
+        assert!(!terminal.finish().success());
+        mode(0o700);
+        assert!(!is_registered(&machine));
+    }
+}
+
+/// It has an emergency key, so nobody has to store one.
+#[test]
+fn init_needs_no_terminal_for_input_when_it_makes_no_key() {
+    let machine = repository();
+    let members = machine.path("repo/.sopsy.yml");
+    let mut text = std::fs::read_to_string(&members).unwrap();
+    text.push_str("- name: break-glass\n  public_key: age1qvault\n  break_glass: true\n");
+    std::fs::write(&members, text).unwrap();
+    let sopsy = machine.at_a_terminal(&["init", "--skip-deps"]);
+    let mut terminal = Terminal::start_through_sh("\"$0\" \"$@\" </dev/null", &sopsy);
+    assert!(terminal.finish().success(), "{}", terminal.output);
 }
 
 /// A pipe on standard input would answer for the person who stores the key.

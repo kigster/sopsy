@@ -59,13 +59,6 @@ pub(crate) fn example_variables() -> impl Iterator<Item = &'static str> {
 /// Run repository initialization.
 pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     ui.header("sopsy init — bootstrapping your encrypted repository");
-    if wants_break_glass(ui, args) && !ui.assumes_yes() && !ui.can_wait_for_a_word() {
-        return Err(Error::NonInteractive {
-            prompt: "type `stored` once the emergency key is stored safely".into(),
-            flag: "--no-emergency-keys (or run sopsy in the foreground, with a terminal for input)"
-                .into(),
-        });
-    }
 
     // 1. Resolve the repository root from the current directory.
     let cwd = std::env::current_dir()?;
@@ -256,10 +249,17 @@ fn find_tools(ui: &Ui, args: &InitArgs) -> Result<()> {
 }
 
 /// The type of break-glass key to make, or `None` to make none. It may offer to
-/// upgrade age.
+/// upgrade age. Refuses where nobody could say that the key is stored.
 fn emergency_key_type(ui: &Ui, args: &InitArgs) -> Result<Option<KeyType>> {
     if !wants_break_glass(ui, args) {
         return Ok(None);
+    }
+    if !ui.assumes_yes() && !ui.can_wait_for_a_word() {
+        return Err(Error::NonInteractive {
+            prompt: "type `stored` once the emergency key is stored safely".into(),
+            flag: "--no-emergency-keys (or run sopsy in the foreground, with a terminal for input)"
+                .into(),
+        });
     }
     key_tools::portable_key_type(ui, args.key.post_quantum.key_type()).map(Some)
 }
