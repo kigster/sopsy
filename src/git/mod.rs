@@ -10,7 +10,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use crate::error::{Error, Result};
-use crate::ui::Ui;
+use crate::shell_words;
+use crate::ui::{Ui, printable};
 
 /// The name of the external binary this module drives.
 pub const GIT_BIN: &str = "git";
@@ -276,30 +277,11 @@ pub fn changed_since(repo: &Path, base: &str) -> Result<Vec<PathBuf>> {
     Ok(nul_separated_paths(&output.stdout))
 }
 
-/// The current branch name, or `None` on a detached HEAD.
-///
-/// Uses `symbolic-ref` rather than `rev-parse --abbrev-ref` so it still returns
-/// the branch name on an *unborn* branch (a fresh repo with no commits yet,
-/// exactly the state right after `sopsy init`).
-pub fn current_branch(repo: &Path) -> Option<String> {
-    let output = git(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if branch.is_empty() {
-        None
-    } else {
-        Some(branch)
-    }
-}
-
 /// Stage `files` and print copy-pasteable commit + pull-request instructions.
 ///
 /// The entry point for the global `--git` flag: a command that just changed
 /// files passes the concrete set it touched plus a commit subject. Only files
-/// that exist are staged (see [`stage`]), and the printed `git push`/`gh pr`
-/// lines are tailored to the current branch.
+/// that exist are staged (see [`stage`]).
 pub fn stage_and_advise(
     ui: &Ui,
     repo: &Path,
@@ -313,31 +295,55 @@ pub fn stage_and_advise(
         return Ok(());
     }
     for path in &staged {
-        ui.success(format!("git add {}", relative_display(repo, path)));
+        let path = path.strip_prefix(repo).unwrap_or(path);
+        ui.success(
+            match pathspec(path).as_deref().and_then(shell_words::argument) {
+                Some(argument) => format!("git add {argument}"),
+                None => format!("staged {}", printable(path.display())),
+            },
+        );
     }
 
     ui.header("Next: commit and open a pull request");
-    ui.command(format!("git commit -m {}", quote(commit_subject)));
-    match current_branch(repo) {
-        Some(branch) => ui.command(format!("git push -u origin {branch}")),
-        None => ui.command("git push -u origin HEAD"),
-    }
+    ui.command(commit_command(commit_subject));
+    explain_missing_subject(ui, commit_subject);
+    // Never the branch's name: a pull request chooses it, and git reads the `+`
+    // of a branch `+main` as a forced push of `main`.
+    ui.command("git push -u origin HEAD");
     ui.command("gh pr create --fill   # or open a pull request on your Git host");
     Ok(())
 }
 
-/// Display `path` relative to `repo` when possible, for tidy `git add` output.
-fn relative_display(repo: &Path, path: &Path) -> String {
-    path.strip_prefix(repo)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .into_owned()
+/// `path` as git reads it for this one file, in a command to print. git takes
+/// `*`, `?`, `[…]`, `\` and a leading `:` for a pattern. `None` when `path` is
+/// not UTF-8. It is not quoted for a shell.
+pub(crate) fn pathspec(path: &Path) -> Option<String> {
+    let path = path.to_str()?;
+    let is_pattern = path.starts_with(':') || path.contains(['*', '?', '[', '\\']);
+    Some(if is_pattern {
+        format!(":(literal){path}")
+    } else {
+        path.to_string()
+    })
 }
 
-/// Double-quote a commit subject for safe shell copy-paste, escaping `\` and `"`.
-fn quote(subject: &str) -> String {
-    let escaped = subject.replace('\\', "\\\\").replace('"', "\\\"");
-    format!("\"{escaped}\"")
+/// The command that commits with `subject`, to paste. A subject that cannot be
+/// shown safely is left out, and [`explain_missing_subject`] says so.
+pub(crate) fn commit_command(subject: &str) -> String {
+    match shell_words::option_value(subject) {
+        Some(subject) => format!("git commit -m {subject}"),
+        None => "git commit".into(),
+    }
+}
+
+/// Say why [`commit_command`] has no message, if it has none.
+pub(crate) fn explain_missing_subject(ui: &Ui, subject: &str) {
+    if shell_words::option_value(subject).is_none() {
+        ui.info(format!(
+            "     Write the message yourself: a name in it {}.",
+            shell_words::NOT_SHOWN
+        ));
+    }
 }
 
 /// Ensure `pattern` is present in the repository's `.gitignore`, appending it if
@@ -375,25 +381,21 @@ pub fn ensure_gitignored(repo: &Path, pattern: &str) -> Result<bool> {
 mod tests {
     use super::*;
 
-    // The public `stage` / `current_branch` / `stage_and_advise` are exercised
+    // The public `stage` / `stage_and_advise` are exercised
     // against a real repo in `tests/git.rs`; here we cover only the private
     // formatting helpers, which integration tests cannot reach.
 
     #[test]
-    fn quote_escapes_quotes_and_backslashes() {
-        assert_eq!(quote("simple"), "\"simple\"");
-        assert_eq!(quote(r#"a "b" \c"#), r#""a \"b\" \\c""#);
-    }
-
-    #[test]
-    fn relative_display_strips_the_repo_prefix() {
-        let repo = Path::new("/repo");
-        assert_eq!(
-            relative_display(repo, Path::new("/repo/.sops.yaml")),
-            ".sops.yaml"
-        );
-        // Paths outside the repo are shown verbatim.
-        assert_eq!(relative_display(repo, Path::new("/other/x")), "/other/x");
+    fn only_a_path_git_would_read_as_a_pattern_is_marked() {
+        for path in ["config/app.yaml.encrypted", "a b", "-rf", "a:b", "$(x)"] {
+            assert_eq!(pathspec(Path::new(path)).unwrap(), path);
+        }
+        for path in ["*", "a?", "[ab]", r"a\b", ":a", ":!a"] {
+            assert_eq!(
+                pathspec(Path::new(path)).unwrap(),
+                format!(":(literal){path}")
+            );
+        }
     }
 
     /// Issue #100: `.gitignore` is committed, so editing it keeps its mode.

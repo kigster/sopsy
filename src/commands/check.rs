@@ -35,8 +35,9 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::fs_guard::{repo_link, symlink_target};
 use crate::git;
+use crate::shell_words::option_value;
 use crate::sops::{CreationRules, suffix};
-use crate::ui::Ui;
+use crate::ui::{Ui, printable};
 
 /// Record a simple boolean invariant: print a `✔`/`✗` line and remember the
 /// failure key so the caller can fail the process with a useful summary.
@@ -355,11 +356,14 @@ fn check_tracked_backups(ui: &Ui, tracked: &[PathBuf], failures: &mut Vec<String
         return;
     }
     for backup in backups {
-        let shown = backup.to_string_lossy();
+        let shown = printable(backup.to_string_lossy());
+        let command = match git::pathspec(backup).as_deref().and_then(option_value) {
+            Some(path) => format!("git rm --cached -- {path}"),
+            None => "git rm --cached".into(),
+        };
         ui.failure(format!(
-            "tracked file `{shown}` is a plaintext backup; untrack it with \
-             `git rm --cached -- {}` (its contents stay in git history)",
-            shell_quoted(&shown)
+            "tracked file `{shown}` is a plaintext backup; untrack it with `{command}` (its \
+             contents stay in git history)"
         ));
     }
     failures.push("tracked-backup".to_string());
@@ -383,20 +387,6 @@ fn check_symlinked_files(ui: &Ui, repo: &Path, links: &[PathBuf], failures: &mut
         ui.failure(link.to_string());
     }
     failures.push("symlinked-encrypted".to_string());
-}
-
-/// `text` as one shell word: bare when it holds only characters the shell
-/// leaves alone, otherwise single-quoted.
-fn shell_quoted(text: &str) -> String {
-    let plain = !text.is_empty()
-        && text
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "._-/+:@%,=".contains(c));
-    if plain {
-        text.to_string()
-    } else {
-        format!("'{}'", text.replace('\'', "'\\''"))
-    }
 }
 
 /// Match `text` against an anchored shell-style `glob`.
@@ -438,16 +428,6 @@ fn glob_match(pat: &[char], txt: &[char]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn shell_quoted_leaves_plain_paths_bare_and_quotes_the_rest() {
-        assert_eq!(
-            shell_quoted("config/app.yaml.2026-11-03.235007-1.bak"),
-            "config/app.yaml.2026-11-03.235007-1.bak"
-        );
-        assert_eq!(shell_quoted("my app.bak"), "'my app.bak'");
-        assert_eq!(shell_quoted("it's.bak"), "'it'\\''s.bak'");
-    }
 
     #[test]
     fn glob_matches_basenames_and_paths() {

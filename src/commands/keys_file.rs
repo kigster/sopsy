@@ -68,9 +68,8 @@ pub(crate) fn age(time: SystemTime) -> String {
     if seconds < 60 {
         return "just now".into();
     }
-    let duration = humantime::format_duration(Duration::from_secs(seconds)).to_string();
-    let units: Vec<&str> = duration.split(' ').take(2).collect();
-    format!("{} ago", units.join(" "))
+    let duration = crate::ui::largest_units(Duration::from_secs(seconds), 2);
+    format!("{duration} ago")
 }
 
 fn restore(ui: &Ui, name: &str, args: &KeysRestoreArgs) -> Result<()> {
@@ -252,6 +251,7 @@ mod tests {
         assert_eq!(ago(5), "just now");
         assert_eq!(ago(120), "2m ago");
         assert_eq!(ago(3 * 3600 + 12 * 60 + 5), "3h 12m ago");
+        assert_eq!(ago(3 * 86_400 + 2 * 3600 + 60), "3 days 2h ago");
         assert_eq!(age(SystemTime::now() + Duration::from_secs(60)), "just now");
     }
 }

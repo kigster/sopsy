@@ -228,9 +228,9 @@ fn edit_with_git_stages_the_encrypted_file() {
             "Next: commit and open a pull request",
         ))
         .stdout(predicate::str::contains(
-            "git commit -m \"Update encrypted .env.encrypted\"",
+            "git commit -m 'Update encrypted .env.encrypted'",
         ))
-        .stdout(predicate::str::contains("git push -u origin main"));
+        .stdout(predicate::str::contains("git push -u origin HEAD"));
 
     // The file really is in the git index afterwards.
     let staged = StdCommand::new("git")

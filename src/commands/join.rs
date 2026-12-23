@@ -20,7 +20,8 @@ use crate::commands::recipient;
 use crate::config::{CHECKSUM_FILE_NAME, CONFIG_FILE_NAME, Config, MemberState, Recipient};
 use crate::error::{Error, Result};
 use crate::hardware::Store;
-use crate::ui::Ui;
+use crate::shell_words;
+use crate::ui::{Ui, printable};
 
 /// Run `sopsy join`.
 pub fn run(ui: &Ui, args: &JoinArgs) -> Result<()> {
@@ -78,7 +79,8 @@ pub fn run(ui: &Ui, args: &JoinArgs) -> Result<()> {
     });
     config.save(&config_path)?;
     ui.banner_success(format!(
-        "recorded `{name}` as pending in {}",
+        "recorded `{}` as pending in {}",
+        printable(&name),
         config_path.display()
     ));
     ui.info(format!("requested at {now}"));
@@ -167,18 +169,30 @@ fn print_next_steps(ui: &Ui, name: &str, config: &Config, staged: bool) {
     if staged {
         ui.info("  1. Commit and push the staged change (commands shown above).");
     } else {
+        let subject = format!("join: request access for {name}");
         ui.info(format!(
-            "  1. Commit the change:  git add {CONFIG_FILE_NAME} {CHECKSUM_FILE_NAME} && git commit -m \"join: request access for {name}\""
+            "  1. Commit the change:  git add {CONFIG_FILE_NAME} {CHECKSUM_FILE_NAME} && {}",
+            crate::git::commit_command(&subject)
         ));
+        crate::git::explain_missing_subject(ui, &subject);
         ui.info("     (or re-run with --git to stage it automatically)");
     }
     ui.info("  2. Push the branch and open a pull request.");
     ui.info("  3. Ask any current member to approve you.");
     ui.info("An approver (any active member) then runs, on your PR branch:");
-    ui.info(format!("     sopsy approve {name}"));
+    match shell_words::argument(name) {
+        Some(name) => ui.info(format!("     sopsy approve {name}")),
+        None => {
+            ui.info("     sopsy approve");
+            ui.info(format!(
+                "     (it asks about every pending request; your name {}, so it is not printed here)",
+                shell_words::NOT_SHOWN
+            ));
+        }
+    }
     ui.info("After they commit and merge, pull main and run `sopsy edit <file>` to unlock it.");
     ui.warn(format!(
         "Approve promptly: this request expires after {} (set by join_request_ttl).",
-        humantime::format_duration(config.resolved_request_ttl())
+        crate::ui::duration(config.resolved_request_ttl())
     ));
 }

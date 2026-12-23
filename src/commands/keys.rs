@@ -769,9 +769,9 @@ pub(crate) fn check_member(
         member.store.and_then(RecordedStore::usable),
         |flag| {
             format!(
-                "drop the request with `sopsy recipient remove {:?}` and ask them to run \
-                 `sopsy join` again with {flag}, or set `store:` on their .sopsy.yml entry",
-                member.name
+                "drop the request {} and ask them to run `sopsy join` again with {flag}, or set \
+                 `store:` on their .sopsy.yml entry",
+                crate::commands::recipient::how_to_remove(&member.name)
             )
         },
     )
@@ -1128,7 +1128,7 @@ mod tests {
             .into_owned()
     }
 
-    const EXISTING: &str = "#       Serial: 19108090, Slot: 1
+    const EXISTING: &str = "#       Serial: 12345678, Slot: 1
 #         Name: sopsy-admin
 #   PIN policy: Once   (x)
 # Touch policy: Cached (x)
@@ -1163,7 +1163,7 @@ mod tests {
 B
 ;;
   *--identity*) printf '%s\\n' '{EXISTING}' 'AGE-PLUGIN-YUBIKEY-1DAKXGUJ6T9F';;
-  *--generate*) printf '%s\\n' '#       Serial: 19108090, Slot: 2' '#    Recipient: age1tag1qnew' \
+  *--generate*) printf '%s\\n' '#       Serial: 12345678, Slot: 2' '#    Recipient: age1tag1qnew' \
 '# Legacy recipient: age1yubikey1qnewlegacy' 'AGE-PLUGIN-YUBIKEY-1DEJHWHYHHU9';;
 esac",
                 version = dir.join("version").display()
@@ -1214,7 +1214,7 @@ esac"
     #[serial]
     fn two_yubikeys_pick_one_by_serial_and_reuse_its_key() {
         let dir = tempfile::tempdir().unwrap();
-        let _env = fake_yubikeys(dir.path(), 2, Some("19108090 20202020"), true, 0);
+        let _env = fake_yubikeys(dir.path(), 2, Some("12345678 20202020"), true, 0);
         // Pick the first serial, then reuse the key already in slot 1.
         let ui = Ui::scripted(vec![pick(0), pick(0)]);
         let id = generate_with(&ui, &yubikey_args()).unwrap();
@@ -1226,7 +1226,7 @@ esac"
     #[serial]
     fn a_reused_yubikey_key_is_saved_once() {
         let dir = tempfile::tempdir().unwrap();
-        let _env = fake_yubikeys(dir.path(), 1, Some("19108090"), true, 0);
+        let _env = fake_yubikeys(dir.path(), 1, Some("12345678"), true, 0);
         for _ in 0..2 {
             // The key already in the slot.
             let ui = Ui::scripted(vec![pick(0)]);
@@ -1242,7 +1242,7 @@ esac"
     #[serial]
     fn unknown_serials_are_typed_and_checked() {
         let dir = tempfile::tempdir().unwrap();
-        let _env = fake_yubikeys(dir.path(), 2, Some("19108090"), false, 0);
+        let _env = fake_yubikeys(dir.path(), 2, Some("12345678"), false, 0);
         // A typed serial, then "No" to a separate PUK.
         let ui = Ui::scripted(vec![Answer::Text("20202020".into()), pick(1)]);
         let id = generate_with(&ui, &yubikey_args()).unwrap();
@@ -1269,7 +1269,7 @@ esac"
     #[serial]
     fn a_new_slot_can_get_a_separate_puk_through_ykman() {
         let dir = tempfile::tempdir().unwrap();
-        let _env = fake_yubikeys(dir.path(), 1, Some("19108090"), true, 0);
+        let _env = fake_yubikeys(dir.path(), 1, Some("12345678"), true, 0);
         // "Generate a new key" (after the existing slot), then "Yes, set PUK separately".
         let ui = Ui::scripted(vec![pick(1), pick(0)]);
         let id = generate_with(&ui, &yubikey_args()).unwrap();
@@ -1280,7 +1280,7 @@ esac"
     #[serial]
     fn a_failed_ykman_change_stops_generation() {
         let dir = tempfile::tempdir().unwrap();
-        let _env = fake_yubikeys(dir.path(), 1, Some("19108090"), false, 3);
+        let _env = fake_yubikeys(dir.path(), 1, Some("12345678"), false, 3);
         let ui = Ui::scripted(vec![pick(0)]);
         let err = generate_with(&ui, &yubikey_args()).unwrap_err();
         assert!(err.to_string().contains("ykman"), "{err}");
@@ -1304,7 +1304,7 @@ esac"
     #[serial]
     fn pq_needs_a_plugin_that_makes_post_quantum_keys() {
         let dir = tempfile::tempdir().unwrap();
-        let _env = fake_yubikeys(dir.path(), 1, Some("19108090"), true, 0);
+        let _env = fake_yubikeys(dir.path(), 1, Some("12345678"), true, 0);
         let pq = StoreArgs {
             post_quantum: crate::cli::PostQuantumArgs {
                 pq: true,
@@ -1349,7 +1349,7 @@ esac"
     #[serial]
     fn the_slot_menu_leaves_out_keys_of_the_other_type() {
         let dir = tempfile::tempdir().unwrap();
-        let _env = fake_yubikeys(dir.path(), 1, Some("19108090"), true, 0);
+        let _env = fake_yubikeys(dir.path(), 1, Some("12345678"), true, 0);
         std::fs::write(dir.path().join("version"), "age-plugin-yubikey 0.6.0\n").unwrap();
         let opts = |key_type| yubikey::GenerateOptions {
             key_type,
@@ -1378,7 +1378,7 @@ esac"
     #[serial]
     fn always_new_slot_skips_the_reuse_question() {
         let dir = tempfile::tempdir().unwrap();
-        let _env = fake_yubikeys(dir.path(), 1, Some("19108090"), true, 0);
+        let _env = fake_yubikeys(dir.path(), 1, Some("12345678"), true, 0);
         let args = StoreArgs {
             new_slot: true,
             ..yubikey_args()

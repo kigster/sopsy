@@ -27,13 +27,17 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
         .ok_or_else(|| Error::Validation(format!("no recipient named `{name}`")))?;
     if old.break_glass {
         return Err(Error::Validation(format!(
-            "`{name}` is the break-glass key; make a new one with `sopsy recipient break-glass`, \
-             then remove this one with `sopsy recipient remove {name}`"
+            "`{}` is the break-glass key; make a new one with `sopsy recipient break-glass`, \
+             then remove this one {}",
+            printable(&name),
+            how_to_remove(&name)
         )));
     }
     if old.state != MemberState::Active {
         return Err(Error::Validation(format!(
-            "`{name}` is not active yet; a pending member runs `sopsy join` again instead"
+            "`{}` is not active yet: drop the request {} and ask them to run `sopsy join` again",
+            printable(&name),
+            how_to_remove(&name)
         )));
     }
     check_owner(&old, user.as_deref(), args.skip_owner_check)?;

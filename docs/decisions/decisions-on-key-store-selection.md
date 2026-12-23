@@ -28,7 +28,7 @@ Stores the machine cannot support (no Enclave on Linux, no YubiKey plugged in) a
 - Where the plugin must be installed by hand, a plugged-in YubiKey still wins, because that is no downgrade.
 - A YubiKey without PIV, such as a Bio FIDO Edition, counts as not plugged in. The USB name decides where it can. `ykman` is asked only about a name without OTP, which a FIDO-only model and a YubiKey 5 with OTP off share.
 - When nobody can tell whether a YubiKey has PIV, `auto` takes it as if it had, after a warning. Moving on could end in a software store although a hardware one is plugged in, which `auto` never does silently. A wrong guess costs an error and makes no key.
-- A command that decrypts never asks `ykman`: that makes the YubiKey forget the PIN it was given.
+- Asking `ykman` makes the YubiKey forget the PIN it was given, so only `doctor` and the commands that make or pick a key ask: `init`, `join`, `recipient keygen` and `recipient rotate`. For a YubiKey without OTP in its USB name, that can cost one more PIN, also in `recipient rotate`, which decrypts too. `decrypt`, `encrypt`, `rotate-data-key` and `init -y` in a repository that is set up do not ask.
 - A Mac without an Enclave, or too old for any release of the plugin (before macOS 13), moves on to the next store.
 
 Rejected: a special rule that a plugged-in YubiKey always wins. It would silently override the order the admin chose; listing `yubikey` first expresses the same intent explicitly.

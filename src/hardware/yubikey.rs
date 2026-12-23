@@ -933,8 +933,8 @@ age1tag1qsecond
             ["piv", "access", "change-puk"]
         );
         assert_eq!(
-            ykman_change_args(Some(19108090), Credential::Pin),
-            ["--device", "19108090", "piv", "access", "change-pin"]
+            ykman_change_args(Some(12345678), Credential::Pin),
+            ["--device", "12345678", "piv", "access", "change-pin"]
         );
     }
 
