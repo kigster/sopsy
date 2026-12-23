@@ -250,7 +250,8 @@ An age key lives in the YubiKey's PIV application, so sopsy needs a model that h
 
 | Model | Works |
 | --- | --- |
-| YubiKey 5 series, YubiKey 4, YubiKey Bio - Multi-protocol Edition | yes |
+| YubiKey 5 series, YubiKey 4 | yes |
+| YubiKey Bio - Multi-protocol Edition | has PIV, not tried. It has [no PUK](https://docs.yubico.com/hardware/yubikey/yk-tech-manual/yk5-bio-specifics.html), so setting up a key may fail |
 | YubiKey Bio - FIDO Edition, YubiKey C Bio - FIDO Edition | no: it has no PIV |
 | Security Key series | no: it has no PIV |
 
