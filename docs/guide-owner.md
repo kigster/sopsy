@@ -205,7 +205,7 @@ ______________________________________________________________________
 
 Run `sopsy check` in CI and as a pre-commit hook. It validates nine invariants (`.env` not tracked, `.env` ignored, `.sops.yaml` valid, every encrypted file covered and genuinely encrypted, no plaintext secrets tracked, break-glass present, no plaintext `.bak` backups tracked, no encrypted file a symlink) and exits non-zero on any failure — **without needing any private key**. See the [CI gate diagram](commands.md#sopsy-check) and the [CI guide with a YAML example](ci.md).
 
-When CI must also *decrypt* (deploys, integration tests), mint it a dedicated portable key with `sopsy recipient ci`. It runs the same ceremony as break-glass, except you store the private half as a CI secret named `SOPS_AGE_KEY` (the variable `sops` reads identities from) before the local files are deleted and the key is registered as a recipient.
+When CI must also *decrypt* (deploys, integration tests), mint it a dedicated portable key with `sopsy recipient ci`. The private half goes straight into a CI secret named `SOPS_AGE_KEY` (the variable `sops` reads identities from), for example with `--pipe-to 'gh secret set SOPS_AGE_KEY'`, and is never written to disk. Then the key is registered as a recipient.
 
 > [!TIP]
 >

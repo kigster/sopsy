@@ -1,58 +1,16 @@
-//! `sopsy recipient break-glass` and `sopsy recipient ci`: the portable-key
-//! ceremony. Generate an exportable age key, let the operator store it out of
-//! band, delete the local copies, then register the recipient and re-key.
+//! `sopsy recipient break-glass`: generate an exportable age key, write it to
+//! disk for the operator to store offline, delete the local copies, then
+//! register the recipient and re-key.
 
+use super::portable_key::{PortableKeyKind, PortableKeyType, Registration, generate};
 use super::*;
-use crate::cli::{RecipientBreakGlassArgs, RecipientCiArgs};
-use crate::commands::key_tools::portable_key_type;
-
-/// The two portable-key ceremonies. Both generate an *exportable* age keypair
-/// (not a Secure Enclave identity), hand it to the operator for out-of-band
-/// storage, delete the local copies, and register the public key as a
-/// recipient — they differ only in where the private key is meant to live and
-/// how the recipient is marked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PortableKeyKind {
-    /// Offline emergency key (e.g. 1Password); marked `break_glass`.
-    BreakGlass,
-    /// CI decryption key, stored in the CI provider's secret store and read by
-    /// `sops` via the `SOPS_AGE_KEY` environment variable.
-    Ci,
-}
-
-impl PortableKeyKind {
-    /// The recipient name used when `--name` is not given.
-    fn default_name(self) -> &'static str {
-        match self {
-            PortableKeyKind::BreakGlass => "break-glass",
-            PortableKeyKind::Ci => "ci",
-        }
-    }
-
-    /// Short human label used in progress and success messages.
-    fn label(self) -> &'static str {
-        match self {
-            PortableKeyKind::BreakGlass => "break-glass",
-            PortableKeyKind::Ci => "CI",
-        }
-    }
-}
-
-/// The type of key a ceremony makes.
-#[derive(Debug, Clone, Copy)]
-enum PortableKeyType {
-    /// What the user asked for; the installed tools are still to be checked.
-    Wanted(age::KeyType),
-    /// Checked already: `init` asks about an old age before it writes a file.
-    Settled(age::KeyType),
-}
+use crate::cli::RecipientBreakGlassArgs;
 
 /// [`break_glass`] as a step of `init`, for a `key_type` that
 /// [`portable_key_type`] already settled.
 pub(crate) fn break_glass_in_init(ui: &Ui, output: &Path, key_type: age::KeyType) -> Result<()> {
-    portable_key_ceremony(
+    file_ceremony(
         ui,
-        PortableKeyKind::BreakGlass,
         output,
         None,
         false,
@@ -68,28 +26,8 @@ pub(crate) fn break_glass_in_init(ui: &Ui, output: &Path, key_type: age::KeyType
 /// Enclave identity — precisely because it must survive the loss of any single
 /// device.
 pub(super) fn break_glass(ui: &Ui, args: &RecipientBreakGlassArgs) -> Result<()> {
-    portable_key_ceremony(
+    file_ceremony(
         ui,
-        PortableKeyKind::BreakGlass,
-        &args.output,
-        args.name.as_deref(),
-        args.overwrite,
-        args.no_updatekeys,
-        PortableKeyType::Wanted(args.post_quantum.key_type()),
-    )
-}
-
-/// Generate a portable CI decryption key, hand it to the operator to store as
-/// a CI secret (`SOPS_AGE_KEY`), then delete it locally and register it as a
-/// recipient.
-///
-/// CI runners have no Secure Enclave, so this is how automation decrypts:
-/// `sops` reads the identity from `SOPS_AGE_KEY`, which sopsy never overrides
-/// (see [`crate::keystore::configure_sops_env`]).
-pub(super) fn ci(ui: &Ui, args: &RecipientCiArgs) -> Result<()> {
-    portable_key_ceremony(
-        ui,
-        PortableKeyKind::Ci,
         &args.output,
         args.name.as_deref(),
         args.overwrite,
@@ -109,7 +47,7 @@ static CEREMONY_CLEANUP: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(
 ///
 /// `ctrlc` runs the handler on its own thread rather than in raw async-signal
 /// context, so file I/O and locking here are safe.
-fn arm_ceremony_signal_cleanup() {
+fn arm_signal_cleanup() {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {
         // Best-effort: if a handler is somehow already installed, the
@@ -130,7 +68,7 @@ fn arm_ceremony_signal_cleanup() {
 /// ceremony — the Rust equivalent of a shell `trap … EXIT` over the key files.
 ///
 /// `Drop` shreds both halves on every normal return, error (`?`), and panic;
-/// the signal handler armed by [`arm_ceremony_signal_cleanup`] covers
+/// the signal handler armed by [`arm_signal_cleanup`] covers
 /// SIGINT/SIGTERM/SIGHUP, which terminate the process without running `Drop`.
 struct KeyFileGuard {
     paths: [PathBuf; 2],
@@ -139,7 +77,7 @@ struct KeyFileGuard {
 impl KeyFileGuard {
     /// Register the two key-file paths for signal cleanup and arm the handler.
     fn arm(private: &Path, public: &Path) -> Self {
-        arm_ceremony_signal_cleanup();
+        arm_signal_cleanup();
         let paths = [private.to_path_buf(), public.to_path_buf()];
         if let Ok(mut registry) = CEREMONY_CLEANUP.lock() {
             registry.extend(paths.iter().cloned());
@@ -159,43 +97,23 @@ impl Drop for KeyFileGuard {
     }
 }
 
-/// The shared portable-key ceremony: generate → write to disk → operator
-/// stores it out-of-band → press ENTER → delete local copies → register the
-/// recipient and re-wrap secrets (rolling back atomically on failure).
+/// The break-glass ceremony: generate → write to disk → operator stores it
+/// out-of-band → press ENTER → delete local copies → register the recipient and
+/// re-wrap secrets (rolling back atomically on failure).
 ///
 /// The flow is deliberately interactive: the local files exist only for the
 /// operator to copy from, and are removed the moment storage is confirmed.
-fn portable_key_ceremony(
+fn file_ceremony(
     ui: &Ui,
-    kind: PortableKeyKind,
     output: &Path,
     name: Option<&str>,
     overwrite: bool,
     no_updatekeys: bool,
     key_type: PortableKeyType,
 ) -> Result<()> {
-    let label = kind.label();
-    ui.header(format!("sopsy recipient {}", kind.default_name()));
-
-    let repo = current_repo_root()?;
-    let mut config = load_config(&repo)?;
-    let sops_config = sops_config_path(&repo)?;
-
-    let name = name.unwrap_or(kind.default_name()).trim().to_string();
-    if name.is_empty() {
-        return Err(Error::Validation("recipient name must not be empty".into()));
-    }
-    if config.recipient(&name).is_some() {
-        return Err(Error::Validation(format!(
-            "a recipient named `{name}` already exists"
-        )));
-    }
-
-    // Refuse a re-key through a symlink before any key is generated.
-    if !no_updatekeys {
-        preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::Warn)?;
-        require_rekeying_tools(ui, &repo, &[], None)?;
-    }
+    let kind = PortableKeyKind::BreakGlass;
+    ui.header("sopsy recipient break-glass");
+    let registration = Registration::prepare(ui, kind, name, no_updatekeys)?;
 
     // This flow blocks on an interactive confirmation. Fail fast — before any
     // key material touches disk — when we cannot prompt (and automation has not
@@ -203,7 +121,7 @@ fn portable_key_ceremony(
     let assume_yes = ui.assumes_yes();
     if !ui.is_interactive() && !assume_yes {
         return Err(Error::NonInteractive {
-            prompt: format!("press ENTER to confirm the {label} key is stored safely"),
+            prompt: "press ENTER to confirm the break-glass key is stored safely".into(),
             flag: format!("an interactive terminal (or set {ASSUME_YES_ENV} for automation)"),
         });
     }
@@ -223,17 +141,7 @@ fn portable_key_ceremony(
         }
     }
 
-    // Generate a portable age key pair.
-    age::ensure_available()?;
-    let key_type = match key_type {
-        PortableKeyType::Wanted(wanted) => portable_key_type(ui, wanted)?,
-        PortableKeyType::Settled(settled) => settled,
-    };
-    let sops_reads_post_quantum = crate::sops::reads_new_key(key_type)?;
-    let spinner = ui.spinner(format!("Generating a portable age key pair for {label}…"));
-    let keypair = age::generate_keypair_for(key_type, sops_reads_post_quantum);
-    spinner.finish_and_clear();
-    let keypair = keypair?;
+    let keypair = generate(ui, kind, key_type)?;
 
     // The private key is about to exist on disk. Guarantee it never survives
     // the ceremony: this guard shreds both halves on any normal/error return or
@@ -257,95 +165,34 @@ fn portable_key_ceremony(
     ui.success(format!("wrote public key to {}", public_path.display()));
 
     // Hand off to the operator and block until they confirm safe storage.
-    let press_enter_prompt = match kind {
-        PortableKeyKind::BreakGlass => {
-            ui.banner_warn("ACTION REQUIRED — store the break-glass key offline");
-            ui.warn(
-                "Please copy these files and place them in 1Password (or another secure, offline store):",
-            );
-            ui.info(format!("  • {}", private_path.display()));
-            ui.info(format!("  • {}", public_path.display()));
-            "Please press ENTER when you copied the keys to a secure storage (eg 1Password):"
-        }
-        PortableKeyKind::Ci => {
-            ui.banner_warn("ACTION REQUIRED — add the CI key to your CI provider's secret store");
-            ui.warn("Go to your CI settings and add ONE secret:");
-            ui.info(format!(
-                "  • SOPS_AGE_KEY — the contents of {} (the name `sops` reads identities from)",
-                private_path.display()
-            ));
-            ui.info(format!(
-                "    GitHub CLI:  gh secret set SOPS_AGE_KEY < {}",
-                private_path.display()
-            ));
-            ui.info(
-                "    GitHub UI:   Settings → Secrets and variables → Actions → New repository secret",
-            );
-            ui.info(format!(
-                "The public half needs no CI secret: it is not sensitive and is being \
-                 committed to {CONFIG_FILE_NAME} and {SOPS_CONFIG_FILE_NAME} as the recipient."
-            ));
-            ui.warn(
-                "This key can decrypt ALL sopsy-managed secrets — treat a compromised runner \
-                 like a lost laptop: remove the recipient and rotate the secret values.",
-            );
-            "Please press ENTER once SOPS_AGE_KEY is stored in your CI secrets:"
-        }
-    };
+    ui.banner_warn("ACTION REQUIRED — store the break-glass key offline");
+    ui.warn(
+        "Please copy these files and place them in 1Password (or another secure, offline store):",
+    );
+    ui.info(format!("  • {}", private_path.display()));
+    ui.info(format!("  • {}", public_path.display()));
     ui.warn("Both files will be DELETED from this machine as soon as you continue.");
     if assume_yes {
         ui.info(format!(
             "{ASSUME_YES_ENV} set — assuming the keys are stored; continuing."
         ));
     } else {
-        ui.press_enter(press_enter_prompt)?;
+        ui.press_enter(
+            "Please press ENTER when you copied the keys to a secure storage (eg 1Password):",
+        )?;
     }
 
     // Remove the local copies; the only surviving private key now lives in the
-    // out-of-band store (vault or CI secrets).
+    // out-of-band store (a vault).
     std::fs::remove_file(&private_path)?;
     std::fs::remove_file(&public_path)?;
     ui.success("removed the local key files");
 
-    // Register the recipient in both config files and re-wrap secrets, rolling
-    // back atomically if the re-encryption fails (see `add`).
-    let snapshot = ConfigSnapshot::capture(&repo, &sops_config)?;
-    config.recipients.push(Recipient {
-        break_glass: kind == PortableKeyKind::BreakGlass,
-        ..Recipient::new(&name, &keypair.public_key)
-    });
-    config.save_to_dir(&repo)?;
-    ui.success(format!("recorded `{name}` ({label}) in {CONFIG_FILE_NAME}"));
-
-    let modified = add_key_to_sops_yaml(&sops_config, &keypair.public_key)?;
-    if modified == 0 {
-        ui.warn(format!(
-            "no `age:` creation_rules matched in {SOPS_CONFIG_FILE_NAME}; left unchanged"
-        ));
-    } else {
-        ui.success(format!(
-            "added the key to {modified} creation rule(s) in {SOPS_CONFIG_FILE_NAME}"
-        ));
-    }
-
-    if let Err(err) = run_updatekeys(ui, &repo, no_updatekeys, Fallback::Warn) {
-        return Err(snapshot.roll_back(ui, err, &format!("the {label} recipient was not added")));
-    }
-
-    ui.success(format!("{label} recipient `{name}` added"));
-    if kind == PortableKeyKind::Ci {
-        ui.info("Expose the secret to the jobs that decrypt, e.g. in GitHub Actions:");
-        ui.info("    env:");
-        ui.info("      SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}");
-        ui.info("Then decrypt with: sopsy secrets decrypt .env.encrypted");
-    }
-
-    let subject = match kind {
-        PortableKeyKind::BreakGlass => "Add sopsy break-glass recipient",
-        PortableKeyKind::Ci => "Add sopsy CI recipient",
-    };
-    maybe_stage(ui, &repo, subject)?;
-    Ok(())
+    let repo = registration.repo().to_path_buf();
+    registration
+        .complete(ui, &keypair.public_key)
+        .map_err(|failure| failure.error)?;
+    maybe_stage(ui, &repo, "Add sopsy break-glass recipient")
 }
 
 /// Return `path` with `.<suffix>` appended (e.g. `key` + `private` → `key.private`).
@@ -463,10 +310,9 @@ mod tests {
         tools.repository_of("age1qmine");
         let before = tools.state();
         let make = |answers| {
-            portable_key_ceremony(
+            file_ceremony(
                 &Ui::scripted(answers),
-                PortableKeyKind::Ci,
-                Path::new("ci"),
+                Path::new("bg"),
                 None,
                 false,
                 true,

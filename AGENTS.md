@@ -22,12 +22,10 @@ All commands are implemented:
 - `run` (secrets into a command's environment, nothing on disk), `set` / `unset` (one value, via `sops set --value-stdin` / `sops unset`), `rotate-data-key` (`sops rotate`). `run` decrypts with `--output-type dotenv` rather than `sops exec-env`, which cannot be told a `.env.encrypted` file's type.
 - `types` (`list-supported-types` is a hidden alias), `check`, `deps`, `completion`
 
-`recipient break-glass` and `recipient ci` share one portable-key ceremony, `portable_key_ceremony` in `commands/recipient.rs`:
+`recipient break-glass` and `recipient ci` share `commands/recipient/portable_key.rs`: `generate` makes an exportable key in memory, and `Registration` checks the repository before that and registers the public key after the private one was stored. They differ in how the private key leaves sopsy:
 
-1. Generate a portable key.
-2. The operator stores it out of band (a vault, or a CI secret `SOPS_AGE_KEY`), then presses ENTER.
-3. The local files are deleted.
-4. The recipient is registered and every secret is re-keyed.
+- `break-glass` (`ceremony.rs`) writes two files, waits for ENTER once the operator stored them offline, and deletes them.
+- `ci` (`ci_key.rs`) never writes the key to disk. `--pipe-to` sends it to a command's standard input (`key_pipe.rs`), and without it `ui/secret_screen.rs` shows it once, until the user types `stored`. `ci_preflight.rs` first checks whatever could fail later, since the new key may replace a working one. Keep it out of arguments, the environment, logs and errors. `secret_memory.rs` wipes sopsy's copies and turns off core dumps while they exist.
 
 `sops::FileType` (dotenv / yaml / json / ini / binary) backs `--type` and auto-detects the type from the filename, stripping a trailing `.encrypted`.
 

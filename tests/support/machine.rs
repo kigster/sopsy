@@ -249,9 +249,15 @@ impl Machine {
     }
 
     pub fn command(&self, arguments: &[&str]) -> Command {
-        let mut command = super::sopsy();
+        Command::from_std(self.at_a_terminal(arguments))
+    }
+
+    /// sopsy in the repository, for a test that gives it a terminal.
+    pub fn at_a_terminal(&self, arguments: &[&str]) -> std::process::Command {
+        let mut command = std::process::Command::new(super::private_home::binary());
         let root = self.dir.path().display();
         command
+            .envs(super::private_home::variables())
             .current_dir(self.path("repo"))
             .env(
                 "PATH",
@@ -260,25 +266,25 @@ impl Machine {
             .env("HOME", self.dir.path())
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env("CARGO_HOME", self.path("cargo"))
+            .env("NO_COLOR", "1");
+        for name in super::private_home::KEY_VARIABLES.into_iter().chain([
+            "CARGO_INSTALL_ROOT",
+            "SOPSY_AGE_KEYGEN_BIN",
+            "SOPSY_AGE_PLUGIN_SE_BIN",
+            "SOPSY_AGE_PLUGIN_YUBIKEY_BIN",
+            "SOPSY_ASSUME_YES",
+            "SOPSY_PRIVATE_KEY_STORE_PRIORITY",
+            "SOPSY_SOPS_BIN",
+        ]) {
+            command.env_remove(name);
+        }
+        command
             .env("SOPSY_BREW_BIN", self.path("brew"))
             .env("SOPSY_CARGO_BIN", self.path("cargo-fake"))
             .env("SOPSY_KEYS_FILE", self.path("keys.txt"))
             .env("SOPSY_USB_LIST_BIN", self.path("usb"))
             .env("SOPSY_KEYCHAIN_BIN", self.path("fake-keyring"))
-            .env("NO_COLOR", "1");
-        for name in [
-            "CARGO_INSTALL_ROOT",
-            "SOPS_AGE_KEY",
-            "SOPS_AGE_KEY_FILE",
-            "SOPSY_AGE_KEYGEN_BIN",
-            "SOPSY_AGE_PLUGIN_YUBIKEY_BIN",
-            "SOPSY_ASSUME_YES",
-            "SOPSY_PRIVATE_KEY_STORE_PRIORITY",
-            "SOPSY_SOPS_BIN",
-        ] {
-            command.env_remove(name);
-        }
-        command.args(arguments);
+            .args(arguments);
         command
     }
 

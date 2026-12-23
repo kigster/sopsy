@@ -9,6 +9,8 @@ pub mod fake_op;
 pub mod machine;
 pub mod private_home;
 pub mod sandbox;
+#[cfg(unix)]
+pub mod terminal;
 
 pub use private_home::sopsy;
 

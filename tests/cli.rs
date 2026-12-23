@@ -134,7 +134,6 @@ fn force_is_rejected_by_every_command_that_once_had_it() {
 fn renamed_flags_appear_in_help() {
     for (command, flag) in [
         (&["recipient", "break-glass"][..], "--overwrite"),
-        (&["recipient", "ci"][..], "--overwrite"),
         (&["init"][..], "--overwrite"),
         (&["init"][..], "--allow-ancestor-repo"),
         (&["approve"][..], "--allow-expired"),

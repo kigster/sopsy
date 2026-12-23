@@ -19,8 +19,8 @@ use std::process::Command;
 use assert_fs::TempDir;
 use serial_test::serial;
 use sopsy::cli::{
-    ApproveArgs, JoinArgs, RecipientAddArgs, RecipientBreakGlassArgs, RecipientCiArgs,
-    RecipientCommand, RecipientRemoveArgs, RecipientRotateArgs, StoreArgs, StoreChoice,
+    ApproveArgs, JoinArgs, RecipientAddArgs, RecipientBreakGlassArgs, RecipientCommand,
+    RecipientRemoveArgs, RecipientRotateArgs, StoreArgs, StoreChoice,
 };
 use sopsy::commands::{approve, join, recipient};
 use sopsy::config::{Config, MemberState};
@@ -278,53 +278,6 @@ fn break_glass_generates_registers_and_deletes_local_files() {
     assert!(decrypted.contains("FOO=bar"), "key A should still decrypt");
 }
 
-/// Review of #102: the public half is a destination too. A symlink there is
-/// refused before any key is written, never written through, and the link
-/// itself is left alone, even with `--overwrite`.
-#[cfg(unix)]
-#[test]
-#[serial]
-fn ci_ceremony_refuses_a_symlinked_public_half() {
-    let dir = TempDir::new().unwrap();
-    let mut guard = CwdEnvGuard::new();
-    let (repo, key_a, _key_b) = setup_repo(&mut guard, dir.path());
-    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
-    guard.set_var("SOPSY_ASSUME_YES", "1");
-
-    let out_prefix = repo.join("ci");
-    let victim = repo.join("victim.txt");
-    std::fs::write(&victim, "KEEP\n").unwrap();
-    let public = with_suffix_test(&out_prefix, "public");
-    std::os::unix::fs::symlink(&victim, &public).unwrap();
-
-    let result = recipient::run(
-        &test_ui(),
-        &RecipientCommand::Ci(RecipientCiArgs {
-            output: out_prefix.clone(),
-            name: None,
-            overwrite: true,
-            no_updatekeys: false,
-            post_quantum: Default::default(),
-        }),
-    );
-
-    drop(guard);
-
-    assert!(
-        matches!(result, Err(Error::Symlink(_))),
-        "the ceremony must refuse the link, got {result:?}"
-    );
-    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "KEEP\n");
-    assert!(std::fs::symlink_metadata(&public).unwrap().is_symlink());
-    assert!(!with_suffix_test(&out_prefix, "private").exists());
-    assert!(
-        Config::load_from_dir(&repo)
-            .unwrap()
-            .recipient("ci")
-            .is_none()
-    );
-}
-
 /// Issue #38: when the public half cannot be written, the private identity that
 /// was written a moment earlier must not be left behind.
 #[test]
@@ -429,10 +382,6 @@ fn existing_output_file_error_names_that_file_and_the_flag() {
     assert_eq!(std::fs::read_to_string(&private).unwrap(), "KEEP\n");
 }
 
-// ---------------------------------------------------------------------------
-// `recipient ci` — portable CI decryption key (real age-keygen + sops).
-// ---------------------------------------------------------------------------
-
 /// A `script(1)` invocation that runs `line` through `sh -c` with a
 /// pseudo-terminal on stdout. sopsy decides it is interactive from stdout alone,
 /// so this is how a test reaches a real prompt.
@@ -506,94 +455,6 @@ fn break_glass_treats_stdin_eof_as_cancel_not_confirmation() {
     // A canceled ceremony leaves no key material behind, as with Ctrl-C.
     assert!(!repo.join("bg.private").exists());
     assert!(!repo.join("bg.public").exists());
-}
-
-#[test]
-#[serial]
-fn ci_ceremony_generates_registers_and_deletes_local_files() {
-    let dir = TempDir::new().unwrap();
-    let mut guard = CwdEnvGuard::new();
-    let (repo, key_a, _key_b) = setup_repo(&mut guard, dir.path());
-
-    // updatekeys must decrypt the existing secret with the admin key A.
-    guard.set_var("SOPS_AGE_KEY_FILE", &key_a.file);
-    // Non-interactively confirm the (simulated) CI-secret upload.
-    guard.set_var("SOPSY_ASSUME_YES", "1");
-
-    let out_prefix = repo.join("ci");
-    recipient::run(
-        &test_ui(),
-        &RecipientCommand::Ci(RecipientCiArgs {
-            output: out_prefix.clone(),
-            name: None,
-            overwrite: false,
-            no_updatekeys: false,
-            post_quantum: Default::default(),
-        }),
-    )
-    .expect("recipient ci should succeed");
-
-    // The local key files were deleted after confirmation.
-    assert!(
-        !with_suffix_test(&out_prefix, "private").exists(),
-        "private key file must be deleted"
-    );
-    assert!(
-        !with_suffix_test(&out_prefix, "public").exists(),
-        "public key file must be deleted"
-    );
-
-    // The CI recipient is recorded — active, and NOT break-glass.
-    let config = Config::load_from_dir(&repo).unwrap();
-    let ci = config
-        .recipient("ci")
-        .expect("ci recipient should be recorded");
-    assert!(!ci.break_glass, "the CI key is not the break-glass key");
-    assert!(!ci.is_pending(), "the CI recipient is active immediately");
-    assert!(
-        ci.public_key.starts_with("age1"),
-        "a real age public key should be recorded; got {}",
-        ci.public_key
-    );
-
-    // Its key is also in `.sops.yaml`, and the secret still decrypts with key A.
-    let sops_yaml = std::fs::read_to_string(repo.join(".sops.yaml")).unwrap();
-    assert!(
-        sops_yaml.contains(&ci.public_key),
-        "CI key should be in .sops.yaml"
-    );
-    let decrypted = sops::decrypt(&repo.join(".env.encrypted"), FileType::Dotenv).unwrap();
-    assert!(decrypted.contains("FOO=bar"), "key A should still decrypt");
-}
-
-#[test]
-#[serial]
-fn ci_non_interactive_without_optin_fails_before_writing() {
-    let dir = TempDir::new().unwrap();
-    let mut guard = CwdEnvGuard::new();
-    let (repo, _key_a, _key_b) = setup_repo(&mut guard, dir.path());
-
-    // No SOPSY_ASSUME_YES and a non-interactive UI: must fail fast.
-    guard.remove_var("SOPSY_ASSUME_YES");
-    let out_prefix = repo.join("ci");
-    let err = recipient::run(
-        &test_ui(),
-        &RecipientCommand::Ci(RecipientCiArgs {
-            output: out_prefix.clone(),
-            name: None,
-            overwrite: false,
-            no_updatekeys: false,
-            post_quantum: Default::default(),
-        }),
-    )
-    .expect_err("recipient ci must refuse to run non-interactively");
-    assert!(matches!(err, Error::NonInteractive { .. }));
-
-    // Nothing was written and no recipient was added.
-    assert!(!with_suffix_test(&out_prefix, "private").exists());
-    assert!(!with_suffix_test(&out_prefix, "public").exists());
-    let config = Config::load_from_dir(&repo).unwrap();
-    assert!(config.recipient("ci").is_none());
 }
 
 /// A `.sopsy.yml` with alice (active) and bob (pending), with an optional extra
@@ -1117,50 +978,45 @@ fn approve_with_yes_flag_but_no_optin_still_fails() {
     }
 }
 
-/// The break-glass and CI ceremonies delete the private key once the operator
+/// The break-glass ceremony deletes the private key once the operator
 /// confirms it is stored. No spelling of `--yes` / `--non-interactive` may skip
 /// that confirmation: without `SOPSY_ASSUME_YES` each run fails before a key
 /// is generated, so no key is ever registered and then lost.
 #[test]
 #[serial]
-fn ceremonies_with_yes_flag_but_no_optin_still_fail() {
-    for ceremony in ["break-glass", "ci"] {
-        for flag in ["--non-interactive", "--yes", "-y"] {
-            let dir = TempDir::new().unwrap();
-            git_init(dir.path());
-            std::fs::write(dir.path().join(".sopsy.yml"), sopsy_with_pending_bob("")).unwrap();
-            std::fs::write(dir.path().join(".sops.yaml"), SOPS_ALICE_ONLY).unwrap();
-            let sopsy_before = std::fs::read_to_string(dir.path().join(".sopsy.yml")).unwrap();
+fn break_glass_with_yes_flag_but_no_optin_still_fails() {
+    for flag in ["--non-interactive", "--yes", "-y"] {
+        let dir = TempDir::new().unwrap();
+        git_init(dir.path());
+        std::fs::write(dir.path().join(".sopsy.yml"), sopsy_with_pending_bob("")).unwrap();
+        std::fs::write(dir.path().join(".sops.yaml"), SOPS_ALICE_ONLY).unwrap();
+        let sopsy_before = std::fs::read_to_string(dir.path().join(".sopsy.yml")).unwrap();
 
-            let output = support::sopsy()
-                .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
-                .env_remove("SOPSY_ASSUME_YES")
-                .current_dir(dir.path())
-                .args([flag, "recipient", ceremony, "--output", "portable"])
-                .output()
-                .unwrap();
-            assert!(
-                !output.status.success(),
-                "`{flag} recipient {ceremony}` must not skip the storage confirmation"
-            );
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(
-                stderr.contains("SOPSY_ASSUME_YES"),
-                "{flag} {ceremony}: {stderr}"
-            );
-            assert!(
-                std::fs::read_dir(dir.path()).unwrap().flatten().all(|e| {
-                    let name = e.file_name().to_string_lossy().into_owned();
-                    !name.ends_with(".private") && !name.ends_with(".public")
-                }),
-                "{flag} {ceremony}: no key may be written"
-            );
-            assert_eq!(
-                std::fs::read_to_string(dir.path().join(".sopsy.yml")).unwrap(),
-                sopsy_before,
-                "{flag} {ceremony}: no recipient may be registered"
-            );
-        }
+        let output = support::sopsy()
+            .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
+            .env_remove("SOPSY_ASSUME_YES")
+            .current_dir(dir.path())
+            .args([flag, "recipient", "break-glass", "--output", "portable"])
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "`{flag} recipient break-glass` must not skip the storage confirmation"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("SOPSY_ASSUME_YES"), "{flag}: {stderr}");
+        assert!(
+            std::fs::read_dir(dir.path()).unwrap().flatten().all(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                !name.ends_with(".private") && !name.ends_with(".public")
+            }),
+            "{flag}: no key may be written"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(".sopsy.yml")).unwrap(),
+            sopsy_before,
+            "{flag}: no recipient may be registered"
+        );
     }
 }
 

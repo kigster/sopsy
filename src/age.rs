@@ -19,6 +19,7 @@ use std::ffi::OsString;
 use std::process::Command;
 
 use crate::error::{Error, Result};
+use crate::secret_memory::{wipe, wipe_string};
 
 /// The default name of the external binary this module drives.
 pub const KEYGEN_BIN: &str = "age-keygen";
@@ -31,8 +32,9 @@ fn keygen_bin() -> OsString {
     std::env::var_os(KEYGEN_BIN_ENV).unwrap_or_else(|| OsString::from(KEYGEN_BIN))
 }
 
-/// A freshly generated, portable age key pair.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A freshly generated, portable age key pair. Its private half is wiped from
+/// memory when it is dropped, and never printed by `{:?}`.
+#[derive(Clone, PartialEq, Eq)]
 pub struct AgeKeypair {
     /// The age recipient (public key), e.g. `age1...`.
     pub public_key: String,
@@ -92,7 +94,32 @@ pub fn is_post_quantum_recipient(recipient: &str) -> bool {
     recipient.trim().starts_with(POST_QUANTUM_RECIPIENT_PREFIX)
 }
 
+impl std::fmt::Debug for AgeKeypair {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AgeKeypair")
+            .field("public_key", &self.public_key)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for AgeKeypair {
+    fn drop(&mut self) {
+        wipe_string(&mut self.identity);
+    }
+}
+
 impl AgeKeypair {
+    /// The `AGE-SECRET-KEY-…` line alone. CI systems mask a secret of one line
+    /// in their logs more reliably than one of several.
+    pub fn secret_key(&self) -> &str {
+        self.identity
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with("AGE-SECRET-KEY"))
+            .unwrap_or_else(|| self.identity.trim())
+    }
+
     /// Whether this is a post-quantum hybrid pair.
     pub fn is_post_quantum(&self) -> bool {
         is_post_quantum_recipient(&self.public_key)
@@ -192,7 +219,7 @@ fn rejects_flag(err: &Error) -> bool {
 
 /// Run `age-keygen` with `args` and parse the pair it prints.
 fn run_keygen(args: &[&str]) -> Result<AgeKeypair> {
-    let output = Command::new(keygen_bin()).args(args).output()?;
+    let mut output = Command::new(keygen_bin()).args(args).output()?;
     if !output.status.success() {
         return Err(Error::ProcessFailed {
             tool: KEYGEN_BIN.to_string(),
@@ -203,7 +230,12 @@ fn run_keygen(args: &[&str]) -> Result<AgeKeypair> {
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    parse_keygen_output(&stdout, &stderr)
+    let pair = parse_keygen_output(&stdout, &stderr);
+    if let std::borrow::Cow::Owned(mut copy) = stdout {
+        wipe_string(&mut copy);
+    }
+    wipe(&mut output.stdout);
+    pair
 }
 
 /// Parse the public key and identity-file contents from `age-keygen` output.
@@ -227,9 +259,14 @@ fn parse_keygen_output(stdout: &str, stderr: &str) -> Result<AgeKeypair> {
         ));
     }
 
+    // Sized in advance, so that it does not grow and leave a copy behind.
+    let contents = stdout.trim_end();
+    let mut identity = String::with_capacity(contents.len() + 1);
+    identity.push_str(contents);
+    identity.push('\n');
     Ok(AgeKeypair {
         public_key,
-        identity: format!("{}\n", stdout.trim_end()),
+        identity,
     })
 }
 
@@ -264,6 +301,16 @@ mod tests {
         );
         assert!(pair.identity.contains("AGE-SECRET-KEY-1"));
         assert!(pair.identity.ends_with('\n'));
+    }
+
+    #[test]
+    fn a_pair_gives_its_secret_line_but_never_prints_it() {
+        let stdout = "# public key: age1abc\nAGE-SECRET-KEY-1QXYZ\n";
+        let pair = parse_keygen_output(stdout, "").unwrap();
+        assert_eq!(pair.secret_key(), "AGE-SECRET-KEY-1QXYZ");
+        let printed = format!("{pair:?}");
+        assert!(printed.contains("age1abc"), "{printed}");
+        assert!(!printed.contains("QXYZ"), "{printed}");
     }
 
     #[test]

@@ -534,7 +534,7 @@ pub fn generate(
             Ok((
                 GeneratedIdentity {
                     store,
-                    public_key: pair.public_key,
+                    public_key: pair.public_key.clone(),
                     identity: secret,
                 },
                 false,
