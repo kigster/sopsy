@@ -370,6 +370,7 @@ fn break_glass_non_interactive_without_optin_fails_before_writing() {
     let (repo, _key_a, _key_b) = setup_repo(&mut guard, dir.path());
 
     // No SOPSY_ASSUME_YES and a non-interactive UI: must fail fast.
+    guard.remove_var("SOPSY_ASSUME_YES");
     let out_prefix = repo.join("bg");
     let err = recipient::run(
         &test_ui(),
@@ -570,6 +571,7 @@ fn ci_non_interactive_without_optin_fails_before_writing() {
     let (repo, _key_a, _key_b) = setup_repo(&mut guard, dir.path());
 
     // No SOPSY_ASSUME_YES and a non-interactive UI: must fail fast.
+    guard.remove_var("SOPSY_ASSUME_YES");
     let out_prefix = repo.join("ci");
     let err = recipient::run(
         &test_ui(),
