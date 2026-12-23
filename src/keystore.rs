@@ -52,6 +52,12 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
 /// `~/Library/Application Support/sops/age/keys.txt` on macOS, and
 /// `${XDG_CONFIG_HOME:-~/.config}/sops/age/keys.txt` elsewhere.
 pub fn keys_file() -> PathBuf {
+    let path = resolve_keys_file();
+    crate::real_home_guard::assert_not_real(&path);
+    path
+}
+
+fn resolve_keys_file() -> PathBuf {
     if let Some(explicit) = std::env::var_os(KEYS_FILE_ENV) {
         return PathBuf::from(explicit);
     }
@@ -79,10 +85,7 @@ pub fn keys_file() -> PathBuf {
 /// written so callers can show it.
 pub fn store_identity(label: &str, public_key: &str, identity: &str) -> Result<PathBuf> {
     let path = keys_file();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-        restrict(parent, 0o700);
-    }
+    prepare_directory_of(&path)?;
 
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
     let identity = identity.trim();
@@ -116,10 +119,7 @@ pub fn keychain_index() -> PathBuf {
 /// is written. Idempotent.
 pub fn register_keychain_key(label: &str, public_key: &str) -> Result<PathBuf> {
     let path = keychain_index();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-        restrict(parent, 0o700);
-    }
+    prepare_directory_of(&path)?;
     let mut contents = std::fs::read_to_string(&path).unwrap_or_default();
     if keychain_keys_in(&contents).iter().any(|k| k == public_key) {
         return Ok(path);
@@ -179,6 +179,16 @@ pub fn configure_sops_env(cmd: &mut Command) {
     if !secrets.is_empty() {
         cmd.env(SOPS_AGE_KEY_ENV, secrets.join("\n"));
     }
+}
+
+/// Make the directory of the keys file, or of a file beside it, ready to write.
+pub(crate) fn prepare_directory_of(path: &Path) -> Result<()> {
+    crate::real_home_guard::refuse_write(path)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+        restrict(parent, 0o700);
+    }
+    Ok(())
 }
 
 /// Restrict `path` to `mode` on Unix; a no-op elsewhere.

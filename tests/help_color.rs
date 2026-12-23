@@ -3,10 +3,12 @@
 //! stream's TTY decided the color: `help_color` in `src/lib.rs` is unit-tested
 //! for that.
 
+mod support;
+
 use assert_cmd::Command;
 
 fn bare_sopsy() -> Command {
-    let mut cmd = Command::cargo_bin("sopsy").unwrap();
+    let mut cmd = support::sopsy();
     cmd.env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
         .env_remove("NO_COLOR");
     cmd

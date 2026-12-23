@@ -183,8 +183,7 @@ fn keygen_generates_and_prints_enclave_identity() {
     );
 
     let keys = dir.path().join("age-keys.txt");
-    let output = assert_cmd::Command::cargo_bin("sopsy")
-        .unwrap()
+    let output = support::sopsy()
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
         .env("SOPSY_AGE_PLUGIN_SE_BIN", &plugin)
         // keygen persists the identity; never let it reach the real keystore.
@@ -463,13 +462,14 @@ fn break_glass_treats_stdin_eof_as_cancel_not_confirmation() {
     let sops_yaml_before = std::fs::read_to_string(repo.join(".sops.yaml")).unwrap();
 
     // stdout is a pseudo-terminal (so the prompt is shown), stdin is at EOF.
-    let sopsy = assert_cmd::cargo::cargo_bin("sopsy");
+    let sopsy = support::private_home::binary();
     let line = format!(
         "'{}' recipient break-glass -o bg --no-updatekeys </dev/null",
         sopsy.display()
     );
     let output = pty_command(&line)
         .current_dir(repo)
+        .envs(support::private_home::variables())
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
         .env_remove("SOPSY_ASSUME_YES")
         .stdin(std::process::Stdio::null())
@@ -743,8 +743,7 @@ fn join_generates_enclave_identity_with_fake_plugin() {
     );
     guard.set_current_dir(dir.path());
 
-    let output = assert_cmd::Command::cargo_bin("sopsy")
-        .unwrap()
+    let output = support::sopsy()
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
         .env("SOPSY_AGE_PLUGIN_SE_BIN", &plugin)
         // Keep the generated (fake) identity out of the real per-user keystore.
@@ -778,8 +777,7 @@ fn join_with_git_flag_stages_the_sopsy_files() {
 
     // Drive the real binary so the global `--git` flag resolves onto the Ui and
     // the "Staged for you" narrative is observable on stdout.
-    let output = assert_cmd::Command::cargo_bin("sopsy")
-        .unwrap()
+    let output = support::sopsy()
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
         .current_dir(dir.path())
         .args([
@@ -851,8 +849,7 @@ fn join_without_touch_id_passes_access_control_none() {
         ),
     );
 
-    let output = assert_cmd::Command::cargo_bin("sopsy")
-        .unwrap()
+    let output = support::sopsy()
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
         .env("SOPSY_AGE_PLUGIN_SE_BIN", &plugin)
         // Keep the generated (fake) identity out of the real per-user keystore.
@@ -902,8 +899,7 @@ fn approve_with_git_flag_stages_the_membership_files() {
     let fake = dir.path().join("fake-sops.sh");
     write_script(&fake, "exit 0\n");
 
-    let output = assert_cmd::Command::cargo_bin("sopsy")
-        .unwrap()
+    let output = support::sopsy()
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
         .env("SOPSY_SOPS_BIN", &fake)
         .env("SOPSY_ASSUME_YES", "1")
@@ -1099,8 +1095,7 @@ fn approve_with_yes_flag_but_no_optin_still_fails() {
         let fake = dir.path().join("fake-sops.sh");
         write_script(&fake, "exit 0\n");
 
-        let output = assert_cmd::Command::cargo_bin("sopsy")
-            .unwrap()
+        let output = support::sopsy()
             .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
             .env("SOPSY_SOPS_BIN", &fake)
             .env_remove("SOPSY_ASSUME_YES")
@@ -1134,8 +1129,7 @@ fn ceremonies_with_yes_flag_but_no_optin_still_fail() {
             std::fs::write(dir.path().join(".sops.yaml"), SOPS_ALICE_ONLY).unwrap();
             let sopsy_before = std::fs::read_to_string(dir.path().join(".sopsy.yml")).unwrap();
 
-            let output = assert_cmd::Command::cargo_bin("sopsy")
-                .unwrap()
+            let output = support::sopsy()
                 .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
                 .env_remove("SOPSY_ASSUME_YES")
                 .current_dir(dir.path())
@@ -1774,8 +1768,7 @@ fn list_shows_username_and_approval_provenance() {
         - name: bob\n    public_key: age1bob\n    state: pending\n";
     std::fs::write(dir.path().join(".sopsy.yml"), body).unwrap();
 
-    let output = assert_cmd::Command::cargo_bin("sopsy")
-        .unwrap()
+    let output = support::sopsy()
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
         .args(["recipient", "list"])
         .current_dir(dir.path())
@@ -1988,8 +1981,7 @@ fn membership_and_rotation_reach_a_nested_file_the_creation_rule_covers() {
     );
     let after_add = std::fs::read_to_string(&nested).unwrap();
 
-    let rotated = assert_cmd::Command::cargo_bin("sopsy")
-        .unwrap()
+    let rotated = support::sopsy()
         .current_dir(&repo)
         .env("SOPS_AGE_KEY_FILE", &key_a.file)
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
@@ -2102,7 +2094,7 @@ fn rotate_data_key_refuses_a_glob_only_rotation_without_yes() {
     drop(guard);
 
     let rotate = |yes: bool| {
-        let mut cmd = assert_cmd::Command::cargo_bin("sopsy").unwrap();
+        let mut cmd = support::sopsy();
         cmd.current_dir(&repo)
             .env("SOPS_AGE_KEY_FILE", &key_a.file)
             .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
@@ -2325,8 +2317,7 @@ fn list_prints_recipient_names() {
     drop(guard);
 
     // Drive `list` as the real binary so we can capture stdout.
-    let output = assert_cmd::Command::cargo_bin("sopsy")
-        .unwrap()
+    let output = support::sopsy()
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
         .args(["recipient", "list"])
         .current_dir(&repo)

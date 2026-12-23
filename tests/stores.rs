@@ -95,7 +95,7 @@ impl Sandbox {
     }
 
     fn sopsy(&self) -> Command {
-        let mut cmd = Command::cargo_bin("sopsy").unwrap();
+        let mut cmd = support::sopsy();
         cmd.env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew"); // never run a real `brew` from tests
         cmd.current_dir(self.path())
             .env("SOPSY_KEYS_FILE", self.keys_file())

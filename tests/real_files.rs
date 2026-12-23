@@ -101,7 +101,7 @@ fn git(repo: &Path, args: &[&str]) {
 }
 
 fn sopsy(dir: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("sopsy").unwrap();
+    let mut cmd = support::sopsy();
     cmd.current_dir(dir)
         .env("SOPSY_KEYS_FILE", dir.join("key.txt"))
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")

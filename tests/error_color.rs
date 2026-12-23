@@ -6,12 +6,14 @@
 //! non-TTY case; the TTY decision and the `--no-color` flag on a terminal are
 //! unit-tested in `src/ui/fatal.rs`.
 
+mod support;
+
 use assert_cmd::Command;
 
 /// `sopsy decrypt` of a file that does not exist: fails after argument
 /// parsing, so the error reaches `main`.
 fn failing_decrypt() -> Command {
-    let mut cmd = Command::cargo_bin("sopsy").unwrap();
+    let mut cmd = support::sopsy();
     cmd.env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
         .env_remove("NO_COLOR")
         .env_remove("CLICOLOR_FORCE")

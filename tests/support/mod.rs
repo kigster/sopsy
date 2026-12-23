@@ -4,6 +4,9 @@
 #![allow(dead_code)]
 
 pub mod cwd_env;
+pub mod private_home;
+
+pub use private_home::sopsy;
 
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
@@ -109,7 +112,7 @@ pub fn encrypted_dotenv(dotenv: &str) -> TempDir {
 
 /// The compiled `sopsy`, run in `dir` with its `key.txt` and no prompts.
 pub fn sopsy_in(dir: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("sopsy").unwrap();
+    let mut cmd = sopsy();
     cmd.current_dir(dir)
         .env("SOPSY_KEYS_FILE", dir.join("key.txt"))
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")

@@ -18,7 +18,7 @@ const DUBIOUS_OWNERSHIP: &str = "fatal: detected dubious ownership in repository
 
 /// A `sopsy` command in `dir` that never runs a real `brew`.
 fn sopsy(dir: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("sopsy").unwrap();
+    let mut cmd = support::sopsy();
     cmd.current_dir(dir)
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
         .env_remove("SOPSY_GIT_BIN")

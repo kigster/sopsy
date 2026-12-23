@@ -17,7 +17,7 @@ use assert_fs::TempDir;
 const BYTES: &[u8] = &[0x00, 0x01, 0xff, 0x80, 0x41, 0x0a];
 
 fn sopsy(dir: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("sopsy").unwrap();
+    let mut cmd = support::sopsy();
     cmd.current_dir(dir)
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
         .env_remove("SOPS_AGE_KEY")

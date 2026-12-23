@@ -17,7 +17,7 @@ use assert_fs::TempDir;
 use predicates::prelude::*;
 
 fn sopsy(dir: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("sopsy").unwrap();
+    let mut cmd = support::sopsy();
     cmd.current_dir(dir)
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
         .env("SOPSY_KEYS_FILE", dir.join("no-keys.txt"))

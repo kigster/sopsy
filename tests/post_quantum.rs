@@ -135,7 +135,7 @@ impl Sandbox {
 
     /// sopsy with no `--yes` and stdout captured, as in a pipe or direnv.
     fn sopsy_without_yes(&self) -> Command {
-        let mut cmd = Command::cargo_bin("sopsy").unwrap();
+        let mut cmd = support::sopsy();
         cmd.current_dir(self.path())
             .env("SOPSY_BREW_BIN", self.file("brew"))
             .env("SOPSY_SOPS_BIN", self.file("homebrew/bin/sops"))

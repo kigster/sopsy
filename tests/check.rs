@@ -11,10 +11,11 @@
 //! public key (encryption), not the private key. They are marked `#[serial]`
 //! because they shell out to real tools and to keep the suite deterministic.
 
+mod support;
+
 use std::path::Path;
 use std::process::Command;
 
-use assert_cmd::Command as AssertCommand;
 use assert_fs::TempDir;
 use predicates::prelude::*;
 use serial_test::serial;
@@ -213,8 +214,7 @@ fn build_repo(opts: FixtureOpts) -> TempDir {
 
 /// Run `sopsy check` inside `repo`, returning the assert.
 fn run_check(repo: &Path) -> assert_cmd::assert::Assert {
-    AssertCommand::cargo_bin("sopsy")
-        .expect("binary `sopsy` should build")
+    support::sopsy()
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
         .arg("check")
         .current_dir(repo)

@@ -191,7 +191,7 @@ fn sopsy_on_a_terminal(
     args: &[&str],
     envs: &[(&str, &str)],
 ) -> Option<std::process::Output> {
-    let bin = assert_cmd::cargo::cargo_bin("sopsy");
+    let bin = support::private_home::binary();
     let mut line = vec![bin.display().to_string()];
     line.extend(args.iter().map(|a| a.to_string()));
     let mut cmd = Command::new("script");
@@ -202,6 +202,7 @@ fn sopsy_on_a_terminal(
     }
     let out = cmd
         .current_dir(dir)
+        .envs(support::private_home::variables())
         .env("SOPSY_KEYS_FILE", dir.join("key.txt"))
         .env_remove("SOPS_AGE_KEY")
         .env_remove("SOPS_AGE_KEY_FILE")

@@ -42,7 +42,7 @@ fn repo() -> TempDir {
 }
 
 fn sopsy(dir: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("sopsy").unwrap();
+    let mut cmd = support::sopsy();
     cmd.current_dir(dir)
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
         .env("SOPS_AGE_KEY_FILE", dir.join("age.key"))
