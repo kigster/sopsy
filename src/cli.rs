@@ -53,7 +53,8 @@ pub struct GlobalArgs {
     /// Never prompt: a question that needs an answer fails instead. On by
     /// default when stdout is not a TTY. As `--yes`/`-y` it also lets
     /// `encrypt`/`decrypt` replace an existing output file and
-    /// `keys restore` change your keys file, lets
+    /// `keys restore` change your keys file, lets `init --overwrite` start
+    /// over, lets
     /// `recipient remove`/`rotate` and `rotate-data-key` re-key only the
     /// `encrypted_globs` matches when the `.sops.yaml` rules cannot be
     /// followed, and upgrades a sops, age or age-plugin-yubikey that is too old
@@ -432,9 +433,9 @@ pub struct InitArgs {
     #[arg(long)]
     pub skip_deps: bool,
 
-    /// Replace an existing `.sops.yaml`, recreate `.env.encrypted`, and reset
-    /// `encrypted_globs` in `.sopsy.yml`. Settings there that this version of
-    /// sopsy does not know are kept.
+    /// Start over: replace `.sops.yaml` and `.env.encrypted`, and reset
+    /// `.sopsy.yml`, members included. Lists what is lost and asks first;
+    /// `--yes` agrees. Settings this version of sopsy does not know are kept.
     #[arg(long)]
     pub overwrite: bool,
 

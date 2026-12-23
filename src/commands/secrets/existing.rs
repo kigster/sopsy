@@ -198,6 +198,18 @@ pub(super) fn back_up(target: &Path, now: SystemTime) -> Result<PathBuf> {
     )))
 }
 
+/// Copy `target`, in the repository `root`, to a timestamped backup that git
+/// ignores, and return its path. `None`, with no copy made, when the
+/// repository's own rules would let git track it.
+pub(crate) fn back_up_ignored(root: &Path, target: &Path) -> Result<Option<PathBuf>> {
+    let now = SystemTime::now();
+    git::ensure_gitignored(root, BACKUP_GITIGNORE_PATTERN)?;
+    if !git::is_ignored(root, &backup_path(target, now, 0))? {
+        return Ok(None);
+    }
+    back_up(target, now).map(Some)
+}
+
 /// How many backups of one file a single second may hold.
 const MAX_SAME_SECOND_BACKUPS: u32 = 100;
 

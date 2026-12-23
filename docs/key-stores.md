@@ -58,7 +58,7 @@ That handle is **not** secret key material - the private key never leaves the Se
 
 > [!NOTE]
 >
-> Lose this file and you lose the *reference* to your Enclave key. [Restore it from a backup](#backups-of-your-keys-file); without one, re-run `sopsy join` (or `init`) to mint a fresh identity and get re-approved. The portable **break-glass** key is the repo-wide safety net.
+> Lose this file and you lose the *reference* to your Enclave key. [Restore it from a backup](#backups-of-your-keys-file); without one, run `sopsy join` again to mint a fresh identity and get re-approved. The portable **break-glass** key is the repo-wide safety net.
 
 ### Backups of your keys file
 
