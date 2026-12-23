@@ -117,9 +117,9 @@ That list holds only files with `.encrypted` in the name that git does not ignor
 
 ## `sopsy doctor`
 
-Print a colorful, grouped health report and **always exit 0** - it is purely informational and safe to paste into a bug report. Takes no flags. Unlike the startup check, it never upgrades sops; it only reports.
+Print a colorful, grouped health report and **always exit 0** - it is purely informational. It never prints a secret, and it only counts your other projects, so you can paste it into a bug report. It does show where your keys file, backups and tools are, which usually includes your user name, and the name of the break-glass recipient. `-v` adds the names of files and variables in this project, never a value. Unlike the startup check, it never upgrades sops; it only reports.
 
-It reports six groups:
+It reports seven groups:
 
 - **System** - macOS version, Apple Silicon, Secure Enclave, Touch ID (macOS only; a neutral "n/a" line elsewhere).
 - **Key stores** - which stores this machine can use (Secure Enclave, YubiKey, keychain, 1Password), the `auto` order, and the store `auto` would pick. It warns about a [plaintext private key](key-stores.md#moving-off-the-file-store) in the keys file sopsy uses, by path and line.
@@ -127,9 +127,19 @@ It reports six groups:
 - **Tools** - where `sops`, `age`, and `git` resolve on `PATH`, and whether sops reads post-quantum keys (3.12.0 or newer; ✗ with the upgrade command otherwise).
 - **Repository** - git presence, `.sops.yaml` (and whether it lists post-quantum recipients your sops cannot read), `.sopsy.yml` presence and parsing (and whether it still names the removed `file` store), [settings this sopsy does not know](how-it-works.md#settings-from-a-newer-sopsy) by name, and the `.sopsy.sha` integrity checksum. A missing or stale checksum is **repaired** here - the doctor's one write - so after a legitimate manual edit of `.sopsy.yml`, run `sopsy doctor` and commit both files.
 - **Recipients** - a loud reminder if no break-glass recipient is configured.
+- **If this machine were lost** - whether anyone could still open this project, and how many of the other projects sopsy [has seen on this machine](how-it-works.md#the-list-of-your-projects). [What counts as another way in](key-stores.md#more-than-one-way-in).
+  - ✔ a key known to be outside this machine opens every encrypted file sopsy manages.
+  - ✗ every key of a file is on this machine, with the fix. A project that looks like a trial, as one straight from `sopsy init` does, gets a mild note instead.
+  - ⚠ sopsy cannot tell: it does not know where a key is, or there is a file it did not look at. It says which.
+  - It also reports files encrypted for other keys than `.sops.yaml` lists. A project on a network drive is never touched, only counted as skipped.
+
+| Flag | Description |
+| --- | --- |
+| `--all` | List the other projects by path, with the answer for each, instead of only counting them. **This names your projects**: keep the output out of a public bug report. With `-v` it also names their files and variables. |
 
 ```bash
 sopsy doctor
+sopsy doctor --all    # which projects can only this machine open?
 ```
 
 ## `sopsy edit`
@@ -464,6 +474,8 @@ The nine invariants:
 1. A break-glass recipient exists in `.sopsy.yml`.
 1. No plaintext backup that `encrypt`/`decrypt` made (`FILE.YYYY-MM-DD.HHMMSS.bak`, or `-N.bak` for a same-second collision) is tracked; untrack one with `git rm --cached -- FILE`.
 1. No encrypted file is a symlink, and nothing re-keying would refuse is: a symlinked directory a glob reaches files through fails too, worded exactly as `rotate-data-key` refuses it. sopsy works on real files only. A symlinked `.sopsy.yml` or `.sops.yaml` fails the check outright.
+
+It also **warns, without failing**, when one key alone opens an encrypted file of a project in real use. CI has no keys file, so it cannot tell whose key that is; run `sopsy doctor` on your machine to find out.
 
 ```bash
 sopsy check && echo "secrets hygiene: OK"

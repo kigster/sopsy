@@ -10,7 +10,11 @@ use super::{SkipReason, Skipped};
 /// encrypted file, returning it when it is. Non-files (a symlink included)
 /// and files without ciphertext are dropped silently; a hard-linked or
 /// unreadable file is recorded in `skipped`.
-pub(super) fn admit(path: PathBuf, skipped: &mut Vec<Skipped>) -> Option<PathBuf> {
+pub(super) fn admit(
+    path: PathBuf,
+    size_limit: Option<u64>,
+    skipped: &mut Vec<Skipped>,
+) -> Option<PathBuf> {
     let mut skip = |reason| {
         skipped.push(Skipped {
             path: path.clone(),
@@ -24,6 +28,9 @@ pub(super) fn admit(path: PathBuf, skipped: &mut Vec<Skipped>) -> Option<PathBuf
     };
     if !meta.is_file() {
         return None;
+    }
+    if size_limit.is_some_and(|limit| meta.len() > limit) {
+        return skip(SkipReason::TooLarge);
     }
     match holds_ciphertext(&path) {
         Ok(true) => {}
@@ -43,8 +50,7 @@ fn holds_ciphertext(path: &Path) -> std::io::Result<bool> {
         return Ok(false);
     }
     // Bytes, not a string: a non-UTF-8 file is not an error, just not ciphertext.
-    let contents = std::fs::read(path)?;
-    Ok(contents.windows(4).any(|window| window == b"ENC["))
+    crate::regular_file::contains(path, b"ENC[")
 }
 
 #[cfg(test)]

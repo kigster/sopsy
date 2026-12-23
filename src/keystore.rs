@@ -41,18 +41,27 @@ use crate::key_command::{self, KEY_COMMAND_ENV};
 
 mod backups;
 mod bech32;
+mod bound;
 mod change;
 mod contents;
 mod files;
 mod health;
 mod identity;
+mod public_key;
 mod restore;
+#[cfg(test)]
+pub(crate) mod samples;
+mod sources;
 
 pub use backups::{Backup, Saved};
+pub(crate) use bound::{LocalKeys, local_keys};
 pub use contents::Entry;
 pub use health::{Health, health};
 pub use identity::Flaw;
+pub(crate) use public_key::{canonical_public_key, may_be_a_pair};
 pub use restore::{Malformed, Mode as RestoreMode, Plan as RestorePlan};
+#[cfg(test)]
+pub(crate) use sources::Sources;
 
 /// For the vault index, which deserves the same care as the keys file.
 pub(crate) use files::{Replacement, read as read_regular_file, target as link_target};
@@ -102,6 +111,10 @@ fn resolve_keys_file() -> PathBuf {
     if let Some(explicit) = std::env::var_os(SOPS_AGE_KEY_FILE_ENV) {
         return PathBuf::from(explicit);
     }
+    default_keys_file()
+}
+
+fn default_keys_file() -> PathBuf {
     let home = home_dir().unwrap_or_else(|| PathBuf::from("."));
 
     #[cfg(target_os = "macos")]
@@ -132,25 +145,21 @@ pub fn plaintext_keys() -> Result<Vec<PlaintextKey>> {
 }
 
 fn plaintext_keys_in(contents: &str) -> Vec<PlaintextKey> {
-    let mut found = Vec::new();
-    let mut public_key = None;
-    for (index, line) in contents.lines().enumerate() {
-        let line = line.trim();
-        if holds_secret_key(line) {
-            found.push(PlaintextKey {
-                line: index + 1,
-                public_key: public_key.take(),
-            });
-        } else if contents::is_disabled_entry(line) {
-            public_key = None;
-        } else if line.starts_with('#') {
-            if let Some(noted) = line.split_whitespace().find(|w| w.starts_with("age1")) {
-                public_key = Some(noted.to_string());
-            }
-        } else if !line.is_empty() {
-            public_key = None;
-        }
-    }
+    let listing = contents::listing(contents.as_bytes());
+    let in_use = listing.identities.iter().map(|one| {
+        let text = one.text().to_string();
+        (one.entry.line, text, one.entry.public_key.clone())
+    });
+    let disabled = listing.disabled.iter().map(|one| {
+        let public_key = one.public_keys.last().cloned();
+        (one.line, one.text.clone(), public_key)
+    });
+    let mut found: Vec<PlaintextKey> = in_use
+        .chain(disabled)
+        .filter(|(_, text, _)| holds_secret_key(text))
+        .map(|(line, _, public_key)| PlaintextKey { line, public_key })
+        .collect();
+    found.sort_by_key(|key| key.line);
     found
 }
 
@@ -287,10 +296,11 @@ pub fn plan_restore(backup: &Backup, mode: RestoreMode) -> Result<RestorePlan> {
 
 /// Carry out `plan`, after a backup of the current file, which is returned.
 /// Fails when the file is no longer what it was when the plan was made.
-pub fn restore(plan: &RestorePlan) -> Result<Option<Saved>> {
+pub fn restore(plan: &RestorePlan, backup: &Backup) -> Result<Option<Saved>> {
     let path = keys_file();
     prepare_directory_of(&path)?;
-    let saved = change::change(&path, &Backups::of_user, &|contents| {
+    let backups = || Ok(Backups::of_user()?.keeping(&backup.path));
+    let saved = change::change(&path, &backups, &|contents| {
         if contents != plan.before {
             return Err(Error::Validation(format!(
                 "{} changed in the meantime, so nothing was restored; run the command again",
@@ -315,25 +325,11 @@ pub fn recipients_of(identity_prefix: &str) -> Vec<String> {
 }
 
 fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut named = Vec::new();
-    for line in contents.lines().map(str::trim) {
-        if contents::is_disabled_entry(line) {
-            named.clear();
-        } else if line.starts_with('#') {
-            named.extend(
-                line.split_whitespace()
-                    .filter(|word| word.starts_with("age1"))
-                    .map(String::from),
-            );
-        } else if !line.is_empty() {
-            if line.starts_with(identity_prefix) {
-                found.append(&mut named);
-            }
-            named.clear();
-        }
-    }
-    found
+    contents::identities(contents.as_bytes())
+        .into_iter()
+        .filter(|one| one.text().starts_with(identity_prefix))
+        .flat_map(|one| one.public_keys)
+        .collect()
 }
 
 /// Point `cmd` (a `sops` invocation) at the local identities, unless the user
@@ -681,7 +677,7 @@ mod tests {
         };
         let plan = plan_restore(&backup, RestoreMode::Merge).unwrap();
         std::fs::write(&keys, "# changed\n").unwrap();
-        let err = restore(&plan).unwrap_err().to_string();
+        let err = restore(&plan, &backup).unwrap_err().to_string();
         assert!(err.contains("changed in the meantime"), "{err}");
         assert_eq!(std::fs::read_to_string(&keys).unwrap(), "# changed\n");
     }

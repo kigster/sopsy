@@ -91,21 +91,29 @@ pub(super) fn starts_like_an_identity(text: &str) -> bool {
 
 /// Whether `line` holds an age secret key, commented out or not.
 pub(super) fn holds_secret_key(line: &str) -> bool {
-    let line = line.to_ascii_uppercase();
-    line.match_indices(SECRET_KEY_PREFIX).any(|(at, prefix)| {
-        line[at + prefix.len()..].starts_with(|c: char| c.is_ascii_alphanumeric())
-    })
+    secret_key_on(line).is_some()
+}
+
+/// The age secret key on `line`, whatever is around it, valid or not.
+pub(super) fn secret_key_on(line: &str) -> Option<&str> {
+    let upper = line.to_ascii_uppercase();
+    let (start, _) = upper
+        .match_indices(SECRET_KEY_PREFIX)
+        .find(|(at, prefix)| {
+            upper[at + prefix.len()..].starts_with(|c: char| c.is_ascii_alphanumeric())
+        })?;
+    line[start..].split_whitespace().next()
 }
 
 /// A valid handle for the plugin `name`, different for each `seed`.
 #[cfg(test)]
-pub(super) fn sample_handle(name: &str, seed: u8) -> String {
+pub(crate) fn sample_handle(name: &str, seed: u8) -> String {
     bech32::encode(&format!("{HANDLE_PREFIX}{name}-"), &[seed; 8])
 }
 
 /// A valid classic secret key, different for each `seed`.
 #[cfg(test)]
-pub(super) fn sample_secret_key(seed: u8) -> String {
+pub(crate) fn sample_secret_key(seed: u8) -> String {
     bech32::encode(SECRET_KEY_PREFIX, &[seed; SECRET_KEY_LENGTH])
 }
 

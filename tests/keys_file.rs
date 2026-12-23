@@ -397,6 +397,28 @@ fn restore_keeps_a_commented_out_private_key() {
     );
 }
 
+/// Someone may have written it on the line that holds the name.
+#[test]
+fn a_private_key_in_place_of_a_name_is_not_printed() {
+    let home = Home::with_two_keys();
+    let backup = home.backups().remove(0);
+    let labelled = entry("AGE-SECRET-KEY-1STANDIN", HANDLES[2]);
+    home.write_keys(&labelled);
+    for arguments in [
+        &["keys", "restore"][..],
+        &["keys", "restore", &backup, "-y"],
+        &["doctor", "-v"],
+    ] {
+        let run = home.sopsy().args(arguments).assert().success();
+        let output = run.get_output();
+        for printed in [&output.stdout, &output.stderr] {
+            let printed = String::from_utf8_lossy(printed);
+            assert!(!printed.contains("STANDIN"), "{arguments:?}: {printed}");
+        }
+    }
+    assert!(home.read_keys().starts_with(&labelled));
+}
+
 /// Saving only ever adds at the end, whatever is in the file.
 #[test]
 fn a_new_key_leaves_every_other_line_alone() {

@@ -424,6 +424,32 @@ sopsy recipient break-glass -o break-glass
 
 [`sopsy recipient ci`](commands.md#recipient-ci) makes a portable key for your CI pipeline instead of an offline vault. That one is never written to disk: it goes to a command's standard input, or is shown once. The two keys must never be shared: break-glass is offline/few-hands, CI is online/every-run - opposite threat models.
 
+### More than one way in
+
+Two keys are not always two ways in: a Secure Enclave key and a keychain key of the same Mac are lost together. `sopsy doctor` therefore asks whether anyone could still open your projects without this machine.
+
+| Key | Another way in? |
+| --- | --- |
+| Secure Enclave, keychain or plaintext key of this machine | No, also when an Enclave key is marked break-glass |
+| YubiKey, also when you use it on this machine | Yes |
+| Key in 1Password | Yes |
+| Break-glass key | Yes |
+| Key of a teammate: `.sopsy.yml` has another `username` and, unless it is a hardware key, a `store` | Yes |
+| Key in a cloud KMS or Vault | Yes |
+| CI key: CI does not show a secret again | Cannot tell |
+| Your own key that is not on this machine: it may be on your other Mac, or lost | Cannot tell |
+| PGP key, or any key sopsy knows nothing about | Cannot tell |
+
+`.sopsy.yml` is what members say about their keys, not proof. sopsy believes it only when it can see every key on this machine. Each of these turns those answers into "cannot tell":
+
+- a keys file with a passphrase, or an entry without its public key;
+- a plaintext private key that `age-keygen` cannot read: age is missing or too old, or the line is damaged;
+- `SOPS_AGE_KEY` or `SOPS_AGE_KEY_CMD` in the environment.
+
+"Cannot tell" may be fine: a teammate who was added with `recipient add` has no `username`, for example. A break-glass key settles it.
+
+To add one, run `sopsy recipient break-glass`. Or add a YubiKey: `sopsy recipient keygen --store yubikey`, then `sopsy recipient add` with the public key it prints.
+
 ## Post-quantum keys need sops 3.12.0
 
 Since age 1.4.0, `age-keygen` makes **post-quantum hybrid** keys (ML-KEM-768 + X25519) by default: an `age1pq1…` public key and an `AGE-SECRET-KEY-PQ-1…` private key. sops reads them from **3.12.0** on; an older sops fails to encrypt, edit or re-key a file with such a recipient.

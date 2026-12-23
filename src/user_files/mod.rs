@@ -16,4 +16,4 @@ mod location;
 pub(crate) use csv::{Record, append_row, create_private_directory, prepare_directory_of, records};
 #[cfg(test)]
 pub(crate) use location::CONFIG_DIR_ENV;
-pub(crate) use location::path;
+pub(crate) use location::{path, path_in};

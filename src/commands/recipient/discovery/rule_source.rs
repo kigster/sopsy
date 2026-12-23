@@ -3,6 +3,7 @@
 //! symlink.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::{SkipReason, Skipped};
 use crate::error::Error;
@@ -22,8 +23,11 @@ pub(super) enum RuleTrouble {
 /// creation rule covers. Empty without a `.sops.yaml`; [`RuleTrouble::Link`]
 /// when it is a symlink; [`RuleTrouble::Unfollowable`], explaining why, when
 /// it is unreadable, has no rule, uses a regex sopsy cannot read, or git
-/// cannot list the files.
-pub(super) fn rule_covered_paths(repo: &Path) -> Result<Vec<PathBuf>, RuleTrouble> {
+/// cannot list the files, within `git_time` if there is one.
+pub(super) fn rule_covered_paths(
+    repo: &Path,
+    git_time: Option<Duration>,
+) -> Result<Vec<PathBuf>, RuleTrouble> {
     let rules = match CreationRules::load(repo) {
         Ok(Some(rules)) => rules,
         Ok(None) => return Ok(Vec::new()),
@@ -39,7 +43,11 @@ pub(super) fn rule_covered_paths(repo: &Path) -> Result<Vec<PathBuf>, RuleTroubl
     if let Some(problem) = rules.unfollowable() {
         return Err(RuleTrouble::Unfollowable(problem));
     }
-    let listed = crate::git::candidate_files(repo).map_err(|err| {
+    let listed = match git_time {
+        Some(limit) => crate::git::candidate_files_within(repo, limit),
+        None => crate::git::candidate_files(repo),
+    }
+    .map_err(|err| {
         RuleTrouble::Unfollowable(format!(
             "cannot list the repository's files with git ({err})"
         ))

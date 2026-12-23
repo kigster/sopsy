@@ -1,4 +1,5 @@
-//! sopsy remembers the projects it is used in, so a later release can rotate a
+//! sopsy remembers the projects it is used in, so `sopsy doctor` can check who
+//! could open them without this machine, and a later release can rotate a
 //! member's key in all of them.
 //!
 //! After a command succeeds in a project, [`remember_current`] looks the
@@ -6,11 +7,14 @@
 //! and drops the projects that are gone. A project is a git repository with a
 //! `.sopsy.yml`, listed by the root of its main checkout.
 //!
-//! It is silent, starts no process and can never fail the command.
+//! `sopsy doctor` reads the list through [`others`].
+//!
+//! Remembering is silent, starts no process and can never fail the command.
 //! `SOPSY_REMEMBER_PROJECTS=0` turns it off, and so does `CI`.
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use crate::cli::Command;
 use crate::config::CONFIG_FILE_NAME;
@@ -44,10 +48,7 @@ pub(crate) fn used_by(command: &Command) -> bool {
 /// failure is ignored: the command has done its work, and the next one tries
 /// again.
 pub(crate) fn remember_current() {
-    if !enabled(
-        std::env::var_os("CI").as_deref(),
-        std::env::var_os(REMEMBER_PROJECTS_ENV).as_deref(),
-    ) {
+    if !is_turned_on() {
         return;
     }
     let Ok(directory) = std::env::current_dir() else {
@@ -59,6 +60,51 @@ pub(crate) fn remember_current() {
     if let Some(file) = crate::user_files::path(LIST_FILE_NAME) {
         let _ = list::update(&file, &project, &mounts::MountTable::read);
     }
+}
+
+/// A project in the list, other than the current one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Listed {
+    /// The root of its main checkout.
+    pub(crate) path: PathBuf,
+    /// Why its files must not be touched now, if so.
+    pub(crate) out_of_reach: Option<OutOfReach>,
+}
+
+/// Why a listed project cannot be looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutOfReach {
+    /// It is on a file server, and a dead one could hang sopsy.
+    Network,
+    /// Its volume is not mounted.
+    NotMounted,
+    /// sopsy could not tell what kind of storage it is on.
+    Unknown,
+}
+
+/// The projects sopsy has been used in on this machine, except the one in the
+/// current directory and those that are gone. Changes nothing. Empty when the
+/// list is turned off.
+pub(crate) fn others() -> io::Result<Vec<Listed>> {
+    if !is_turned_on() {
+        return Ok(Vec::new());
+    }
+    let Some(file) = crate::user_files::path(LIST_FILE_NAME) else {
+        return Ok(Vec::new());
+    };
+    let current = std::env::current_dir()
+        .ok()
+        .and_then(|directory| checkout::main_checkout(&directory));
+    let mut projects = list::known(&file, &mounts::MountTable::read)?;
+    projects.retain(|project| Some(&project.path) != current.as_ref());
+    Ok(projects)
+}
+
+fn is_turned_on() -> bool {
+    enabled(
+        std::env::var_os("CI").as_deref(),
+        std::env::var_os(REMEMBER_PROJECTS_ENV).as_deref(),
+    )
 }
 
 fn enabled(ci: Option<&OsStr>, remember_projects: Option<&OsStr>) -> bool {

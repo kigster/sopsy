@@ -33,6 +33,7 @@ use crate::error::{Error, Result};
 
 mod checklist;
 mod fatal;
+mod printable;
 mod secret_screen;
 pub mod stderr;
 
@@ -120,6 +121,7 @@ pub(crate) enum Answer {
 
 #[cfg(test)]
 pub(crate) use checklist::Key;
+pub(crate) use printable::printable;
 
 impl Ui {
     /// Total width, in columns, of the yellow band [`Ui::header`] paints.

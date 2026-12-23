@@ -34,7 +34,7 @@ mod rules;
 mod status;
 pub(crate) mod suffix;
 
-pub(crate) use self::rules::{CreationRules, SOPS_CONFIG_FILE};
+pub(crate) use self::rules::{CreationRules, SOPS_CONFIG_FILE, parse_age_keys};
 pub use pq::{
     POST_QUANTUM_SINCE, Support, UPGRADE_HINT, display_version, installed_supports_post_quantum,
     lists_post_quantum_recipient, outdated_for_post_quantum, post_quantum_support, read_repo_file,

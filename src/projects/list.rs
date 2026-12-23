@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::mounts::{Location, MountTable};
+use super::{Listed, OutOfReach};
 use crate::config::CONFIG_FILE_NAME;
 use crate::git::path_from_bytes;
 use crate::regular_file;
@@ -49,6 +50,31 @@ pub(super) fn update(file: &Path, project: &Path, read_mounts: ReadMounts) -> io
         append(file, project, &mounts)?;
     }
     Ok(())
+}
+
+/// The projects in the list `file` that are not gone, each once. Only the ones
+/// within reach are touched.
+pub(super) fn known(file: &Path, read_mounts: ReadMounts) -> io::Result<Vec<Listed>> {
+    let contents = read(file)?;
+    let mounts = Mounts::new(read_mounts);
+    let mut known: Vec<Listed> = Vec::new();
+    for record in user_files::records(&contents) {
+        let Some(row) = Row::parse(&record) else {
+            continue;
+        };
+        if known.iter().any(|listed| listed.path == row.path) {
+            continue;
+        }
+        let out_of_reach = row.out_of_reach(&mounts);
+        if out_of_reach.is_none() && row.lacks_config() {
+            continue;
+        }
+        known.push(Listed {
+            path: row.path,
+            out_of_reach,
+        });
+    }
+    Ok(known)
 }
 
 /// The mount table, read when first needed.
@@ -111,12 +137,18 @@ impl Row {
     /// - A local path is taken to be local still. If one of its folders has
     ///   since become a symlink to a share, looking may wait for that server.
     fn is_gone(&self, mounts: &Mounts) -> bool {
+        self.out_of_reach(mounts).is_none() && self.lacks_config()
+    }
+
+    /// Why the project's path must not be touched now, if so.
+    fn out_of_reach(&self, mounts: &Mounts) -> Option<OutOfReach> {
         match &self.location {
-            Location::Local => self.lacks_config(),
+            Location::Local => None,
             Location::Mounted(_) => {
-                mounts.location_of(&self.path) == self.location && self.lacks_config()
+                (mounts.location_of(&self.path) != self.location).then_some(OutOfReach::NotMounted)
             }
-            Location::Network(_) | Location::Unknown => false,
+            Location::Network(_) => Some(OutOfReach::Network),
+            Location::Unknown => Some(OutOfReach::Unknown),
         }
     }
 

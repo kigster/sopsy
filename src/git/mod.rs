@@ -7,6 +7,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use crate::error::{Error, Result};
 use crate::ui::Ui;
@@ -97,16 +98,30 @@ pub fn tracked_files(repo: &Path) -> Result<Vec<PathBuf>> {
 /// raw bytes become the path, so a non-UTF-8 name survives too.
 /// A tracked file deleted from the working tree is still listed.
 pub fn candidate_files(repo: &Path) -> Result<Vec<PathBuf>> {
-    let output = git(
-        repo,
-        &[
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ],
-    )?;
+    listed_files(git(repo, &LIST_CANDIDATES)?)
+}
+
+/// [`candidate_files`] of a repository the user may not be in. git waits for
+/// ever when its `.gitignore` is a pipe, so it is stopped after `limit`, and it
+/// starts no file system monitor.
+pub(crate) fn candidate_files_within(repo: &Path, limit: Duration) -> Result<Vec<PathBuf>> {
+    let mut arguments = vec!["-c", "core.fsmonitor=false"];
+    arguments.extend(LIST_CANDIDATES);
+    listed_files(crate::time_limit::output(
+        &mut command(repo, &arguments),
+        limit,
+    )?)
+}
+
+const LIST_CANDIDATES: [&str; 5] = [
+    "ls-files",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+    "-z",
+];
+
+fn listed_files(output: std::process::Output) -> Result<Vec<PathBuf>> {
     if !output.status.success() {
         return Err(Error::ProcessFailed {
             tool: GIT_BIN.to_string(),

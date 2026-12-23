@@ -23,19 +23,8 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(10);
 /// so 2 seconds.
 const SLOW_SHARE: u32 = 5;
 
-#[cfg(not(any(test, debug_assertions)))]
 fn answer_limit() -> Duration {
-    ANSWER_LIMIT
-}
-
-/// Tests shorten the limit with `SOPSY_TOOL_ANSWER_SECONDS`, which a release
-/// build does not read.
-#[cfg(any(test, debug_assertions))]
-fn answer_limit() -> Duration {
-    std::env::var("SOPSY_TOOL_ANSWER_SECONDS")
-        .ok()
-        .and_then(|seconds| seconds.parse().ok())
-        .map_or(ANSWER_LIMIT, Duration::from_secs)
+    time_limit::unless_a_test_shortens(ANSWER_LIMIT)
 }
 
 /// Tells sops not to ask GitHub for its latest release, which `sops --version`

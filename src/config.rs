@@ -485,7 +485,7 @@ impl Config {
         crate::fs_guard::require_real_repo_file(&checksum_path)?;
         // Only a missing sidecar is accepted: one that cannot be read may hold
         // the checksum that gives an edit away.
-        let stored = match std::fs::read_to_string(&checksum_path) {
+        let stored = match crate::regular_file::read_text(&checksum_path) {
             Ok(stored) => Some(stored),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
             Err(err) => return Err(unreadable(&checksum_path, &err)),
@@ -513,7 +513,7 @@ impl Config {
     pub fn load_unverified(path: impl AsRef<Path>) -> Result<(Self, String)> {
         let path = path.as_ref();
         crate::fs_guard::require_real_repo_file(path)?;
-        let raw = std::fs::read_to_string(path).map_err(|err| match err.kind() {
+        let raw = crate::regular_file::read_text(path).map_err(|err| match err.kind() {
             std::io::ErrorKind::NotFound => Error::FileNotFound(path.to_path_buf()),
             _ => unreadable(path, &err),
         })?;

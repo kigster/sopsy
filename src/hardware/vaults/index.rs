@@ -25,8 +25,8 @@ use crate::error::{Error, Result};
 use crate::keystore::{self, Replacement, keys_file, link_target, read_regular_file};
 use crate::user_files;
 
-const KEYCHAIN_LIST: &str = "sopsy-keychain.txt";
-const VAULTS_LIST: &str = "vaults.txt";
+pub(super) const KEYCHAIN_LIST: &str = "sopsy-keychain.txt";
+pub(super) const VAULTS_LIST: &str = "vaults.txt";
 
 /// How often a change starts again when another program changed the file.
 const ATTEMPTS: usize = 5;
@@ -96,6 +96,18 @@ pub(super) fn entries() -> Result<Vec<IndexEntry>> {
         read.push(path);
     }
     Ok(entries)
+}
+
+/// The keys in the list at `path`, whether or not it counts now.
+pub(super) fn entries_at(path: &Path) -> Result<Vec<IndexEntry>> {
+    let is_keychain_list = path.file_name().is_some_and(|name| name == KEYCHAIN_LIST);
+    let vault = if is_keychain_list {
+        VaultKind::Keychain
+    } else {
+        // Its lines name their vault themselves.
+        VaultKind::OnePassword
+    };
+    Ok(parse(vault, &read_or_empty(path)?))
 }
 
 /// Add `entry`, with `label` as a comment, and return the path of the list. An

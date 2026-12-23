@@ -106,7 +106,7 @@ fn restore(ui: &Ui, name: &str, args: &KeysRestoreArgs) -> Result<()> {
         ui.info("nothing was changed");
         return Ok(());
     }
-    let saved = keystore::restore(&plan)?;
+    let saved = keystore::restore(&plan, backup)?;
     ui.success(format!("restored {} from {name}", keys_file.display()));
     if let Some(saved) = saved {
         ui.info(format!("the file as it was is in {}", saved.path.display()));

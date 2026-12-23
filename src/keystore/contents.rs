@@ -2,6 +2,7 @@
 //! lines `sops` rejects.
 
 use super::identity::{self, Flaw};
+use super::public_key;
 
 /// How a comment that names an entry starts.
 const LABEL_PREFIX: &str = "# sopsy: ";
@@ -31,6 +32,8 @@ pub(super) struct Identity {
     text: String,
     /// The comment lines directly above it.
     pub(super) comments: Vec<String>,
+    /// The public keys noted for it. A plugin may note one key in two forms.
+    pub(super) public_keys: Vec<String>,
 }
 
 impl Identity {
@@ -91,43 +94,117 @@ pub(super) fn is_skipped(line: &str) -> bool {
     line.is_empty() || line.starts_with('#')
 }
 
-/// Every line of `contents` that `sops` takes for an identity, in order. None
-/// when the file [`is_encrypted`].
-pub(super) fn identities(contents: &[u8]) -> Vec<Identity> {
+/// A comment that is an identity put out of use, by sopsy or by hand.
+#[derive(Debug, Clone)]
+pub(super) struct Disabled {
+    /// Its line number, from 1.
+    pub(super) line: usize,
+    /// The identity, without what makes it a comment.
+    pub(super) text: String,
+    /// The public keys noted for it.
+    pub(super) public_keys: Vec<String>,
+}
+
+/// What is in a keys file, and which public key belongs to what.
+///
+/// This is the one place that decides it. A public key in a comment belongs to
+/// the next identity, in use or not, unless
+///
+/// - a `# sopsy: name` line comes between them, which starts another entry; or
+/// - the identity cannot have such a key ([`public_key::may_belong_to`]).
+///
+/// It is then a *stray*: the line it was about is gone. Nothing proves that a
+/// comment is right, so a caller that relies on one has to check it.
+#[derive(Debug, Default)]
+pub(super) struct Listing {
+    /// Every line `sops` takes for an identity, in order.
+    pub(super) identities: Vec<Identity>,
+    pub(super) disabled: Vec<Disabled>,
+    /// Public keys noted for an identity that is not there.
+    pub(super) strays: Vec<String>,
+}
+
+/// Read a keys file. Nothing is in one that [`is_encrypted`].
+pub(super) fn listing(contents: &[u8]) -> Listing {
+    let mut listing = Listing::default();
     if is_encrypted(contents) {
-        return Vec::new();
+        return listing;
     }
     let contents = String::from_utf8_lossy(contents);
-    let mut found = Vec::new();
-    // Everything noted since the last identity, and the comments directly above.
-    let (mut label, mut public_key, mut comments) = (None, None, Vec::new());
+    // What was noted for the next identity, and the comments directly above.
+    let (mut label, mut noted, mut comments) = (None, Vec::new(), Vec::new());
     for (index, line) in lines(&contents).enumerate() {
         if line.is_empty() {
             comments.clear();
-        } else if line == super::backups::LEFT_OUT || is_disabled_entry(line) {
-            (label, public_key, comments) = (None, None, Vec::new());
+        } else if line == super::backups::LEFT_OUT {
+            (label, comments) = (None, Vec::new());
+            noted.clear();
+        } else if is_disabled_entry(line) {
+            let text = line.strip_prefix(MALFORMED_PREFIX).unwrap_or(line);
+            let text = text.trim_start_matches(['#', ' ', '\t']).to_string();
+            let public_keys = listing.keep_strays(std::mem::take(&mut noted), &text);
+            listing.disabled.push(Disabled {
+                line: index + 1,
+                text,
+                public_keys,
+            });
+            (label, comments) = (None, Vec::new());
         } else if line.starts_with('#') {
+            comments.push(line.to_string());
+            if let Some(secret_key) = identity::secret_key_on(line) {
+                // A private key written there by hand is not a name to print.
+                listing.disabled.push(Disabled {
+                    line: index + 1,
+                    text: secret_key.to_string(),
+                    public_keys: Vec::new(),
+                });
+                continue;
+            }
             if let Some(name) = line.strip_prefix(LABEL_PREFIX) {
                 label = Some(name.trim().to_string());
+                listing.strays.append(&mut noted);
             }
-            if let Some(key) = line.split_whitespace().find(|w| w.starts_with("age1")) {
-                public_key = Some(key.to_string());
-            }
-            comments.push(line.to_string());
+            noted.extend(public_keys_on(line));
         } else {
-            found.push(Identity {
+            let public_keys = listing.keep_strays(std::mem::take(&mut noted), line.trim());
+            listing.identities.push(Identity {
                 entry: Entry {
                     line: index + 1,
                     label: label.take(),
-                    public_key: public_key.take(),
+                    public_key: public_keys.last().cloned(),
                     flaw: identity::check(line).err(),
                 },
                 text: line.to_string(),
                 comments: std::mem::take(&mut comments),
+                public_keys,
             });
         }
     }
-    found
+    listing.strays.append(&mut noted);
+    listing
+}
+
+impl Listing {
+    /// Those of `noted` that may belong to `identity`. The others are strays.
+    fn keep_strays(&mut self, noted: Vec<String>, identity: &str) -> Vec<String> {
+        let (own, strays) = noted
+            .into_iter()
+            .partition(|key| public_key::may_belong_to(key, identity));
+        self.strays.extend::<Vec<String>>(strays);
+        own
+    }
+}
+
+fn public_keys_on(comment: &str) -> impl Iterator<Item = String> {
+    comment
+        .split_whitespace()
+        .filter(|word| word.starts_with("age1"))
+        .map(String::from)
+}
+
+/// The [`Listing::identities`] of `contents`.
+pub(super) fn identities(contents: &[u8]) -> Vec<Identity> {
+    listing(contents).identities
 }
 
 /// The text sopsy adds to a keys file for one identity.

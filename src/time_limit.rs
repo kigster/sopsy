@@ -6,6 +6,21 @@ use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+/// `limit`, or fewer seconds when a test names them in
+/// `SOPSY_TOOL_ANSWER_SECONDS`. A release build does not read that.
+#[cfg(any(test, debug_assertions))]
+pub(crate) fn unless_a_test_shortens(limit: Duration) -> Duration {
+    std::env::var("SOPSY_TOOL_ANSWER_SECONDS")
+        .ok()
+        .and_then(|seconds| seconds.parse().ok())
+        .map_or(limit, |seconds| limit.min(Duration::from_secs(seconds)))
+}
+
+#[cfg(not(any(test, debug_assertions)))]
+pub(crate) fn unless_a_test_shortens(limit: Duration) -> Duration {
+    limit
+}
+
 /// What `command` prints, like [`Command::output`]. One that takes longer than
 /// `limit` is killed, which is a [`ErrorKind::TimedOut`] error. It gets no input.
 ///

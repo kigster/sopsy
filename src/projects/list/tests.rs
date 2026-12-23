@@ -358,3 +358,38 @@ fn updates_at_once_leave_a_valid_list() {
         assert!(listed_paths(&sandbox.file).contains(project));
     }
 }
+
+#[test]
+fn known_projects_are_listed_once_and_only_reachable_ones_are_touched() {
+    let sandbox = Sandbox::new();
+    let volume = sandbox.project("volume/app");
+    let point = sandbox.root.join("volume");
+    let point = point.to_str().unwrap();
+    // It would count as gone if sopsy looked.
+    let missing = sandbox.root.join("missing");
+    sandbox.write_list(&[
+        row("local", "", &sandbox.current),
+        row("local", "", &missing),
+        row("mounted", point, &volume),
+        row("network", "/net", Path::new("/net/app")),
+        row("unknown", "", &sandbox.root.join("odd")),
+        "not a row\n".to_string(),
+    ]);
+    let known = |mounts: &[(&str, &str, bool)]| -> Vec<(PathBuf, Option<OutOfReach>)> {
+        known(&sandbox.file, &|| Ok(MountTable::macos(mounts)))
+            .unwrap()
+            .into_iter()
+            .map(|listed| (listed.path, listed.out_of_reach))
+            .collect()
+    };
+    let expected = |volume_reach| {
+        vec![
+            (sandbox.current.clone(), None),
+            (volume.clone(), volume_reach),
+            ("/net/app".into(), Some(OutOfReach::Network)),
+            (sandbox.root.join("odd"), Some(OutOfReach::Unknown)),
+        ]
+    };
+    assert_eq!(known(&[]), expected(Some(OutOfReach::NotMounted)));
+    assert_eq!(known(&[(point, "apfs", true)]), expected(None));
+}

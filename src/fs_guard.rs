@@ -88,15 +88,20 @@ pub(crate) fn write_real_repo_file(path: &Path, contents: impl AsRef<[u8]>) -> R
     Ok(())
 }
 
-/// Open `path` for writing, created or truncated, with `O_NOFOLLOW` on Unix.
+/// Open `path` for writing, created or truncated, with `O_NOFOLLOW` on Unix. A
+/// repository file must be a regular one, which is checked without waiting.
 /// A new `private` file is created 0600. A link there is refused with `fix`.
 fn open_without_following(path: &Path, private: bool, fix: SymlinkFix) -> Result<File> {
+    // A file of the repository is a regular one. A pipe in its place would make
+    // the open wait for ever, or take the contents.
+    let is_repo_file = fix == SymlinkFix::ReplaceLink;
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create(true).truncate(!is_repo_file);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
+        let waiting = if is_repo_file { libc::O_NONBLOCK } else { 0 };
+        options.custom_flags(libc::O_NOFOLLOW | waiting);
         if private {
             options.mode(PRIVATE_MODE);
         }
@@ -105,11 +110,28 @@ fn open_without_following(path: &Path, private: bool, fix: SymlinkFix) -> Result
     let _ = private;
     #[cfg(all(test, unix))]
     race::before_open(path);
-    options.open(path).or_else(|err| {
+    let not_regular = || {
+        Error::Validation(format!(
+            "{} is not a regular file",
+            below_cwd(path).display()
+        ))
+    };
+    let file = options.open(path).or_else(|err| {
         // `O_NOFOLLOW` fails with `ELOOP` on a link: name it properly.
         refuse_one(path, fix)?;
-        Err(err.into())
-    })
+        // A pipe nobody reads from fails with `ENXIO`.
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) if is_repo_file && !metadata.is_file() => Err(not_regular()),
+            _ => Err(Error::from(err)),
+        }
+    })?;
+    if is_repo_file {
+        if !file.metadata()?.is_file() {
+            return Err(not_regular());
+        }
+        file.set_len(0)?;
+    }
+    Ok(file)
 }
 
 /// A test-only seam between a write site's own checks and the open, where a
@@ -417,6 +439,30 @@ mod tests {
         assert!(swapped);
         assert!(matches!(result, Err(Error::Symlink(_))), "{result:?}");
         assert_eq!(std::fs::read(&victim).unwrap(), b"KEEP");
+    }
+
+    /// With and without a reader at its other end.
+    #[test]
+    #[serial_test::serial]
+    fn write_real_repo_file_refuses_a_pipe_at_once() {
+        use crate::regular_file::tests::{in_time, make_fifo};
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join(".sopsy.sha");
+        make_fifo(&fifo);
+        for has_reader in [false, true] {
+            let reader = has_reader.then(|| {
+                use std::os::unix::fs::OpenOptionsExt;
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&fifo)
+                    .unwrap()
+            });
+            let path = fifo.clone();
+            let err = in_time(move || write_real_repo_file(&path, "NEW")).unwrap_err();
+            assert!(err.to_string().contains("not a regular file"), "{err}");
+            drop(reader);
+        }
     }
 
     /// Issue #100: committed files keep their mode, and a new one gets the

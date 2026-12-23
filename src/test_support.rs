@@ -6,6 +6,38 @@ use std::path::{Path, PathBuf};
 use crate::keystore::{KEYS_FILE_ENV, SOPS_AGE_KEY_FILE_ENV};
 use crate::user_files::CONFIG_DIR_ENV;
 
+/// Small, repeatable pseudo-random numbers (Knuth's MMIX constants).
+pub(crate) struct Numbers(u64);
+
+impl Numbers {
+    pub(crate) fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    pub(crate) fn below(&mut self, limit: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % limit
+    }
+
+    /// True once in `limit` times.
+    pub(crate) fn once_in(&mut self, limit: usize) -> bool {
+        self.below(limit) == 0
+    }
+
+    pub(crate) fn pick<'a, T>(&mut self, some: &'a [T]) -> &'a T {
+        &some[self.below(some.len())]
+    }
+
+    pub(crate) fn shuffle<T>(&mut self, some: &mut [T]) {
+        for last in (1..some.len()).rev() {
+            some.swap(last, self.below(last + 1));
+        }
+    }
+}
+
 /// Changes the environment and working directory for one test and puts both
 /// back when dropped, a failed assertion included, so a panicking test cannot
 /// strand the next. Nothing else in the unit tests may change them: `clippy.toml`

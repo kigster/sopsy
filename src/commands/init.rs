@@ -47,6 +47,15 @@ DATABASE_URL=postgres://localhost:5432/myapp
 API_KEY=replace-me
 ";
 
+/// The names of the variables in [`ENV_EXAMPLE_TEMPLATE`]. A project with no
+/// others still holds only what `init` put there.
+pub(crate) fn example_variables() -> impl Iterator<Item = &'static str> {
+    ENV_EXAMPLE_TEMPLATE
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| Some(line.split_once('=')?.0))
+}
+
 /// Run repository initialization.
 pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     ui.header("sopsy init — bootstrapping your encrypted repository");

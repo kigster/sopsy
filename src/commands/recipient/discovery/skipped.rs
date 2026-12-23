@@ -8,6 +8,10 @@ pub(crate) enum SkipReason {
     /// A regular file with more than one hard link: its other names may live
     /// outside the repository, and `sops` would rewrite them too.
     HardLink,
+    /// A file larger than the [`Limits`] of a survey.
+    ///
+    /// [`Limits`]: super::Limits
+    TooLarge,
     /// A path a creation rule covers that could not be inspected.
     Unreadable,
 }
@@ -30,6 +34,7 @@ impl Skipped {
             SkipReason::Unreadable => {
                 format!("skipping `{shown}`: it could not be read")
             }
+            SkipReason::TooLarge => format!("skipping `{shown}`: it is too large to look at"),
             SkipReason::HardLink => format!(
                 "skipping `{shown}`: it has other hard links, which may live outside \
                  the repository"
