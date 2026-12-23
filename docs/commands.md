@@ -14,7 +14,7 @@ These apply to **every** subcommand (they are global and may appear before or af
 
 | Flag                               | Description                                                                                                                                                                                            |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `-y`, `--yes`, `--non-interactive` | Never prompt: a question that needs an answer fails with a clear error instead. Prompting is also off when stdout is not a TTY, but only the flag itself grants the consents below. For `encrypt`/`decrypt` it also allows replacing an existing output file. Passed explicitly (or with `SOPSY_ASSUME_YES=1`), it also lets sopsy upgrade a Homebrew sops older than 3.12.0 (`brew upgrade sops`) without asking; a piped run without it never upgrades. It never approves a key or confirms a portable key is stored; automation sets `SOPSY_ASSUME_YES=1` for those. |
+| `-y`, `--yes`, `--non-interactive` | Never prompt: a question that needs an answer fails with a clear error instead. Prompting is also off when stdout is not a TTY, but only the flag itself grants the consents below. For `encrypt`/`decrypt` it also allows replacing an existing output file. Passed explicitly (or with `SOPSY_ASSUME_YES=1`), it also lets sopsy upgrade a `sops`, `age` or `age-plugin-yubikey` that is too old for the key at hand, with Homebrew or Cargo, without asking; a piped run without it never upgrades. It never approves a key or confirms a portable key is stored; automation sets `SOPSY_ASSUME_YES=1` for those. |
 | `--no-color`                       | Disable colored output. Also honored via the `NO_COLOR` environment variable.                                                                                                                          |
 | `-v`, `--verbose`                  | Increase verbosity (show debug detail such as the resolved editor and file type).                                                                                                                      |
 | `-g`, `--git`                      | After a command changes files, `git add` exactly those files and print ready-to-paste `git commit` / `git push` / `gh pr create` instructions. A no-op for commands that don't modify committed files. |
@@ -581,18 +581,18 @@ sopsy enclave --help        # age-plugin-se's own help
 
 ## `sopsy deps`
 
-Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se`, `age-plugin-yubikey` and `ykman`) with [Homebrew](https://brew.sh). `age-plugin-se` is left out where Homebrew has no build of it: Intel Macs, and Apple Silicon before macOS 26. On Linux it only encrypts to a teammate's Secure Enclave key; it does not give the machine an Enclave. It probes for each tool first and only installs the ones that are missing, so it is safe to run repeatedly. A sops older than 3.12.0 counts as outdated: `deps` offers to upgrade it with `brew upgrade sops`, asking first at a terminal and upgrading unasked only under `--yes` (see [Post-quantum keys need sops 3.12.0](key-stores.md#post-quantum-keys-need-sops-3120)). One Homebrew did not install gets a warning to upgrade it yourself; `deps` still succeeds. This is the *remedy* that pairs with `sopsy doctor`'s *diagnosis*.
+Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se`, `age-plugin-yubikey` and `ykman`) with [Homebrew](https://brew.sh). `age-plugin-se` is left out where Homebrew has no build of it: Intel Macs, and Apple Silicon before macOS 26. On Linux it only encrypts to a teammate's Secure Enclave key; it does not give the machine an Enclave. It probes for each tool first and only installs the ones that are missing, so it is safe to run repeatedly. It also shows each tool's version, and offers to upgrade a `sops`, `age` or `age-plugin-yubikey` that is too old for a kind of key sopsy makes, the way it was installed: `brew upgrade` or `cargo install --locked`. It asks first at a terminal and upgrades unasked only under `--yes`. A copy neither of them installed gets a warning with its path and the version needed; `deps` still succeeds. It warns when an old copy on `PATH` hides a newer Homebrew one. See [Outdated tools](key-stores.md#outdated-tools). This is the *remedy* that pairs with `sopsy doctor`'s *diagnosis*.
 
 | Flag        | Effect                                                        |
 | ----------- | ------------------------------------------------------------- |
-| `--check`   | Report status only; exit **non-zero** if anything is missing or sops is older than 3.12.0. |
-| `--dry-run` | Print the `brew install …` / `brew upgrade sops` commands without running them.        |
+| `--check`   | Report status only; exit **non-zero** if anything is missing, or too old for a recipient this repository's `.sops.yaml` lists. |
+| `--dry-run` | Print the install and upgrade commands without running them. |
 
 ```bash
-sopsy deps              # install whatever is missing; asks before upgrading sops
-sopsy deps --yes        # the same, upgrading an outdated sops without asking
-sopsy deps --check      # CI / pre-flight: fail if a dependency is absent, or sops is too old for this repository's post-quantum keys
-sopsy deps --dry-run    # preview the brew command without touching the system
+sopsy deps              # install whatever is missing; asks before upgrading a tool
+sopsy deps --yes        # the same, upgrading outdated tools without asking
+sopsy deps --check      # CI / pre-flight: fail if a dependency is absent, or too old for this repository's keys
+sopsy deps --dry-run    # preview the commands without touching the system
 ```
 
 > [!NOTE]
@@ -601,7 +601,7 @@ sopsy deps --dry-run    # preview the brew command without touching the system
 
 > [!TIP]
 >
-> `sopsy doctor` tells you *what* is missing; `sopsy deps` *fixes* it. For tests and sandboxes, the `brew` binary can be overridden with `SOPSY_BREW_BIN`.
+> `sopsy doctor` tells you *what* is missing; `sopsy deps` *fixes* it. For tests and sandboxes, the `brew` and `cargo` binaries can be overridden with `SOPSY_BREW_BIN` and `SOPSY_CARGO_BIN`. A debug build runs nothing else.
 
 ## `sopsy completion`
 
@@ -646,5 +646,6 @@ eval "$(sopsy completion zsh)"
 | `SOPSY_USB_LIST_BIN`               | Override the USB device listing used to count plugged-in YubiKeys (for testing).                                                      |
 | `SOPSY_KEYCHAIN_BIN`               | Override the Keychain / Secret Service tool (`security` / `secret-tool`) used by the keychain store (for testing).                    |
 | `SOPSY_AGE_KEYGEN_BIN`             | Override the `age-keygen` binary path (used by break-glass; for testing).                                                             |
-| `SOPSY_BREW_BIN`                   | Override the `brew` binary that `sopsy deps`, `init` and the startup sops check run (for testing).                                    |
-| `SOPSY_ASSUME_YES`                 | Assume interactive confirmations (break-glass press-ENTER, `approve` vouch, upgrading an outdated Homebrew sops). For automation/CI only. |
+| `SOPSY_BREW_BIN`                   | Override the `brew` binary that `sopsy deps`, `init` and the tool checks run (for testing). |
+| `SOPSY_CARGO_BIN`                  | Override the `cargo` binary that upgrades a tool installed with Cargo (for testing). |
+| `SOPSY_ASSUME_YES`                 | Assume interactive confirmations (break-glass press-ENTER, `approve` vouch, upgrading an outdated tool). For automation/CI only. |

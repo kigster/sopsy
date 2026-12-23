@@ -75,6 +75,7 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 >   - **A key already in your `keys.txt` still decrypts.** `sopsy doctor` points it out. Move off it with `sopsy recipient rotate`, then remove the old line yourself: see [Moving off the `file` store](docs/key-stores.md#moving-off-the-file-store).
 >   - **A `.sopsy.yml` that names `file` still loads, with a warning.** In a list with other stores, `file` is ignored and the others keep their meaning. A list of only `file` admits no new member key until you replace it with other stores in `key_policy.allowed`. Do not leave the list empty: that allows every store. A pending request with a `file` key cannot be approved: the member joins again.
 >   - **A machine with no Secure Enclave, YubiKey or keyring** (headless Linux) has no store for a member key, and sopsy says so before making one.
+> - **`-y`/`--yes` and `SOPSY_ASSUME_YES` now also upgrade `age` and `age-plugin-yubikey`,** not only `sops`, and with Cargo as well as Homebrew. This happens only when the tool is too old for the key at hand, or in `sopsy deps`. `cargo install` compiles from source and can take minutes. Without them, a run with no terminal still only warns. See [Outdated tools](docs/key-stores.md#outdated-tools).
 >
 > **Breaking changes between 2.2.0 → 2.3.0**
 >
@@ -203,7 +204,7 @@ brew install sops age age-plugin-se age-plugin-yubikey ykman   # age-plugin-se: 
 >
 > Your private key lives in a **key store**: the Secure Enclave, a YubiKey or the OS keychain. `--store auto` (the default) picks the first store your repository allows and your machine supports; `sopsy doctor` shows which one that is. Details: [How sopsy picks a key store](docs/key-stores.md#how-sopsy-picks-a-key-store).
 
-New software and portable keys are post-quantum, and every member needs **sops 3.12.0 or newer** to encrypt, edit or re-key a file that lists one. sopsy checks the installed sops before every command except `doctor`, `deps` and `completion`, and offers `brew upgrade sops` when Homebrew installed it. Details: [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
+New software and portable keys are post-quantum, and every member needs **sops 3.12.0 or newer** to encrypt, edit or re-key a file that lists one. sopsy checks the installed sops before every command except `doctor`, `deps` and `completion`, and offers to upgrade it when Homebrew or Cargo installed it. Details: [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
 
 > [!TIP]
 >
@@ -312,7 +313,7 @@ The CLI is `clap`-based, so `sopsy --help` and `sopsy <command> --help` are alwa
 | [`sopsy set` / `unset`](docs/commands.md#sopsy-set--sopsy-unset) | Change or remove one value without an editor. |
 | [`sopsy rotate-data-key`](docs/commands.md#sopsy-rotate-data-key) | Re-encrypt files under a new data key, for the same recipients. |
 | [`sopsy yubikey` / `enclave`](docs/commands.md#sopsy-yubikey--sopsy-enclave) | Pass arguments straight to `age-plugin-yubikey` or `age-plugin-se`. |
-| [`sopsy deps`](docs/commands.md#sopsy-deps) | Install or upgrade the external tools with Homebrew. |
+| [`sopsy deps`](docs/commands.md#sopsy-deps) | Install the external tools with Homebrew, and upgrade outdated ones. |
 | [`sopsy completion`](docs/commands.md#sopsy-completion) | Print a shell completion script. |
 
 ## Documentation

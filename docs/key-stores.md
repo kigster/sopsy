@@ -308,7 +308,7 @@ Since age 1.4.0, `age-keygen` makes **post-quantum hybrid** keys (ML-KEM-768 + X
 
 sopsy checks the installed sops before every command except `doctor` and `deps`, which report it, and `completion` (one `sops --version`, about 10 ms, no network):
 
-- **Homebrew installed sops:** sopsy offers `brew upgrade sops`. It asks at a terminal, and upgrades without asking only under `-y`/`--yes` (or `SOPSY_ASSUME_YES=1`). Without a terminal and without `-y` (a pipe, direnv, a git hook) it never upgrades. Homebrew's output goes to stderr, so the output of `sopsy decrypt` stays clean for whatever reads it.
+- **Homebrew or Cargo installed sops:** sopsy offers to upgrade it the same way (see [Outdated tools](#outdated-tools)). It asks at a terminal, and upgrades without asking only under `-y`/`--yes` (or `SOPSY_ASSUME_YES=1`). Without a terminal and without `-y` (a pipe, direnv, a git hook) it never upgrades. The upgrade's output goes to stderr, so the output of `sopsy decrypt` stays clean for whatever reads it.
 - **sops came from elsewhere, you decline, or there is no terminal and no `-y`:** sopsy warns on stderr and carries on. New `keychain`, break-glass and CI keys are then **classic X25519** (`age-keygen -pq=false`), which every sops reads. If the repository's `.sops.yaml` already lists a post-quantum recipient, the warning says what will fail.
 
 Every command that generates a `keychain`, break-glass or CI key takes `--pq` / `--no-pq` (a YubiKey key too, with [its own rules](#which-yubikey-key-types-sopsy-makes)):
@@ -322,3 +322,18 @@ Every command that generates a `keychain`, break-glass or CI key takes `--pq` / 
 **Existing repositories keep working.** Classic and post-quantum recipients mix freely in one `.sops.yaml`: sops wraps the data key for each, so a classic key still decrypts after a post-quantum member is approved. Nothing is migrated; rotate a key to post-quantum with `sopsy recipient rotate` when you choose to.
 
 `sopsy doctor` reports whether your sops reads post-quantum keys, and `sopsy deps` offers to upgrade it. `sopsy deps --check` fails on an old sops only in a repository whose `.sops.yaml` already lists a post-quantum recipient; elsewhere it warns, because an old sops still reads classic keys. The Secure Enclave makes its own key type, so `--pq` together with `--store enclave` is refused; when sopsy picks the Enclave itself, `--pq` only applies to the portable keys (`init`'s break-glass key). The same goes for a YubiKey whose `age-plugin-yubikey` is older than 0.6.0.
+
+## Outdated tools
+
+sopsy keeps working with older tools. It checks a version only when the key at hand needs it, and offers to upgrade a tool that is too old:
+
+| Tool | Needed for | Minimum | Without it |
+| --- | --- | --- | --- |
+| `sops` | `age1pq1…` keys | 3.12.0 | new keys are classic X25519 |
+| `age` | making `age1pq1…` keys | 1.3.0 | new keys are classic X25519 |
+| `age-plugin-tag`, `age-plugin-tagpq` | encrypting to `age1tag1…` and `age1tagpq1…` keys | on `PATH`; age 1.4.0 ships both | `age-plugin-yubikey` 0.6.0 makes no other key, so sopsy stops before using a slot |
+| `age-plugin-yubikey` | making and using `age1tag1…` and `age1tagpq1…` keys | 0.6.0 | 0.5.x makes an `age1yubikey1…` key |
+
+- **It upgrades the copy on `PATH` the way it was installed:** `brew upgrade` for Homebrew's, `cargo install --locked` for one Cargo built, which compiles from source and can take minutes. For any other copy it names the path and the version you need.
+- **It asks first.** `-y`/`--yes` or `SOPSY_ASSUME_YES=1` upgrades without asking. In a pipe, direnv or CI without them, sopsy only warns.
+- **One copy can hide another.** `~/.cargo/bin` often comes before Homebrew on `PATH`. `sopsy deps` and `sopsy doctor` warn when the first copy is older, and name both paths. Upgrade the first one, or remove it (`cargo uninstall …`) to use Homebrew's.

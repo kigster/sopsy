@@ -44,6 +44,7 @@ Other commands:
 
 - Run a single test: `cargo test <test_name>`.
 - Run the CLI directly: `cargo run -- <subcommand>`, e.g. `cargo run -- edit secrets.yaml -- --in-place`.
+- **Tests must never reach a real `brew` or `cargo`:** sopsy upgrades tools with them. Debug builds run only the installer `SOPSY_BREW_BIN` or `SOPSY_CARGO_BIN` names (`src/installer_guard.rs`), and `.cargo/config.toml` points both at a stand-in that refuses. Never weaken either; a test that needs an installer sets its own fake.
 - What CI runs (`.github/workflows/ci.yml`): `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --all`, and coverage with `cargo llvm-cov`.
 - A test under `tests/` that changes the working directory or environment of its own process does it through `support::cwd_env::CwdEnvGuard`, declared after the `TempDir` it enters, so a panic restores both. Every test in that file that reads or changes either one is `#[serial]`, not only those that use the guard. Prefer running `sopsy` as a child process with `.current_dir` and `.env`.
 - Tests start sopsy with `support::sopsy()`, never `cargo_bin`: it gives sopsy a private `HOME`, so no test can reach your own keys. `src/real_home_guard.rs` backs it up: a unit test that resolves a per-user file outside the temp directory panics, even one you exported in `SOPSY_KEYS_FILE`, and a debug build refuses to write where sopsy looks by default. Pass every new per-user path through it. To use your own keys, use a release build.
@@ -60,8 +61,10 @@ Library crate (`src/lib.rs::run` dispatches `Command`), with a thin binary in `s
   - `hardware/`: private-key stores. `enclave.rs` wraps `age-plugin-se`; `yubikey.rs` wraps `age-plugin-yubikey`, and passes `--type tagpq` (or `tag` under `--no-pq`) to 0.6.0 and newer only. `tag.rs` knows `age1tag1…` and `age1tagpq1…`: both plugins make them, so the prefix never decides the store; the declared `store:` does.
   - `age.rs`: `age-keygen`, portable keys. Post-quantum (`age1pq1…`, `-pq`) by default; `--no-pq` (`KeyType::Classic`) or a sops older than 3.12.0 gives classic X25519 (`-pq=false`), and `--pq` insists. Classic and post-quantum recipients mix in one repository.
   - `brew.rs`: Homebrew (`install`, `upgrade`, and `manages`, true only when Homebrew installed the binary on `PATH`). Its output on upgrade goes to stderr.
+  - `cargo.rs`: its Cargo counterpart (`crate_providing` looks the crate up with `cargo install --list`; `install`).
   - `git/`.
-- **`preflight.rs`** runs before every command but `doctor`, `deps` and `completion`. For a sops older than 3.12.0 (`sops::post_quantum_support`) that Homebrew installed, it offers `brew upgrade sops` through `sops::upgrade` (shared with `deps`): asked at a terminal, unasked only under `-y` or `SOPSY_ASSUME_YES` (`Ui::consents_to_tool_upgrade`), never with neither. Otherwise, or for an unreadable version, it warns. Its notices go to stderr through `ui::stderr`, so the stdout of `sopsy decrypt` stays clean. See `docs/decisions/decisions-on-post-quantum-keys.md`.
+- **`tools/`** knows which version of `sops`, `age` and `age-plugin-yubikey` each kind of key needs (`Requirement`), checks the installed one (`status`), and offers to upgrade it the way it was installed (`ensure`, `upgrade_outdated`). To require a version of another tool, add a `Tool` and a `Requirement`. `commands/key_tools.rs` uses it before a key is made. See `docs/decisions/decisions-on-tool-versions.md`.
+- **`preflight.rs`** runs before every command but `doctor`, `deps` and `completion`. It checks sops every time, and age's helper plugins and `age-plugin-yubikey` only when the repository lists a recipient that needs them for this command, reading files before it starts a process. An outdated tool gets the offer from `tools::ensure`: asked at a terminal, unasked only under `-y` or `SOPSY_ASSUME_YES` (`Ui::consents_to_tool_upgrade`), never with neither. Otherwise it warns, and the command runs. Its notices go to stderr through `ui::stderr`, so the stdout of `sopsy decrypt` stays clean.
 - **`platform.rs`** holds the OS, architecture and macOS release as a value, so platform rules are testable anywhere. `age-plugin-se` on `PATH` means an Enclave on a Mac only (`enclave::probe`); on Linux `deps` installs it just to encrypt to Enclave recipients.
 - **`keystore.rs`** owns the per-user age `keys.txt`. It holds non-secret hardware identity handles only: `store_identity` refuses secret key material, and no member key is ever written to disk in plaintext (`docs/decisions/decisions-on-key-store-selection.md`). A secret the removed `file` store left there still decrypts; `plaintext_keys` finds it by line, and `commands/file_key.rs` holds what `doctor` and `rotate` say about it. `hardware/retired.rs` reads a `file` in `.sopsy.yml`. `keystore.rs` points every `sops` run at that file through `SOPS_AGE_KEY_FILE`. Portable private keys are never stored there.
 - **`user_files/`** owns sopsy's per-user directory, `$XDG_CONFIG_HOME/sopsy/` or `~/.config/sopsy/` on every platform: `path` names a file there, `append_row` adds a CSV row in one write, `records` reads rows back as bytes. `SOPSY_CONFIG_DIR` names another directory, and moves nothing else, so the keys file stays put. `path` and `append_row` go through `real_home_guard`, so a unit test cannot reach the real directory and a debug build does not write there.
@@ -84,8 +87,11 @@ flowchart LR
   cmds --> age[age.rs]
   cmds --> git[git/]
   lib --> projects[projects/] --> files[user_files/<br/>projects.csv]
-  lib --> pre[preflight.rs] --> brew[brew.rs]
-  pre --> sops
+  lib --> pre[preflight.rs] --> tools[tools/]
+  cmds --> tools --> brew[brew.rs]
+  tools --> cargo[cargo.rs]
+  cargo -.shells out.-> CARGO[(cargo)]
+  tools --> sops
   brew -.shells out.-> BREW[(brew)]
   sops --> keystore[keystore.rs<br/>keys.txt]
   sops -.shells out.-> SOPS[(sops)]

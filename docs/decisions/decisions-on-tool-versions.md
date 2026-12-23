@@ -1,0 +1,75 @@
+# Decisions on outdated tools
+
+Which versions of `sops`, `age` and `age-plugin-yubikey` sopsy needs, when it checks, and how it upgrades. The code is `src/tools/`; the key types themselves are in [decisions on post-quantum age keys](decisions-on-post-quantum-keys.md).
+
+## What each kind of key needs
+
+| Tool | Needed for | Test | If it fails |
+| --- | --- | --- | --- |
+| `sops` | `age1pq1…` keys | version 3.12.0 | classic X25519 key |
+| `age` | making `age1pq1…` keys | version 1.3.0 | classic X25519 key |
+| `age` | encrypting to `age1tag1…` / `age1tagpq1…` | `age-plugin-tag` / `age-plugin-tagpq` on `PATH` | no other key type with plugin 0.6.0: stop before making the key |
+| `age-plugin-yubikey` | making or using `age1tag1…` / `age1tagpq1…` keys | version 0.6.0 | 0.5.x makes an `age1yubikey1…` key |
+
+- **The helper on `PATH` decides, not the age version.** sops never runs `age`; it looks up the helper binary. The version does not tell whether it is there: age has the helpers in its source since [1.3.0](https://github.com/FiloSottile/age/tree/v1.3.0/extra) and in its release archives since [1.3.2](https://github.com/FiloSottile/age/releases/tag/v1.3.2), and Homebrew added them in a later rebuild of 1.3.2. An older age with its helpers on `PATH` is left alone.
+- When a helper is missing, sopsy recommends age 1.4.0, the first version whose Homebrew builds all have them.
+- A sops release that reads tag recipients itself ([getsops/sops#2266](https://github.com/getsops/sops/pull/2266)) removes the need for the helpers. `tools::AGE_TAG_HELPERS` is the one place to change then.
+
+## An older tool never stops a command that can work with it
+
+- `decrypt`, `edit`, `set`, `unset` and `run` work without the helpers, checked with sops 3.13.3; only commands that wrap a data key for the recipients need them.
+- Before such a command, or before one that decrypts with the user's own tag key, a tool that is too old is a warning. The command still runs.
+- The only refusal is a new YubiKey key that sops could not encrypt to. It comes before the PIN, the PUK or a slot is touched.
+- `deps --check` fails on an old tool only when `.sops.yaml` lists a recipient this machine cannot serve.
+
+## Checks run only when they matter
+
+- sops: before every command but `doctor`, `deps` and `completion` (one `sops --version`).
+- age: before a post-quantum `keychain`, `file`, break-glass or CI key is made.
+- The helpers: before encrypting or re-keying, when `.sops.yaml` lists a tag recipient, a pending member being approved has one, or one is being added. Looking on `PATH` comes first and starts no process.
+- `age-plugin-yubikey`: before a new YubiKey key, and before decrypting when `.sops.yaml` lists a tag key whose YubiKey identity is in the user's keys file. A teammate's tag key does not count: encrypting to it does not run the plugin.
+- `sopsy decrypt` in any other repository starts no extra process.
+
+## The copy on `PATH` is upgraded the way it was installed
+
+| Copy on `PATH` | Command |
+| --- | --- |
+| in the formula's Homebrew prefix | `brew upgrade <formula>` |
+| in Cargo's `bin`, and listed by `cargo install --list` as a crates.io crate | `cargo install --locked <crate>` |
+| anything else | none: sopsy names the path, the version needed and the download page |
+
+- A crate built from a local path or a git repository counts as "anything else": a crates.io build must not replace someone's own.
+- A Cargo copy that hides a newer Homebrew one is still upgraded with Cargo. sopsy warns and names both paths, so the user can remove the first copy instead. sopsy never uninstalls anything.
+- Cargo runs in its own directory, so a repository's `rust-toolchain.toml` does not pick the compiler.
+- The version (or the helper) is checked again after the upgrade.
+- An old `age-plugin-yubikey` is upgraded only once the helpers are on `PATH`. Without them, the `age1yubikey1…` keys of 0.5.x are the only ones that work, and the upgrade would take them away.
+
+## Consent
+
+- `-y`/`--yes` or `SOPSY_ASSUME_YES`, or a yes at a terminal (`tools::confirm`). With neither, sopsy never upgrades: a missing terminal is not consent to change the system.
+- The prompt names the tool, its version, the version needed, why, and the exact command. For Cargo it adds that compiling can take minutes.
+- Notices and the package manager's output go to stderr, so the stdout of `sopsy decrypt` stays clean.
+- A version that cannot be read is a warning and never leads to an upgrade.
+
+## Tests never reach a real installer
+
+- Debug and test builds run only the `brew` or `cargo` that `SOPSY_BREW_BIN` or `SOPSY_CARGO_BIN` names, never one from `PATH` (`src/installer_guard.rs`).
+- Under `cargo test` and `cargo run`, `.cargo/config.toml` points both at `tests/support/refuse-installer.sh`, which fails loudly.
+- `tests/installer_guard.rs` proves that a run with no fakes reaches neither.
+
+```mermaid
+flowchart TD
+  need([a key or a listed recipient needs a tool]) --> ok{helper on PATH,<br/>or version new enough?}
+  ok -- yes --> run([carry on])
+  ok -- unreadable --> warn
+  ok -- no --> who{who installed the copy on PATH?}
+  who -- neither --> warn[explain: path, version needed, download page]
+  who -- "Homebrew or Cargo" --> consent{-y, or yes at a terminal?}
+  consent -- no --> warn
+  consent -- yes --> up[brew upgrade / cargo install --locked<br/>output to stderr]
+  up -- works now --> run
+  up -- failed --> warn
+  warn --> other{another key type,<br/>or no new key?}
+  other -- yes --> run
+  other -- no --> stop([stop before a slot is used])
+```
