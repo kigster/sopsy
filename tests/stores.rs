@@ -322,7 +322,12 @@ fn several_yubikeys_need_a_serial_when_not_interactive() {
 fn init_allow_stores_any_cannot_mix_with_stores() {
     let sb = Sandbox::new();
     sb.sopsy()
-        .args(["init", "--allow-stores", "any,file", "--no-emergency-keys"])
+        .args([
+            "init",
+            "--allow-stores",
+            "any,keychain",
+            "--no-emergency-keys",
+        ])
         .assert()
         .failure()
         .stderr(predicate::str::contains("cannot be combined"));
@@ -337,7 +342,7 @@ fn init_rejects_stores_outside_the_allowed_set() {
             "--allow-stores",
             "yubikey,keychain",
             "--store",
-            "file",
+            "enclave",
         ])
         .assert()
         .failure()
@@ -365,7 +370,7 @@ fn init_refuses_a_broken_sops_yaml_before_generating_a_key() {
             "--allow-stores",
             "any",
             "-s",
-            "file",
+            "keychain",
             "--no-emergency-keys",
         ])
         .assert()
@@ -373,7 +378,7 @@ fn init_refuses_a_broken_sops_yaml_before_generating_a_key() {
         .stderr(predicate::str::contains(
             "lists `n`, which is not an age public key",
         ));
-    assert!(!sb.keys_file().exists(), "no key may be generated");
+    assert_eq!(sb.read("keyring.log"), "", "no key may be generated");
 }
 
 #[test]
@@ -391,7 +396,7 @@ fn init_adds_its_key_to_an_existing_sops_yaml() {
             "--allow-stores",
             "any",
             "-s",
-            "file",
+            "keychain",
             "--no-emergency-keys",
         ])
         .assert()
@@ -428,7 +433,7 @@ fn join_and_approve_honor_the_allowed_set() {
             "--allow-stores",
             "software",
             "--store",
-            "file",
+            "keychain",
             "--no-emergency-keys",
         ])
         .assert()
@@ -439,7 +444,7 @@ fn join_and_approve_honor_the_allowed_set() {
         .args(["join", "annie", "--age-public-key", "age1se1qannie"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("allows only: keychain, file"));
+        .stderr(predicate::str::contains("allows only: keychain"));
 
     // A plain key must declare its store.
     sb.sopsy()
@@ -478,20 +483,17 @@ fn a_declared_hardware_store_cannot_launder_a_plain_key() {
         .args([
             "init",
             "--allow-stores",
-            "exthardware,software",
+            "exthardware,keychain",
             "--store",
-            "file",
+            "keychain",
             "--no-emergency-keys",
         ])
         .assert()
         .success();
     // Narrow the policy to hardware only, as an owner might later.
-    let narrowed = sb
-        .read(".sopsy.yml")
-        .replace("- keychain\n", "")
-        .replace("- file\n", "");
+    let narrowed = sb.read(".sopsy.yml").replace("  - keychain\n", "");
     assert!(
-        !narrowed.contains("- file"),
+        narrowed.contains("- exthardware") && !narrowed.contains("- keychain"),
         "policy edit applied:\n{narrowed}"
     );
     std::fs::write(sb.path().join(".sopsy.yml"), narrowed).unwrap();
@@ -524,7 +526,7 @@ fn without_touch_id_is_rejected_for_software_stores() {
             "--allow-stores",
             "any",
             "--store",
-            "file",
+            "keychain",
             "--no-emergency-keys",
         ])
         .assert()
@@ -540,18 +542,19 @@ fn without_touch_id_is_rejected_for_software_stores() {
 fn keygen_saves_software_keys_instead_of_printing_them() {
     let sb = Sandbox::new();
     sb.sopsy()
-        .args(["recipient", "keygen", "--store", "file"])
+        .args(["recipient", "keygen", "--store", "keychain"])
         .assert()
         .success()
         .stdout(predicate::str::contains("AGE-SECRET-KEY").not());
-    assert!(holds_age_secret(&sb.read("age-keys.txt")));
+    assert!(holds_age_secret(&sb.read("keyring.secret")));
+    assert!(!sb.keys_file().exists(), "no key on disk");
 }
 
 #[test]
 fn doctor_lists_key_stores() {
     let sb = Sandbox::new();
     sb.sopsy()
-        .env("SOPSY_PRIVATE_KEY_STORE_PRIORITY", "keychain,file")
+        .env("SOPSY_PRIVATE_KEY_STORE_PRIORITY", "keychain")
         .arg("doctor")
         .assert()
         .success()
@@ -571,7 +574,7 @@ fn recipient_add_honors_the_allowed_set() {
             "--allow-stores",
             "software",
             "--store",
-            "file",
+            "keychain",
             "--no-emergency-keys",
         ])
         .assert()
@@ -586,7 +589,7 @@ fn recipient_add_honors_the_allowed_set() {
         ])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("allows only: keychain, file"));
+        .stderr(predicate::str::contains("allows only: keychain"));
     // Break-glass keys are portable by design and exempt from the policy.
     sb.sopsy()
         .args([
@@ -692,27 +695,27 @@ fn a_classic_repository_accepts_a_post_quantum_member() {
             "--allow-stores",
             "any",
             "--store",
-            "file",
+            "keychain",
             "--no-pq",
             "--no-emergency-keys",
         ])
         .assert()
         .success();
-    let admin_keys = sb.read("age-keys.txt");
+    let admin_keys = sb.read("keyring.secret");
     assert!(admin_keys.contains("AGE-SECRET-KEY-1"), "classic admin");
     assert!(!admin_keys.contains("AGE-SECRET-KEY-PQ"), "classic admin");
     assert!(!sb.read(".sops.yaml").contains("age1pq1"));
     sb.assert_decrypts();
 
     // The newcomer generates a post-quantum key (the default) in their own
-    // keys file.
-    let grace_keys = sb.path().join("grace-keys.txt");
+    // keyring, indexed beside their own keys file.
+    let grace_keys = sb.path().join("grace/keys.txt");
     sb.sopsy()
         .env("SOPSY_KEYS_FILE", &grace_keys)
-        .args(["join", "grace", "--store", "file"])
+        .args(["join", "grace", "--store", "keychain"])
         .assert()
         .success();
-    let grace = std::fs::read_to_string(&grace_keys).unwrap();
+    let grace = sb.read("keyring.secret");
     assert!(grace.contains("AGE-SECRET-KEY-PQ-1"), "post-quantum member");
 
     // The classic admin approves: sops re-wraps the data key for both types.
