@@ -378,7 +378,7 @@ It is still a software key: it leaves 1Password on each use, and once you approv
 
 ### 1Password on a headless machine
 
-A server has no 1Password app. There, `op` works with a [service account](https://www.1password.dev/service-accounts/), whose token is in `OP_SERVICE_ACCOUNT_TOKEN`:
+A server has no 1Password app. There, `op` works with a [service account](https://www.1password.dev/service-accounts/), whose token is in `OP_SERVICE_ACCOUNT_TOKEN`. This has not been tried on a real account yet:
 
 ```bash
 sopsy join "Alex Example" --store 1password --op-vault sopsy-server --allow-shared-vault
