@@ -36,7 +36,7 @@ sops on this machine would fail half way, so these stop first, and name the miss
 ## Checks run only when they matter
 
 - sops: before every command but `doctor`, `deps` and `completion` (one `sops --version`).
-- age: before a post-quantum `keychain`, `file`, break-glass or CI key is made.
+- age: before a post-quantum `keychain`, break-glass or CI key is made.
 - The helpers: before encrypting or re-keying, when `.sops.yaml` lists a tag recipient or one is being approved or added. Looking on `PATH` comes first and starts no process.
 - `age-plugin-yubikey`: before a new YubiKey key, and before decrypting when `.sops.yaml` lists a tag key whose YubiKey identity is in the user's keys file. A teammate's tag key does not count: encrypting to it does not run the plugin.
 - `sopsy decrypt` in any other repository starts no extra process.

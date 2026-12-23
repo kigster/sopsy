@@ -31,6 +31,7 @@ impl Machine {
             std::fs::create_dir_all(machine.path(directory)).unwrap();
         }
         machine.write_package_managers();
+        support::fake_keyring::install(machine.dir.path());
         machine.homebrew("sops", "sops", "3.13.3");
         machine.homebrew("age", "age-keygen", "1.4.0");
         machine.homebrew("age", "age", "1.4.0");
@@ -244,6 +245,7 @@ impl Machine {
             .env("SOPSY_CARGO_BIN", self.path("cargo-fake"))
             .env("SOPSY_KEYS_FILE", self.path("keys.txt"))
             .env("SOPSY_USB_LIST_BIN", self.path("usb"))
+            .env("SOPSY_KEYCHAIN_BIN", self.path("fake-keyring"))
             .env("NO_COLOR", "1");
         for name in [
             "CARGO_INSTALL_ROOT",
@@ -286,7 +288,7 @@ impl Machine {
 }
 
 const NEW_YUBIKEY_KEY: [&str; 4] = ["recipient", "keygen", "--store", "yubikey"];
-const NEW_FILE_KEY: [&str; 4] = ["recipient", "keygen", "--store", "file"];
+const NEW_KEYCHAIN_KEY: [&str; 4] = ["recipient", "keygen", "--store", "keychain"];
 
 // ----- sopsy deps -----------------------------------------------------------
 
@@ -853,18 +855,18 @@ fn an_old_age_makes_a_classic_key_unless_upgraded() {
     let machine = Machine::new();
     machine.homebrew("age", "age-keygen", "1.2.1");
     machine
-        .piped(&NEW_FILE_KEY)
+        .piped(&NEW_KEYCHAIN_KEY)
         .success()
         .stdout(contains("age1classic"))
         .stderr(contains("age 1.2.1 is older than 1.3.0"))
         .stderr(contains("new keys are classic X25519"));
     machine
-        .piped(&[&NEW_FILE_KEY[..], &["--no-pq"]].concat())
+        .piped(&[&NEW_KEYCHAIN_KEY[..], &["--no-pq"]].concat())
         .success()
         .stderr("");
     assert!(machine.upgrades().is_empty());
     machine
-        .with_yes(&NEW_FILE_KEY)
+        .with_yes(&NEW_KEYCHAIN_KEY)
         .success()
         .stdout(contains("age1pq1hybrid"));
     assert_eq!(machine.upgrades(), ["brew upgrade age"]);
@@ -873,7 +875,7 @@ fn an_old_age_makes_a_classic_key_unless_upgraded() {
 #[test]
 fn pq_names_what_is_wrong_with_an_old_or_unknown_age() {
     let machine = Machine::new();
-    let arguments = [&NEW_FILE_KEY[..], &["--pq"]].concat();
+    let arguments = [&NEW_KEYCHAIN_KEY[..], &["--pq"]].concat();
     for (version, warning) in [
         ("1.2.1", "age 1.2.1 is older than 1.3.0"),
         ("unknown", "could not read the age version"),

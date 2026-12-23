@@ -107,7 +107,7 @@ pub(crate) fn generate(
         }
     }
     let key_type = match store {
-        Store::Keychain | Store::File => key_tools::portable_key_type(ui, key_type)?,
+        Store::Keychain => key_tools::portable_key_type(ui, key_type)?,
         Store::Enclave | Store::YubiKey => key_type,
     };
     let options = KeyOptions {
