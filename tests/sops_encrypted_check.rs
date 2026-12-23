@@ -20,7 +20,6 @@ fn sopsy(dir: &Path) -> Command {
     let mut cmd = support::sopsy();
     cmd.current_dir(dir)
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
-        .env("SOPSY_KEYS_FILE", dir.join("no-keys.txt"))
         .env_remove("SOPS_AGE_KEY")
         .env_remove("SOPS_AGE_KEY_FILE")
         .env_remove("SOPSY_SOPS_BIN")

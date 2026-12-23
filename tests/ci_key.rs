@@ -24,6 +24,7 @@ const CLEARED: &str = "\x1b[2J\x1b[1;1H\x1b[?1049l";
 fn repository() -> Machine {
     let machine = Machine::new();
     machine.repository_lists("age1qmine");
+    machine.owns_a_key();
     std::fs::write(
         machine.path("repo/.sopsy.yml"),
         "recipients:\n- name: me\n  public_key: age1qmine\n  state: active\n",

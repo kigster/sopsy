@@ -290,6 +290,7 @@ fn team_without_helpers(my_key: &str, carols_key: &str) -> Machine {
         ),
     )
     .unwrap();
+    machine.owns_a_key();
     machine
 }
 

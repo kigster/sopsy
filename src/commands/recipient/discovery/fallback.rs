@@ -51,6 +51,20 @@ pub(crate) fn discover_and_warn(
     Ok(files)
 }
 
+/// [`preflight_rekey`] for a command that re-keys with a key the user already
+/// has: a `SOPSY_KEYS_FILE` that supplies none is refused too, when there is a
+/// file that needs it. `recipient rotate` adds a key to that file first, so it does not ask.
+pub(crate) fn preflight_rekey_with_own_key(
+    ui: &Ui,
+    repo: &Path,
+    globs: &[String],
+    fallback: Fallback,
+) -> Result<()> {
+    preflight_rekey(ui, repo, globs, fallback)?;
+    let files = discover_encrypted_files(repo, globs).files;
+    crate::keystore::ensure_named_keys_open(files.iter().map(PathBuf::as_path))
+}
+
 /// Refuse, before a re-keying command changes anything, when discovery meets
 /// a symlink (sopsy works on real files only), or when the re-key would miss
 /// files under [`Fallback::RequireYes`] and `-y/--yes` has not accepted that.

@@ -41,7 +41,8 @@ mod rotate;
 pub(crate) use ceremony::break_glass_in_init;
 pub(crate) use discovery::{
     Fallback, Limits, collect_encrypted_files, discover_and_warn, discover_encrypted_files,
-    globs_select, is_hard_linked, preflight_rekey, survey_encrypted_files, verify_before_rewrite,
+    globs_select, is_hard_linked, preflight_rekey, preflight_rekey_with_own_key,
+    survey_encrypted_files, verify_before_rewrite,
 };
 
 pub(crate) use crate::sops::SOPS_CONFIG_FILE as SOPS_CONFIG_FILE_NAME;
@@ -231,7 +232,7 @@ fn add(ui: &Ui, args: &RecipientAddArgs) -> Result<()> {
 
     // Refuse a re-key through a symlink before changing anything.
     if !args.no_updatekeys {
-        preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::Warn)?;
+        preflight_rekey_with_own_key(ui, &repo, &config.encrypted_globs, Fallback::Warn)?;
         require_rekeying_tools(ui, &repo, &[&public_key], None)?;
     }
 
@@ -318,7 +319,7 @@ fn remove(ui: &Ui, args: &RecipientRemoveArgs) -> Result<()> {
     // Refuse a re-key through a symlink, or one that would miss files,
     // before changing anything.
     if !args.no_updatekeys {
-        preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::RequireYes)?;
+        preflight_rekey_with_own_key(ui, &repo, &config.encrypted_globs, Fallback::RequireYes)?;
         require_rekeying_tools(ui, &repo, &[], Some(&recipient.public_key))?;
     }
 
@@ -681,7 +682,7 @@ pub(crate) fn run_updatekeys(ui: &Ui, repo: &Path, skip: bool, fallback: Fallbac
 /// Run `sops updatekeys -y --input-type T <file>` for a single file.
 fn updatekeys_file(file: &Path) -> Result<()> {
     let ty = sops::FileType::from_path(file).as_sops_type();
-    let output = sops::command()?
+    let output = sops::decrypting_command(file)?
         .arg("updatekeys")
         .arg("-y")
         .args(["--input-type", ty])

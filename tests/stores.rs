@@ -138,6 +138,35 @@ fn neither_the_editor_nor_a_command_gets_the_keychain_key() {
         .stdout(predicate::str::contains("ADDED=yes"));
 }
 
+/// An editor inherits sopsy's own key command. A sopsy started from there must
+/// not take it for the user's, and hand its editor the key instead.
+#[test]
+fn an_edit_inside_an_edit_does_not_get_the_keychain_key_either() {
+    let sb = keychain_sandbox_with_a_spy();
+    std::fs::copy(
+        sb.path().join(".env.encrypted"),
+        sb.path().join("inner.env.encrypted"),
+    )
+    .unwrap();
+    let outer_editor = sb.path().join("outer-editor");
+    write_script(
+        &outer_editor,
+        &format!(
+            "echo OUTER=yes >> \"$1\"\nEDITOR='{}' exec '{}' edit inner.env.encrypted\n",
+            sb.path().join("spy").display(),
+            support::private_home::binary().display()
+        ),
+    );
+    sb.sopsy()
+        .env("EDITOR", &outer_editor)
+        .args(["edit", ".env.encrypted"])
+        .assert()
+        .success();
+    let environment = sb.read("environment");
+    assert!(environment.contains("SOPS_AGE_KEY_CMD="), "no key command");
+    assert!(!environment.contains("AGE-SECRET-KEY"), "the key leaked");
+}
+
 /// An older `sops` cannot run a key command, and one the user has set is theirs.
 /// Keychain keys work all the same.
 #[test]

@@ -8,8 +8,14 @@ use crate::ui::Ui;
 /// Report on the keys file.
 pub(super) fn check(ui: &Ui) {
     ui.header("Keys file");
+    let named = keystore::ensure_named_keys();
+    if let Err(err) = &named {
+        ui.failure(err.to_string());
+    }
     match keystore::health() {
-        Ok(health) => report(ui, &health),
+        Ok(health) => report(ui, &health, named.is_err()),
+        // Already told.
+        Err(_) if named.is_err() => {}
         Err(err) => ui.failure(format!(
             "cannot read {}: {err}",
             keystore::keys_file().display()
@@ -17,9 +23,11 @@ pub(super) fn check(ui: &Ui) {
     }
 }
 
-fn report(ui: &Ui, health: &Health) {
+/// `is_told` when a failure line has named the file already.
+fn report(ui: &Ui, health: &Health, is_told: bool) {
     let path = health.path.display();
     match &health.entries {
+        None if is_told => {}
         None => ui.info(format!("no keys file yet ({path})")),
         Some(_) if health.is_encrypted => ui.info(format!(
             "{path} is encrypted with a passphrase, so sopsy cannot check its entries"

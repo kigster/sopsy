@@ -1,4 +1,4 @@
-//! `SOPSY_KEYS_FILE` says exactly which keys sopsy uses: the file it names, and
+//! `SOPSY_KEYS_FILE` says which keys sopsy uses: the file it names, and
 //! the keys in a vault that are listed beside that file. Keys listed anywhere
 //! else do not count, so a mistyped path fails instead of decrypting with a key
 //! the user did not name (#32).

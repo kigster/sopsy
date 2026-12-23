@@ -77,6 +77,18 @@ That handle is **not** secret key material - the private key never leaves the Se
 >
 > Lose this file and you lose the *reference* to your Enclave key. [Restore it from a backup](#backups-of-your-keys-file); without one, run `sopsy join` again to mint a fresh identity and get re-approved. The portable **break-glass** key is the repo-wide safety net.
 
+### A keys file of your own
+
+`SOPSY_KEYS_FILE` names another keys file. sopsy adds new keys there, and uses only the keychain and 1Password keys listed beside it.
+
+- **If it supplies no key, sopsy stops** before it decrypts or re-keys anything, and names the file: when it is missing, cannot be read, or holds no valid key.
+- **It goes on when the key comes another way:**
+  - a keychain or 1Password key is listed beside the file. If the path is a directory or cannot be read, you get a warning too;
+  - `SOPS_AGE_KEY`, `SOPS_AGE_SSH_PRIVATE_KEY_FILE`, `SOPS_AGE_SSH_PRIVATE_KEY_CMD` or a `SOPS_AGE_KEY_CMD` of your own is set. `SOPS_AGE_KEY_FILE` does not count, since `SOPSY_KEYS_FILE` wins over it;
+  - every encrypted file concerned also lists a key that no keys file can hold: a PGP key, a cloud KMS or HashiCorp Vault key, or an SSH key (`ssh-…`). `sops` may still open such a file with an age key from its default keys file;
+  - the path is a pipe, such as `<(…)`, which sopsy leaves to `sops`.
+- **`sops` also tries its own default keys file** (the table above), whatever sopsy tells it. So if the file you name holds a valid key that does not open a secret, but the default file has one that does, the secret is still decrypted. To keep two identities apart, do not leave either of them in the default file.
+
 ### Backups of your keys file
 
 The keys file lists every hardware key you have, and a Secure Enclave key exists only as its line there. So sopsy looks after it:
@@ -278,7 +290,7 @@ On a YubiKey still at factory settings, `age-plugin-yubikey` makes you choose a 
 With no Secure Enclave and no YubiKey, the next choice is the OS keyring: the macOS login Keychain (through `security`) or the Linux Secret Service, i.e. GNOME Keyring or KWallet (through `secret-tool`). sopsy generates a regular age key with `age-keygen` and files it under the service `sopsy`, with the public key as the account name.
 
 - The secret goes in through stdin, so it never shows up in a process list, and it is never written to disk in plaintext. A list beside `keys.txt`, `sopsy-keychain.txt`, holds only the public keys.
-- To decrypt, sopsy gives `sops` a command that prints the key from the keyring (`SOPS_AGE_KEY_CMD`), so neither sopsy nor your editor in `sopsy edit` gets it. With a sops older than 3.12.0, or a `SOPS_AGE_KEY_CMD` of your own, sopsy reads the key itself and passes it to `sops` in `SOPS_AGE_KEY`. The editor that `sops` starts then sees that variable too.
+- To decrypt, sopsy gives `sops` a command that prints the key from the keyring (`SOPS_AGE_KEY_CMD`), so neither sopsy nor your editor in `sopsy edit` gets it. With a sops older than 3.12.0, or a `SOPS_AGE_KEY_CMD` of your own, sopsy reads the key itself and passes it to `sops` in `SOPS_AGE_KEY`. The editor that `sops` starts then sees that variable too. The same goes for a [damaged `keys.txt`](#backups-of-your-keys-file): its valid identities reach `sops`, and so the editor, in that variable. They are useless without the hardware, but an old sopsy may have left a secret key in the file.
 - No PIN or touch is asked: the keyring is unlocked with your login session.
 
 ```text

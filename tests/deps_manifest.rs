@@ -117,6 +117,7 @@ fn the_offers_outside_deps_are_recorded_too() {
     let machine = Machine::new();
     machine.homebrew("sops", "sops", "3.11.0");
     machine.repository_lists("age1qmine");
+    machine.owns_a_key();
     machine
         .with_yes(&["decrypt", ".env.encrypted"])
         .success()

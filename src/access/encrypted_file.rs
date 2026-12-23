@@ -70,6 +70,12 @@ impl EncryptedFile {
         (file.key_count() > 0).then_some(file)
     }
 
+    /// Whether it lists a key that no keys file can hold: one of another kind, or
+    /// an SSH key, which `sops` finds in `~/.ssh`.
+    pub(crate) fn opens_without_a_keys_file(&self) -> bool {
+        !self.other_keys.is_empty() || self.recipients.iter().any(|key| key.starts_with("ssh-"))
+    }
+
     /// How many keys open it. A hardware key with two names is one key.
     pub(crate) fn key_count(&self) -> usize {
         let age_keys: BTreeSet<String> = self
@@ -233,6 +239,27 @@ mod tests {
                 .filter(|key| key.is_kept_by_a_service());
             assert_eq!(kept.count(), 2, "{text}");
         }
+    }
+
+    #[test]
+    fn only_a_native_age_key_needs_a_keys_file() {
+        let age = "sops_age__list_0__map_recipient=";
+        for (keys, expected) in [
+            (format!("{age}age1one\n"), false),
+            (format!("{age}ssh-ed25519 AAAA ada\n"), true),
+            (format!("{age}age1one\nsops_pgp__list_0__map_fp=F\n"), true),
+            ("sops_hc_vault__list_0__map_enc=x\n".to_string(), true),
+        ] {
+            let file = EncryptedFile::parse(&format!("A=x\n{keys}sops_mac=x\n")).unwrap();
+            assert_eq!(file.opens_without_a_keys_file(), expected, "{keys}");
+        }
+        // As `sops` writes JSON, with tabs.
+        let json = "{\n\t\"a\": \"x\",\n\t\"sops\": {\n\t\t\"gcp_kms\": [\n\t\t\t{\n\t\t\t\t\"enc\": \"x\"\n\t\t\t}\n\t\t]\n\t}\n}\n";
+        assert!(
+            EncryptedFile::parse(json)
+                .unwrap()
+                .opens_without_a_keys_file()
+        );
     }
 
     #[test]

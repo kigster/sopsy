@@ -479,7 +479,7 @@ fn the_warning_counts_the_keys_that_are_left() {
     let dir = support::encrypted_dotenv("NAME=value\n");
     let keys = dir.path().join("damaged.txt");
     for (contents, left) in [
-        ("nonsense\n".to_string(), "It has no valid identity"),
+        ("nonsense\n".to_string(), "holds no valid key"),
         (
             format!("nonsense\n{}\n{}\n", HANDLES[0], HANDLES[1]),
             "goes on with its 2 valid identities",
@@ -489,7 +489,7 @@ fn the_warning_counts_the_keys_that_are_left() {
         decrypt_with(&dir, &keys)
             .assert()
             .failure()
-            .stderr(contains("(line 1)").and(contains(left)));
+            .stderr(contains("line 1").and(contains(left)));
     }
 }
 
@@ -600,7 +600,7 @@ fn doctor_reports_on_the_keys_file() {
     home.write_keys("age-encryption.org/v1\n");
     doctor().stdout(contains("encrypted with a passphrase"));
     std::fs::remove_file(home.keys_file()).unwrap();
-    doctor().stdout(contains("no keys file yet"));
+    doctor().stdout(contains("which does not exist"));
     std::fs::create_dir(home.keys_file()).unwrap();
-    doctor().stdout(contains("not a regular file"));
+    doctor().stdout(contains("which is a directory"));
 }

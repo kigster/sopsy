@@ -21,7 +21,7 @@ use crate::cli::ApproveArgs;
 use crate::commands::file_key;
 use crate::commands::recipient::{
     ConfigSnapshot, Fallback, SOPS_CONFIG_FILE_NAME, add_key_to_sops_yaml, collect_encrypted_files,
-    current_repo_root, load_config, membership_paths, preflight_rekey, run_updatekeys,
+    current_repo_root, load_config, membership_paths, preflight_rekey_with_own_key, run_updatekeys,
     sops_config_path,
 };
 use crate::config::{CONFIG_FILE_NAME, Config, MemberState, Recipient};
@@ -48,7 +48,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
     let sops_config = sops_config_path(&repo)?;
     let ttl = config.resolved_request_ttl();
     if !args.no_updatekeys {
-        preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::Warn)?;
+        preflight_rekey_with_own_key(ui, &repo, &config.encrypted_globs, Fallback::Warn)?;
         refuse_changed_secrets(ui, &repo, &config)?;
     }
 

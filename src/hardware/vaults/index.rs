@@ -10,8 +10,7 @@
 //!   ([`crate::user_files`]).
 //!
 //! When the user names a keys file with `SOPSY_KEYS_FILE`, both are beside that
-//! file and nowhere else: that variable says exactly which keys to use, and a
-//! mistyped path must not fall back to others.
+//! file and nowhere else: a mistyped path must not fall back to other keys.
 //!
 //! No line is ever lost: a change gets everything the file holds, only adds to
 //! it, and replaces the file in one step.
