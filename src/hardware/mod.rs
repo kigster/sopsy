@@ -391,9 +391,12 @@ pub fn candidates(
 
     // Stores `auto` passes over although they are allowed, as the user would
     // name them.
-    let by_name: Vec<String> = Store::ALL
+    let passed_over: Vec<Store> = Store::ALL
         .into_iter()
         .filter(|s| permitted(*s) && !s.picked_by_auto())
+        .collect();
+    let by_name: Vec<String> = passed_over
+        .iter()
         .map(|s| format!("pass --store {s}"))
         .collect();
     let order: Vec<Store> = priority
@@ -445,17 +448,20 @@ pub fn candidates(
             }
         }
     }
-    if ready.is_empty() {
-        remedies.extend(by_name);
-    }
     if let Some((store, how)) = by_hand
         && ready
             .first()
             .is_none_or(|s| s.kind() == StoreKind::Software)
     {
-        return Err(manual_install_needed(store, &how, &remedies, &ready));
+        let instead = if ready.is_empty() {
+            &passed_over
+        } else {
+            &ready
+        };
+        return Err(manual_install_needed(store, &how, &remedies, instead));
     }
     if ready.is_empty() {
+        remedies.extend(by_name);
         let note = policy_note();
         return Err(Error::Validation(format!(
             "no usable key store on this machine ({}){}{note}. No key was made{}",
@@ -473,8 +479,9 @@ pub fn candidates(
 
 /// The error when `auto` would pass over `store`, whose tool must be installed
 /// by hand (`how`), for a software store or for nothing. `remedies` would make
-/// other stores work, and the software stores among `ready` already do.
-fn manual_install_needed(store: Store, how: &str, remedies: &[String], ready: &[Store]) -> Error {
+/// other stores work, and the software stores among `instead` can be asked for by
+/// name.
+fn manual_install_needed(store: Store, how: &str, remedies: &[String], instead: &[Store]) -> Error {
     let mut message = format!(
         "the {} is preferred here, but its tool is not installed: {how}. No key was made",
         store.display_name()
@@ -482,7 +489,7 @@ fn manual_install_needed(store: Store, how: &str, remedies: &[String], ready: &[
     for remedy in remedies {
         message.push_str(&format!(". Or {remedy}"));
     }
-    let software: Vec<String> = ready
+    let software: Vec<String> = instead
         .iter()
         .filter(|s| s.kind() == StoreKind::Software)
         .map(|s| format!("`--store {s}`"))
@@ -922,11 +929,14 @@ mod tests {
         let any = stop(None, &[Store::KEYCHAIN]);
         assert!(any.contains("plug in a YubiKey"), "{any}");
         assert!(any.contains("--store keychain"), "{any}");
-        // Nothing else works: `auto` does not try 1Password, so it is named.
         assert!(!any.contains("1password"), "{any}");
+        // Nothing else works: `auto` does not try 1Password, so it is named.
         let none = stop(None, &[]);
         assert!(none.contains("fetch it"), "{none}");
-        assert!(none.contains("pass --store 1password"), "{none}");
+        assert!(
+            none.contains("a software key on purpose, which is weaker, pass `--store 1password`"),
+            "{none}"
+        );
         assert!(!none.contains("--store keychain"), "{none}");
         // No software store is allowed.
         let hardware = stop(Some(&[Store::Enclave, Store::YubiKey]), &[Store::KEYCHAIN]);
