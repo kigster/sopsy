@@ -35,7 +35,8 @@ impl Home {
         // Prints the handle in $HANDLE, as `age-plugin-se keygen` would.
         support::write_executable(
             dir.path().join("fake-plugin"),
-            "#!/bin/sh\nprintf '# public key: age1se1q%s\\n%s\\n' \"$NAME\" \"$HANDLE\"\n",
+            "#!/bin/sh\necho \"$*\" >> \"$HOME/plugin.log\"\n\
+             printf '# public key: age1se1q%s\\n%s\\n' \"$NAME\" \"$HANDLE\"\n",
         );
         Self { dir }
     }
@@ -124,6 +125,38 @@ fn a_new_key_is_added_after_a_backup() {
             .unwrap()
             .ends_with(&entry("ada", HANDLES[0]))
     );
+}
+
+/// A key made first would exist with nowhere to save its handle.
+#[test]
+fn no_key_is_made_when_the_keys_file_cannot_take_it() {
+    let refused_before_a_key_is_made = |home: &Home, reason: &str| {
+        home.keygen("ada", HANDLES[0])
+            .assert()
+            .failure()
+            .stderr(contains(reason));
+        let plugin = std::fs::read_to_string(home.path("plugin.log")).unwrap_or_default();
+        assert!(!plugin.contains("keygen"), "{reason}: {plugin}");
+    };
+    let encrypted = Home::new();
+    encrypted.write_keys("-----BEGIN AGE ENCRYPTED FILE-----\n");
+    refused_before_a_key_is_made(&encrypted, "encrypted with a passphrase");
+
+    let too_large = Home::new();
+    too_large.write_keys(&"#\n".repeat(1 << 20));
+    refused_before_a_key_is_made(&too_large, "file too large");
+
+    let pipe = Home::new();
+    let made = std::process::Command::new("mkfifo")
+        .arg(pipe.keys_file())
+        .status();
+    assert!(made.unwrap().success());
+    refused_before_a_key_is_made(&pipe, "not a regular file");
+
+    let accepted = Home::new();
+    accepted.keygen("ada", HANDLES[0]).assert().success();
+    let plugin = std::fs::read_to_string(accepted.path("plugin.log")).unwrap();
+    assert!(plugin.contains("keygen"), "the check above looks for this");
 }
 
 #[test]

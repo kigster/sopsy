@@ -159,13 +159,7 @@ pub fn store_identity(label: &str, public_key: &str, identity: &str) -> Result<P
     let path = keys_file();
     prepare_directory_of(&path)?;
     let saved = change::change(&path, &Backups::of_user, &|contents| {
-        if contents::is_encrypted(contents) {
-            return Err(Error::Validation(format!(
-                "{} is encrypted with a passphrase, so sopsy cannot add a key to it: decrypt it \
-                 first, or set {KEYS_FILE_ENV} to another file",
-                path.display()
-            )));
-        }
+        refuse_encrypted(&path, contents)?;
         let is_stored = contents::identities(contents)
             .iter()
             .any(|stored| stored.entry.flaw.is_none() && stored.text() == identity.trim());
@@ -175,6 +169,31 @@ pub fn store_identity(label: &str, public_key: &str, identity: &str) -> Result<P
         warn_about_left_out_keys(&path, &saved);
     }
     Ok(path)
+}
+
+/// Fail when [`store_identity`] could not add to the [`keys_file`]: it is
+/// encrypted, too large or not a regular file, or sopsy cannot use its backups
+/// directory.
+///
+/// For use before a key is made, which would otherwise exist with nowhere to
+/// save its handle. Takes the steps of a change and stops before the change.
+pub fn ensure_can_store() -> Result<()> {
+    let path = keys_file();
+    change::change(&path, &Backups::of_user, &|contents| {
+        refuse_encrypted(&path, contents).map(|()| None)
+    })?;
+    Ok(())
+}
+
+fn refuse_encrypted(path: &Path, contents: &[u8]) -> Result<()> {
+    if !contents::is_encrypted(contents) {
+        return Ok(());
+    }
+    Err(Error::Validation(format!(
+        "{} is encrypted with a passphrase, so sopsy cannot add a key to it: decrypt it first, or \
+         set {KEYS_FILE_ENV} to another file",
+        path.display()
+    )))
 }
 
 /// The lines [`store_identity`] adds, once they are known to be good.
