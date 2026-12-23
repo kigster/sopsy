@@ -3,9 +3,10 @@ created: 2026-10-30
 starts: research
 depth: deep
 implementation_suggestions:
-  - "Implement the agent as a `sopsy agent` subcommand of the existing binary (no second executable), listening on a per-user Unix socket such as `$XDG_RUNTIME_DIR/sopsy/agent.sock` or `~/Library/Caches/sopsy/agent.sock`"
+  - "Build the service as a second, small executable in this crate. Working name `unlockd`, to be confirmed by the owner before the build. `sopsy agent …` stays the command people type; it talks to the service over a per-user Unix socket such as `$XDG_RUNTIME_DIR/unlockd/agent.sock` or `~/Library/Caches/unlockd/agent.sock`"
   - "Cache the unwrapped sops data key, not the decrypted file: key the cache by SHA-256 of the file's encrypted age stanza (`sops.age[].enc`). Every worktree of a repo holds the same `.env.encrypted`, so one touch covers all of them"
-  - "Evaluate speaking the sops keyservice gRPC protocol (`sops --keyservice unix://…`), so sops itself asks the agent to unwrap the data key and sopsy does not reimplement any sops decryption"
+  - "Speak the sops keyservice gRPC protocol, so sops itself asks the agent to unwrap the data key and sopsy reimplements no sops decryption. sopsy starts sops with `--enable-local-keyservice=false --keyservice unix://…`, because sops otherwise tries its own key service first"
+  - "On a cache miss, the agent runs `age -d` on the wrapped data key with the user's identities, and age starts `age-plugin-se` or `age-plugin-yubikey` as it does today. The plugins stay separate, unmodified executables"
   - "Hold the daily session key only in agent memory (mlock where available, zeroize on drop); persist nothing by default"
   - "Derive the key that protects any persisted state from the user's agent password with Argon2id; generate the session key itself from the OS CSPRNG"
   - "Use YAML for every config layer, with the same schema at every layer"
@@ -13,14 +14,15 @@ implementation_suggestions:
   - "Optional extra factor to evaluate: `sopsy agent register [USERNAME] --public-key ~/.ssh/id_ed25519.pub` stores an SSH public key in the Keychain / Secret Service, and `sopsy agent web` must also prove possession of the private key before a grant is issued: either decrypt a token the agent encrypted to it (age accepts `ssh-ed25519` recipients) or sign a nonce with `ssh-keygen -Y sign -n sopsy-agent` (which also works with keys in ssh-agent, 1Password or Secretive)"
   - "The bootstrap page is a minimal bundled HTML+JS page with no third-party assets; it reads the ticket from the fragment, strips it with `history.replaceState`, POSTs it to `/session`, and keeps the returned credential in JavaScript memory only"
   - "Ship `sopsy agent install` / `uninstall`, which write and load a launchd user agent (`~/Library/LaunchAgents/…plist`) on macOS and a systemd user unit (`~/.config/systemd/user/sopsy-agent.service`, socket-activated if practical) on Linux"
-  - "Add `sopsy exec -- <cmd>` that injects decrypted variables only into the child process, as a lazy alternative to decrypting on every `cd` in `.envrc`"
 implementation_requirements:
   - "The agent is opt-in. With no agent running, or with `SOPSY_AGENT=off`, every command behaves exactly as it does today"
   - "No plaintext secret, sops data key, private key or session key is ever written to disk unencrypted, logged, placed in argv, or put in an environment variable of any process other than the one the user asked to run"
   - "The agent socket is reachable only by the user who started the agent: socket mode 0600 in a 0700 directory, and every connection is checked with the peer credentials (getpeereid / SO_PEERCRED); other UIDs are refused"
   - "Every cache entry has a TTL, and the effective TTL can never exceed the repository's ceiling from its committed `.sopsy.yml`"
   - "The session expires after at most 24 hours; after expiry the next decrypt requires the user to log in again"
-  - "The agent runs under the OS service manager, never as a stray background process: a launchd user agent on macOS, a systemd user service on Linux. Other platforms report that the agent is unsupported"
+  - "The service is started only by the OS service manager, never as a stray background process: a launchd user agent through `launchctl` on macOS, a systemd user service through `systemctl --user` on Linux. Other platforms report that the agent is unsupported"
+  - "Nothing that identifies the running service contains `sopsy` or resembles it: the executable and process name, its arguments, the launchd label and plist file name, the systemd unit name and description, the socket, config and log paths, log identifiers, and any Keychain or Secret Service item. Every name comes from one constant. The name must not imitate an Apple, system or other vendor's service"
+  - "The agent answers only for the user's own recipients. For any other recipient it returns an error at once, without starting a plugin or prompting, so sops moves on to the next one"
   - "If the status page is built, browser access is granted only through `sopsy agent web`, which asks the agent over the peer-checked Unix socket. The caller's identity comes from the OS peer credentials; a username in the request is never treated as authentication"
   - "If the status page is built, each grant records the authenticated OS user, the permitted operations, an absolute deadline of creation + 15 minutes, the hash of a one-time ticket, and the listener it belongs to. Every web request is checked against the grant's permissions on the server, not by hiding controls in the page"
   - "If the status page is built, the agent opens the grant's listener on `127.0.0.1` with an OS-assigned ephemeral port (never a wildcard address, no SO_REUSEPORT) before returning the URL, which has the form `http://127.0.0.1:<port>/bootstrap#ticket=<32 random bytes, base64url>`"
@@ -32,17 +34,20 @@ implementation_requirements:
   - "Login supports at least these password sources: typed at a prompt, the macOS Keychain, the Linux Secret Service, a YubiKey, and 1Password via the `op` CLI"
   - "Every external tool the agent uses (`op`, `security`, `secret-tool`, `ykman`, `age-plugin-yubikey`) is probed the way `sopsy doctor` probes tools today, and honours a `SOPSY_*_BIN` override so tests can inject fakes"
 task-completed-when:
-  - "After `sopsy agent login` once, `sopsy secrets decrypt .env.encrypted` run in five different worktrees of one repository asks for a YubiKey touch or Touch ID at most once"
+  - "After `sopsy agent login` once, `sopsy decrypt .env.encrypted` run in five different worktrees of one repository asks for a YubiKey touch or Touch ID at most once"
   - "After the TTL passes, or after `sopsy agent lock`, the next decrypt asks for the hardware again"
   - "A process running as another UID cannot obtain anything from the agent socket"
   - "`sopsy agent status` shows whether a session exists, when it expires, how many entries are cached, and the effective TTL with the layer each value came from"
   - "`sopsy agent install` on macOS leaves a loaded launchd job, and on Linux an enabled systemd user unit, that survives logout and login; `sopsy agent uninstall` removes it and its socket"
+  - "While the service runs, `ps`, `launchctl list`, `systemctl --user list-units`, its open files and its logs show no name containing `sopsy`"
   - "`sopsy doctor` reports the agent's state and the config files it read"
   - "The guides in `docs/` describe the agent, its threat model, the config layers and the direnv recipe"
 ---
 # Sopsy Caching Agent
 
 ## What we are trying to achieve
+
+This is the headline feature of **sopsy 3.0**.
 
 A per-user `sopsy agent` that lets a developer authenticate once at the start of the day and then decrypt without re-authenticating, in any worktree. Today every decrypt costs a hardware gesture: Touch ID for the Secure Enclave, or a PIN and touch for a YubiKey.
 
@@ -56,7 +61,50 @@ The user's model:
 
 The thing to cache is the result of the hardware authorization, not the decrypted file. Hardware private keys never leave the chip, so the agent cannot cache the key itself. It can cache what the chip produced: the file's sops data key. With the data key in hand, sops decrypts the file body without touching the hardware.
 
-The agent runs as an OS service: a launchd user agent on macOS and a systemd user unit on Linux, installed by `sopsy agent install`. It never runs as a detached process that sopsy forks.
+### How one touch serves many decrypts
+
+An encrypted file has two locks. Its values are encrypted with a random 32-byte data key, and that data key is encrypted once for each recipient, as a small age file stored in the `sops.age[].enc` metadata. The hardware only ever opens the second lock.
+
+```mermaid
+sequenceDiagram
+  participant S as sopsy
+  participant O as sops
+  participant A as agent
+  participant P as age + plugin
+  S->>O: decrypt, using the agent's socket as key service
+  O->>A: unwrap this data key
+  alt not in the cache
+    A->>P: age -d
+    P->>P: Touch ID, or YubiKey PIN and touch
+    P-->>A: data key
+    A->>A: keep it in memory until the TTL ends
+  end
+  A-->>O: data key
+  O-->>S: decrypted values
+```
+
+- The plugin still starts, decrypts once and exits. The agent is the part that keeps running, and it calls the plugin only on a cache miss.
+- No plugin has to change. `age-plugin-se` has no cache and starts fresh each time. macOS's Touch ID reuse window (`touchIDAuthenticationAllowableReuseDuration`, five minutes at most) covers a recent unlock of the Mac, not a touch given to another process, so it does not replace the agent.
+- Each encrypted file has its own data key, so each needs its own first touch. Worktrees that hold the same encrypted file share one entry.
+- `sopsy rotate-data-key` changes the wrapped key, so the next decrypt asks again.
+- Reading the agent's memory yields the data keys of recently opened files, never a hardware key.
+
+### The service has a neutral name
+
+The agent runs as an OS service: a launchd user agent on macOS and a systemd user unit on Linux, installed by `sopsy agent install` and controlled through `launchctl` and `systemctl --user`. It never runs as a detached process that sopsy forks.
+
+Nothing visible about the running service names sopsy: not the process, the service label, the socket or the logs. It is therefore its own executable, because a subcommand of `sopsy` would show `sopsy` in every process listing. The working name is `unlockd`, with the launchd label `re.kig.unlockd` and the unit `unlockd.service`.
+
+This only makes the service less obvious to someone looking through a process list. sopsy is open source, so anyone can look the name up. The protection comes from the socket permissions, the peer check, the TTL and `sopsy agent lock`, and the documentation must not present the name as a security measure. `sopsy agent status` and `sopsy doctor` tell the user which service belongs to sopsy, so that they can always recognise and remove it.
+
+### Delivered in stages
+
+Each stage is usable by itself and ships as its own pull requests. The next one starts when the one before it works.
+
+1. **Prototype.** A throwaway key service that proves the chain with real sops, age and an Enclave key: two decrypts, one touch. If sops cannot be made to work this way, the plan stops here and returns to research.
+2. **Core.** The service, `sopsy agent install`, `uninstall`, `status` and `lock`, memory only, with one TTL and the repository's ceiling. The first touch opens the session, with no agent password.
+3. **Login and settings.** `register` and `login` with an agent password and its sources, the 24-hour session, the four TTL layers and the lock triggers.
+4. **Status page.** Nice to have, as described below.
 
 ### Opening the status page
 
@@ -69,7 +117,7 @@ $ sopsy agent web
                                   opens 127.0.0.1:<ephemeral port> for this grant
     agent → sopsy                 the URL
 
-sopsy-caching-agent is ready for you at
+The caching agent is ready for you at
 http://127.0.0.1:52817/bootstrap#ticket=<random>
 
 browser  GET  /bootstrap                     the fragment never leaves the browser
@@ -88,8 +136,8 @@ An SSH-key proof of possession (decrypt a challenge, or sign a nonce) is an opti
 
 TTLs come from four layers, all in one YAML schema:
 
-- global: `/etc/sopsy/agent.yml`
-- user: `~/.config/sopsy/agent.yml`
+- global: `/etc/unlockd/config.yml`
+- user: `~/.config/unlockd/config.yml`
 - repository: an `agent:` section in the committed `.sopsy.yml`. It sets the ceiling a repository's owners allow.
 - device: a section in the user file keyed by YubiKey serial or machine identifier, e.g. a laptop that leaves the house gets a shorter TTL.
 
@@ -115,7 +163,7 @@ The user's `.envrc`:
 So every worktree without a `.env` triggers a hardware prompt on every `cd`. Two complementary fixes are in scope:
 
 - The agent makes repeated decrypts free while the session lasts. All worktrees share the same ciphertext, so they share one cache entry.
-- `sopsy exec -- <cmd>` (name to be settled) decrypts only when a command that needs secrets actually runs. The variables go into that child's environment alone, never the interactive shell's. A documented `.envrc` recipe shows how to use it, for example wrapping `bin/rails`, `just` or `npm run` through it.
+- `sopsy run -- <cmd>` already exists: it decrypts only when a command that needs secrets runs, and the variables go into that child's environment alone. What is missing is a documented `.envrc` recipe that uses it, for example wrapping `bin/rails`, `just` or `npm run`.
 
 ## Why it matters
 
@@ -128,17 +176,23 @@ So every worktree without a `.env` triggers a hardware prompt on every `cd`. Two
   - For enclave and YubiKey identities, `sops` launches `age-plugin-se` or `age-plugin-yubikey` once per run, which is why every run asks again.
   - The YubiKey touch cache is fixed at 15 s in firmware. A cached PIN lasts one PC/SC session, and every sops run is a new session.
   - Touch ID is asked per decrypt.
-- **Key stores are being added in PR #18** (`hermes/add-key-stores-ui`, open and not yet merged): enclave / yubikey / keychain / file, with `key_policy.required` in `.sopsy.yml`. This plan builds on that PR's `keystore.rs` and `hardware/` modules and should rebase on it once it merges.
-- **The secrets commands.** `sopsy secrets decrypt` writes to stdout for direnv and other wrappers. `docs/guide-member.md` shows the direnv recipe users copy today.
+- **Key stores.** Enclave, YubiKey and keychain, with `key_policy.allowed` in `.sopsy.yml`. Version 2.4.0 removes the plaintext `file` store (#109) and adds 1Password (#108), which hands sops a command through `SOPS_AGE_KEY_CMD`. The agent has to work with all of them.
+- **The secrets commands.** `sopsy decrypt` and `sopsy dotenv decrypt` write to stdout for direnv and other wrappers; `sopsy run` and `sopsy dotenv run` start a command with the values. `docs/guide-member.md` shows the direnv recipe users copy today, and scenario 5 in `docs/team-scenarios.md` describes the prompts this plan removes.
+- **The sops key service**, read in the sops 3.13.3 source and not yet tried end to end:
+  - `keyservice.proto` has an `AgeKey` with a `recipient`, and `Decrypt` carries the wrapped data key as `ciphertext`. The server side unwraps it with age.
+  - `--keyservice` accepts `unix://` addresses. The local key service is asked first unless `--enable-local-keyservice=false` is passed.
+  - A wrapped data key is an ordinary armored age file. `age -d` with a matching identity returned the 32-byte data key.
 - **Config.** `.sopsy.yml` is committed, protected by the `.sopsy.sha` sidecar, and loaded through `Config::load` in `src/config.rs`. A new `agent:` section must survive older sopsy versions; today an older version that saves the file drops unknown fields.
 - **Tests.** Tests inject fake tools through `SOPSY_*_BIN` variables. Integration tests in `tests/` need `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false` on machines that sign commits.
 
 ## What research needs to settle
 
-1. **Where the agent intercepts, and three options to compare.** Recommend one.
-   - The sops keyservice protocol (`--keyservice`). Does its Decrypt RPC carry age stanzas, and can a keyservice serve age recipients?
-   - An age plugin shim (`age-plugin-sopsy`) that wraps the real plugin and consults the agent.
-   - sopsy unwrapping the data key itself and handing sops the plaintext data key. Does sops even accept one?
+1. **Whether the key service works end to end.** It is the chosen way in (see "What already exists"), and the prototype has to confirm it.
+   - Do `sops decrypt`, `edit`, `set`, `updatekeys` and `rotate` all go through it? Encryption needs no hardware, so should the agent serve `Encrypt` too, or should sops do that locally?
+   - Which sops versions work, and what is the oldest one sopsy can support here?
+   - What does sops do, and how long does it wait, when the socket is there but the agent does not answer? A command must never hang.
+   - Can a service started by launchd show the Touch ID and YubiKey PIN prompts? They need the user's graphical session, and creating an Enclave key is known to fail over SSH (`OSStatus -25308`).
+   - launchd and systemd start services with a minimal `PATH`. How does the agent find `age` and the plugins, and what happens when Homebrew upgrades or moves them?
 2. **What the cache key is.** Is the SHA-256 of the encrypted age stanza stable across worktrees and across `sops updatekeys`? Is it per-file or per-data-key? What happens when the file is re-keyed?
 3. **The session-key derivation the user proposed.** The proposal derives the key from the login, the time and a hash of `ps -ef`. Evaluate it against a CSPRNG session key.
    - Every one of those inputs is observable or guessable by any local process, so they add no secrecy.
@@ -146,7 +200,7 @@ So every worktree without a `.env` triggers a hardware prompt on every `cd`. Two
 4. **Whether anything survives a restart of the agent or the machine.** Memory-only is simplest and safest. If a persisted encrypted cache is wanted, decide what wraps it.
 5. **Threat model, written down.** Compare it with `ssh-agent`, `gpg-agent`, and 1Password's SSH agent.
    - Same-UID malware can talk to the agent. That is true of `ssh-agent` too. What, if anything, mitigates it: per-request confirmation, binding to a process tree, a code-signing check on macOS?
-   - What it means for a repository whose policy requires hardware keys (`key_policy.required`). Should such repositories be able to forbid the agent, or cap it at a TTL?
+   - What it means for a repository whose policy allows only hardware keys (`key_policy.allowed`). Should such repositories be able to forbid the agent, or cap it at a TTL?
 6. **Lock triggers.** Screen lock, sleep, YubiKey removal, logout. What can be detected on macOS and on Linux, and how?
 7. **The YubiKey as a password store.**
    - PIV slot, HMAC challenge-response (OTP slot 2), or FIDO2 hmac-secret? Which needs no extra tools beyond `ykman`?
@@ -161,7 +215,6 @@ So every worktree without a `.env` triggers a hardware prompt on every `cd`. Two
     - How "restart" and "shut down" from the status page map onto `launchctl kickstart` / `bootout` and `systemctl --user restart` / `stop`. Without that mapping the service manager just respawns the agent.
     - How the first command in a non-interactive context (direnv) avoids blocking on a login prompt when no session exists.
 11. **The lazy-loading design.**
-    - Command name and shape (`sopsy exec`, `sopsy run`).
     - Whether direnv can export a stub that resolves on first use.
     - What the recommended `.envrc` looks like with and without the agent.
 12. **The status page.**
@@ -169,10 +222,16 @@ So every worktree without a `.env` triggers a hardware prompt on every `cd`. Two
     - How SSH-key registration relates to the agent password from the main flow: a second factor, a replacement, or for the web page only.
     - Whether a single long-lived listener with per-grant credentials is simpler and still safe, compared with one listener per grant.
     - The HTTP server crate, and how the bootstrap page and assets get bundled into the binary.
+13. **The service's name.**
+    - Is `unlockd` free: no well-known service, Homebrew formula, crate or package uses it, and it does not look like a system service?
+    - How do the Homebrew formula, `cargo install` and the release archives install a second executable? Its path must not contain `sopsy` either, yet Homebrew keeps it under `Cellar/sopsy/`. Does `ps` or macOS's list of background items show that path, and does the service need its own formula or a copy in a neutral place?
+    - What does macOS show in *Login Items & Extensions* for a program without an Apple developer signature, and can the user tell what it is?
 
 ## How to tell it's working?
 
 - just warnings && just test
 - An integration test in `tests/` drives login, decrypt from two temporary worktrees, and lock, with a fake `age-plugin-yubikey` that counts its invocations; the count is 1 before lock and 2 after
+- The prototype decrypts one file twice with a real Enclave key, and the owner confirms a single Touch ID prompt
+- An integration test installs the service with a fake `launchctl` or `systemctl`, and finds no `sopsy` in the generated plist, unit, socket path or process name
 - An integration test connects to the socket as a different peer (or with a forged peer check) and is refused
 - An integration test asserts that no file under `$HOME` or the repository contains the data key or the session key after a full login → decrypt → lock cycle
