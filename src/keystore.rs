@@ -44,6 +44,7 @@ mod bech32;
 mod bound;
 mod change;
 mod contents;
+mod file_order;
 mod files;
 mod folder;
 mod health;
@@ -351,7 +352,8 @@ fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
 }
 
 /// Point `cmd` (a `sops` invocation) at the local identities, unless the user
-/// already supplied a literal key.
+/// already supplied a literal key. `opened` is the file `sops` is to decrypt, if
+/// it is to decrypt one.
 ///
 /// - `SOPS_AGE_KEY_FILE` is set to the [`keys_file`] (hardware handles, and
 ///   any secret key an older sopsy left there) when it exists. Since
@@ -360,6 +362,9 @@ fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
 /// - A [`keys_file`] that `sops` reads anyway, its default one, is not named to
 ///   it, and an inherited variable is removed: `sops` would offer every
 ///   identity in it twice.
+/// - For any other keys file, when an identity for `opened` is below one that is
+///   not, the identities go in `SOPS_AGE_KEY` instead, those for `opened`
+///   first ([`file_order`]). Only handles go there this way, never a secret.
 /// - A `SOPSY_KEYS_FILE` that does not exist is still handed to `sops`, unless a
 ///   key listed beside that path comes from a vault: then the inherited variable
 ///   is removed. `sops` alone would not fail over such a path, so
@@ -376,6 +381,11 @@ fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
 /// A user-supplied `SOPS_AGE_KEY` (e.g. a restored break-glass key) is never
 /// touched.
 pub fn configure_sops_env(cmd: &mut Command) {
+    configure_sops_env_opening(cmd, None);
+}
+
+/// [`configure_sops_env`] for a `sops` that is to decrypt `opened`.
+pub(crate) fn configure_sops_env_opening(cmd: &mut Command, opened: Option<&Path>) {
     if std::env::var_os(SOPS_AGE_KEY_ENV).is_some() {
         return;
     }
@@ -395,7 +405,7 @@ pub fn configure_sops_env(cmd: &mut Command) {
         Err(err) => crate::ui::stderr::warn(format!("your vault keys are not used: {err}")),
     }
     let path = keys_file();
-    let from_file = identities_of_damaged_file(&path);
+    let from_file = identities_for_variable(&path, opened);
     if !from_file.is_empty() {
         cmd.env_remove(SOPS_AGE_KEY_FILE_ENV);
         secrets.extend(from_file);
@@ -455,13 +465,48 @@ pub(crate) fn explain_failed_decryption() -> Option<String> {
     vaults::explain_failed_decryption()
 }
 
+/// The identities `sops` gets in `SOPS_AGE_KEY` in place of the keys file at
+/// `path`: those of a damaged file, or of one whose order would hide the key for
+/// `opened`. Empty when `sops` can have the file as it is.
+fn identities_for_variable(path: &Path, opened: Option<&Path>) -> Vec<String> {
+    let recipients = file_order::recipients_of_file(opened);
+    let mut identities = identities_of_damaged_file(path);
+    if !identities.is_empty() {
+        // `sops` cannot read the damaged file, so this order holds.
+        file_order::sort(&mut identities, &recipients);
+    } else if !sops_default::may_be_read_by_sops(path)
+        && let Ok(Some(contents)) = files::read(path)
+    {
+        identities = file_order::reordered(&contents, &recipients).unwrap_or_default();
+    }
+    identities
+        .iter()
+        .map(|identity| identity.text().to_string())
+        .collect()
+}
+
+/// What to move in the keys file when its order may be why `sops` could not open
+/// `opened`, and sopsy cannot change that order.
+pub(crate) fn explain_identity_order(opened: &Path) -> Option<String> {
+    if std::env::var_os(SOPS_AGE_KEY_ENV).is_some() {
+        return None;
+    }
+    let path = keys_file();
+    if !sops_default::may_be_read_by_sops(&path) || !identities_of_damaged_file(&path).is_empty() {
+        return None;
+    }
+    let contents = files::read(&path).ok().flatten()?;
+    let recipients = file_order::recipients_of_file(Some(opened));
+    file_order::advice(&path, &contents, &recipients)
+}
+
 /// The valid identities of the keys file at `path` when it also has a malformed
 /// line, which is reported once on stderr. Empty for a good file, and for one
 /// with nothing valid in it, which `sops` then reports itself.
 ///
 /// `sops` 3.11 and newer goes on when it cannot parse one of its key sources. An
 /// older one stops, if the damaged file is the one it always reads.
-fn identities_of_damaged_file(path: &Path) -> Vec<String> {
+fn identities_of_damaged_file(path: &Path) -> Vec<contents::Identity> {
     let Ok(Some(contents)) = files::read(path) else {
         return Vec::new();
     };
@@ -474,10 +519,9 @@ fn identities_of_damaged_file(path: &Path) -> Vec<String> {
     if malformed.is_empty() {
         return Vec::new();
     }
-    let usable: Vec<String> = identities
-        .iter()
-        .filter(|identity| identity.is_usable())
-        .map(|identity| identity.text().to_string())
+    let usable: Vec<contents::Identity> = identities
+        .into_iter()
+        .filter(contents::Identity::is_usable)
         .collect();
     static WARNING: Once = Once::new();
     WARNING.call_once(|| {

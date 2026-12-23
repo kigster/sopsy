@@ -36,6 +36,16 @@ The keys file (`keys.txt`) lists a member's own age identities. A Secure Enclave
 ## Reading a damaged file
 
 - **sopsy goes on with the valid identities.** It warns on stderr with the line numbers and passes the valid identities to `sops` in `SOPS_AGE_KEY`. It writes no temporary file, and does not change `keys.txt`.
-- **A good file costs one read** and no extra process. `sops` gets the file itself.
+- **A good file costs no extra process.** `sops` gets the file itself, except where the order of its identities would hide the right one (see below).
 - `sops` also reads its default keys file on every run. From 3.11 on, it carries on when that one is damaged. An older `sops` stops, and sopsy cannot prevent it.
 - A file encrypted with a passphrase is left to `sops`, which asks for the passphrase. sopsy adds nothing to it.
+
+## The order of identities
+
+`sops` offers the identities one after another, and the first one its plugin cannot load ends the attempt, so the right key below it is never tried. That happens to a Secure Enclave identity of another Mac, or from before the Enclave was reset.
+
+- **The identities for the file's recipients come first**, then those nothing says anything about, then those noted for other keys. Each group keeps its order, and none is left out.
+- **A match is proven by a YubiKey handle, or else noted in the comments** of the keys file.
+- **A keys file of your own is handed over in that order**, in `SOPS_AGE_KEY`, and only when its own order is worse. A damaged file is too. A file with a private key is never reordered: a secret would reach the editor of `sopsy edit`.
+- **`sops` always reads its default keys file**, and reads its sources in no fixed order, so sopsy cannot reorder that one. When `sops` finds no key, sopsy names the lines to move.
+- **sopsy does not name the default file to `sops`** in `SOPS_AGE_KEY_FILE`, which would offer every identity twice.

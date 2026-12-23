@@ -72,9 +72,13 @@ pub(crate) fn refuse_linked_config() -> Result<()> {
 /// file, after [`refuse_linked_config`] passed. Every sops run that reads
 /// `.sops.yaml` is built here.
 pub(crate) fn command() -> Result<Command> {
+    command_opening(None)
+}
+
+fn command_opening(file: Option<&Path>) -> Result<Command> {
     refuse_linked_config()?;
     let mut command = Command::new(sops_bin());
-    crate::keystore::configure_sops_env(&mut command);
+    crate::keystore::configure_sops_env_opening(&mut command, file);
     crate::hardware_guard::protect(&mut command);
     Ok(command)
 }
@@ -85,7 +89,7 @@ pub(crate) fn command() -> Result<Command> {
 /// once.
 pub(crate) fn decrypting_command(file: &Path) -> Result<Command> {
     crate::keystore::ensure_named_keys_open([file])?;
-    let command = command()?;
+    let command = command_opening(Some(file))?;
     yubikey_touch::announce(file);
     Ok(command)
 }
@@ -222,6 +226,30 @@ pub(crate) fn failure(code: Option<i32>, message: &str) -> Error {
     }
 }
 
+/// [`failure`] of a run that was to decrypt `file`, which also says when the
+/// order of the keys file may be why.
+pub(crate) fn failure_opening(file: &Path, code: Option<i32>, message: &str) -> Error {
+    let order = (code == Some(COULD_NOT_RETRIEVE_KEY))
+        .then(|| crate::keystore::explain_identity_order(file))
+        .flatten();
+    match order {
+        Some(order) => failure(code, &format!("{message}\n\n{order}")),
+        None => failure(code, message),
+    }
+}
+
+/// [`check_status`] for a run that was to decrypt `file`.
+fn check_opened(file: &Path, output: &std::process::Output) -> Result<()> {
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(failure_opening(
+        file,
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr).trim(),
+    ))
+}
+
 /// The `sops` binary sopsy runs (honoring [`SOPS_BIN_ENV`]), resolved on
 /// `PATH`; `None` when it is not installed.
 pub fn resolved_path() -> Option<std::path::PathBuf> {
@@ -266,7 +294,8 @@ pub fn edit(file: &Path, editor: Option<&str>, sops_args: &[String]) -> Result<(
     } else {
         ""
     };
-    Err(failure(
+    Err(failure_opening(
+        file,
         status.code(),
         &format!(
             "sops exited unsuccessfully while editing {}{advice}",
@@ -333,7 +362,7 @@ pub(crate) fn decrypt_checked_bytes(file: &Path, file_type: FileType) -> Result<
         .args(["--decrypt", "--input-type", ty, "--output-type", ty])
         .arg(file)
         .output()?;
-    check_status(&output)?;
+    check_opened(file, &output)?;
     Ok(output.stdout)
 }
 
@@ -407,7 +436,7 @@ pub(crate) fn decrypt_checked_as_json(file: &Path, file_type: FileType) -> Resul
         .args(["--output-type", "json"])
         .arg(file)
         .output()?;
-    check_status(&output)?;
+    check_opened(file, &output)?;
     utf8(output.stdout, file, "JSON")
 }
 
@@ -448,7 +477,7 @@ pub fn set_value(file: &Path, file_type: FileType, path: &str, json_value: &str)
             _ => {}
         }
     }
-    check_status(&child.wait_with_output()?)
+    check_opened(file, &child.wait_with_output()?)
 }
 
 /// Remove `path` from `file`, in place.
@@ -460,7 +489,7 @@ pub fn unset_value(file: &Path, file_type: FileType, path: &str) -> Result<()> {
         .arg(file)
         .arg(path)
         .output()?;
-    check_status(&output)
+    check_opened(file, &output)
 }
 
 /// Re-encrypt `file` in place under a brand-new data key, for the same
@@ -479,7 +508,7 @@ pub fn rotate_in_place(file: &Path, file_type: FileType) -> Result<()> {
         ])
         .arg(file)
         .output()?;
-    check_status(&output)
+    check_opened(file, &output)
 }
 
 #[cfg(test)]

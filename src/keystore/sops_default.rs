@@ -24,6 +24,12 @@ pub(super) fn is_surely_read_by_sops(path: &Path) -> bool {
     super::home_dir().is_some() && is_certain && path == platform
 }
 
+/// Whether `sops` may read `path` without being told to.
+pub(super) fn may_be_read_by_sops(path: &Path) -> bool {
+    let (platform, below_xdg) = defaults_of_sops();
+    path == platform || below_xdg.is_some_and(|below_xdg| path == below_xdg)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -37,12 +43,13 @@ mod tests {
             .set("HOME", dir.path())
             .remove("XDG_CONFIG_HOME");
         let platform = super::super::default_keys_file();
-        assert!(is_surely_read_by_sops(&platform));
-        assert!(!is_surely_read_by_sops(&dir.path().join("own.txt")));
+        assert!(is_surely_read_by_sops(&platform) && may_be_read_by_sops(&platform));
+        assert!(!may_be_read_by_sops(&dir.path().join("own.txt")));
 
         let elsewhere = dir.path().join("elsewhere");
         let _env = env.set("XDG_CONFIG_HOME", &elsewhere);
         let moved = elsewhere.join("sops/age/keys.txt");
+        assert!(may_be_read_by_sops(&moved));
         // Only an older `sops` on macOS still reads the other one.
         assert_eq!(is_surely_read_by_sops(&moved), !cfg!(target_os = "macos"));
         assert!(!is_surely_read_by_sops(&platform));

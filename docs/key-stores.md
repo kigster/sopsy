@@ -71,11 +71,18 @@ When `sopsy init` or `sopsy join` generates a Secure Enclave identity, the **ide
 | macOS          | `~/Library/Application Support/sops/age/keys.txt` |
 | Linux / others | `${XDG_CONFIG_HOME:-~/.config}/sops/age/keys.txt` |
 
-That handle is **not** secret key material - the private key never leaves the Secure Enclave, and the handle only works on *this* device, behind Touch ID - so keeping it on disk is safe. `sops` reads this file automatically (sopsy also points at it explicitly via `SOPS_AGE_KEY_FILE`), and that is what lets `sopsy edit` and `sopsy decrypt` unlock your secrets. Override the path with `SOPSY_KEYS_FILE` if you keep identities elsewhere.
+That handle is **not** secret key material - the private key never leaves the Secure Enclave, and the handle only works on *this* device, behind Touch ID - so keeping it on disk is safe. `sops` reads this file automatically (for another keys file sopsy points it there with `SOPS_AGE_KEY_FILE`), and that is what lets `sopsy edit` and `sopsy decrypt` unlock your secrets. Override the path with `SOPSY_KEYS_FILE` if you keep identities elsewhere.
 
 > [!NOTE]
 >
 > Lose this file and you lose the *reference* to your Enclave key. [Restore it from a backup](#backups-of-your-keys-file); without one, another member runs `sopsy recipient remove NAME`, then you run `sopsy join NAME` for a new key and a member approves it. The portable **break-glass** key is the repo-wide safety net.
+
+### A key that cannot be loaded
+
+An identity made on another Mac, or before the Secure Enclave was reset, cannot be loaded. `sops` stops at the first such identity, so a good key listed below it is not tried.
+
+- In a keys file of your own (`SOPSY_KEYS_FILE` or `SOPS_AGE_KEY_FILE`), sopsy hands `sops` the key for the file first.
+- In the default keys file it cannot, since `sops` reads that file by itself. sopsy then names the line to move up. Move that key, with the comments above it, or remove the keys that no longer work.
 
 ### A keys file of your own
 
