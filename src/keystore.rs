@@ -159,13 +159,7 @@ pub fn store_identity(label: &str, public_key: &str, identity: &str) -> Result<P
     let path = keys_file();
     prepare_directory_of(&path)?;
     let saved = change::change(&path, &Backups::of_user, &|contents| {
-        if contents::is_encrypted(contents) {
-            return Err(Error::Validation(format!(
-                "{} is encrypted with a passphrase, so sopsy cannot add a key to it: decrypt it \
-                 first, or set {KEYS_FILE_ENV} to another file",
-                path.display()
-            )));
-        }
+        refuse_encrypted(&path, contents)?;
         let is_stored = contents::identities(contents)
             .iter()
             .any(|stored| stored.entry.flaw.is_none() && stored.text() == identity.trim());
@@ -175,6 +169,31 @@ pub fn store_identity(label: &str, public_key: &str, identity: &str) -> Result<P
         warn_about_left_out_keys(&path, &saved);
     }
     Ok(path)
+}
+
+/// Fail when [`store_identity`] could not add to the [`keys_file`]: it is
+/// encrypted, too large or not a regular file, or sopsy cannot use its backups
+/// directory.
+///
+/// For use before a key is made, which would otherwise exist with nowhere to
+/// save its handle. Takes the steps of a change and stops before the change.
+pub fn ensure_can_store() -> Result<()> {
+    let path = keys_file();
+    change::change(&path, &Backups::of_user, &|contents| {
+        refuse_encrypted(&path, contents).map(|()| None)
+    })?;
+    Ok(())
+}
+
+fn refuse_encrypted(path: &Path, contents: &[u8]) -> Result<()> {
+    if !contents::is_encrypted(contents) {
+        return Ok(());
+    }
+    Err(Error::Validation(format!(
+        "{} is encrypted with a passphrase, so sopsy cannot add a key to it: decrypt it first, or \
+         set {KEYS_FILE_ENV} to another file",
+        path.display()
+    )))
 }
 
 /// The lines [`store_identity`] adds, once they are known to be good.
@@ -252,7 +271,8 @@ pub fn restore(plan: &RestorePlan) -> Result<Option<Saved>> {
 
 /// The recipients the [`keys_file`] names in comments above an identity that
 /// starts with `identity_prefix`: `# public key: age1…`, as sopsy writes it, or
-/// a plugin's own `# Recipient: age1…`. Empty without a readable file.
+/// a plugin's own `# Recipient: age1…`. What is noted above an entry that was
+/// put out of use is not about the next one. Empty without a readable file.
 pub fn recipients_of(identity_prefix: &str) -> Vec<String> {
     let contents = files::read(&keys_file()).ok().flatten().unwrap_or_default();
     recipients_in(&String::from_utf8_lossy(&contents), identity_prefix)
@@ -262,7 +282,9 @@ fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut named = Vec::new();
     for line in contents.lines().map(str::trim) {
-        if line.starts_with('#') {
+        if contents::is_disabled_entry(line) {
+            named.clear();
+        } else if line.starts_with('#') {
             named.extend(
                 line.split_whitespace()
                     .filter(|word| word.starts_with("age1"))
@@ -447,6 +469,25 @@ mod tests {
             ["age1tag1qmine", "age1tagpq1qtwo"]
         );
         assert!(recipients_in("", "AGE-PLUGIN-YUBIKEY-").is_empty());
+    }
+
+    /// `sopsy keys restore` turns a malformed line into such a comment.
+    #[test]
+    fn a_disabled_entry_keeps_its_recipient_to_itself() {
+        for disabled in [
+            "# malformed: AGE-PLUGIN-YUBIKEY-1BAD",
+            "# AGE-PLUGIN-YUBIKEY-1OFF",
+        ] {
+            let keys = format!(
+                "# public key: age1tag1qold\n{disabled}\n\
+                 # public key: age1yubikey1qmine\nAGE-PLUGIN-YUBIKEY-1A\n"
+            );
+            assert_eq!(
+                recipients_in(&keys, "AGE-PLUGIN-YUBIKEY-"),
+                ["age1yubikey1qmine"],
+                "{disabled}"
+            );
+        }
     }
 
     /// `keys_file` honors an explicit `SOPS_AGE_KEY_FILE`.
