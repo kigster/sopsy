@@ -188,11 +188,12 @@ pub fn store_identity(label: &str, public_key: &str, identity: &str) -> Result<P
 /// use its backups directory.
 ///
 /// For use before a key is made, which would otherwise exist with nowhere to
-/// save its handle. Takes the steps of a change, preparing the directory too,
-/// and stops before the change. [`check_label`] checks the name.
+/// save its handle. Takes the steps of a change and stops before the change.
+/// The directory is made usable but, unless it is new, no more private: only a
+/// save does that. [`check_label`] checks the name.
 pub fn ensure_can_store() -> Result<()> {
     let path = keys_file();
-    prepare_directory_of(&path)?;
+    make_directory_usable(&path)?;
     change::change(&path, &Backups::of_user, &|contents| {
         refuse_encrypted(&path, contents).map(|()| None)
     })?;
@@ -479,17 +480,49 @@ fn identities_of_damaged_file(path: &Path) -> Vec<String> {
 
 /// Make the directory of the keys file, or of a file beside it, ready to write.
 pub(crate) fn prepare_directory_of(path: &Path) -> Result<()> {
-    crate::real_home_guard::refuse_write(path)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|err| {
-            Error::Validation(format!(
-                "cannot create the folder {}: {err}",
-                parent.display()
-            ))
-        })?;
-        restrict(parent, 0o700);
+    if let Some(directory) = create_directory_of(path)? {
+        restrict(directory, 0o700);
     }
     Ok(())
+}
+
+/// Create the directory of `path` if it is missing, and give its owner access
+/// if they have none. Others keep the access they have: they may share it.
+fn make_directory_usable(path: &Path) -> Result<()> {
+    let is_new = path.parent().is_some_and(|parent| !parent.exists());
+    let Some(directory) = create_directory_of(path)? else {
+        return Ok(());
+    };
+    if is_new {
+        restrict(directory, 0o700);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        const OWNER_ACCESS: u32 = 0o700;
+        if let Ok(metadata) = std::fs::metadata(directory) {
+            let mode = metadata.permissions().mode();
+            if mode & OWNER_ACCESS != OWNER_ACCESS {
+                restrict(directory, mode | OWNER_ACCESS);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The directory of `path`, created with its parents if needed.
+fn create_directory_of(path: &Path) -> Result<Option<&Path>> {
+    crate::real_home_guard::refuse_write(path)?;
+    let Some(directory) = path.parent() else {
+        return Ok(None);
+    };
+    std::fs::create_dir_all(directory).map_err(|err| {
+        Error::Validation(format!(
+            "cannot create the folder {}: {err}",
+            directory.display()
+        ))
+    })?;
+    Ok(Some(directory))
 }
 
 /// Restrict `path` to `mode` on Unix; a no-op elsewhere.

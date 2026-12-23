@@ -79,6 +79,7 @@ impl Run {
             &plugin,
             format!(
                 "#!/bin/sh\necho \"$*\" >> '{}'\n\
+                 [ -f \"$HOME/plugin-fails\" ] && exit 1\n\
                  echo '# public key: age1se1qnew'\necho AGE-PLUGIN-SE-1VESKKEFS3385X7\n",
                 self.path("age-plugin-se.log").display()
             ),
@@ -113,6 +114,11 @@ impl Run {
     }
 }
 
+/// The folder's permissions.
+fn mode(path: &Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
 fn set_mode(path: &Path, mode: u32) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
@@ -138,8 +144,54 @@ fn a_locked_keys_folder_is_repaired() {
         std::fs::create_dir(&folder).unwrap();
         set_mode(&folder, 0o000);
         run.saves(&folder.join("keys.txt"));
-        let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o700);
+        assert_eq!(mode(&folder), 0o700);
+    });
+}
+
+/// `keys.txt` may be a link into a folder that a dotfiles tool manages.
+#[test]
+fn a_reused_key_that_is_already_listed_needs_no_write_access() {
+    // What the fake YubiKey says is in its slot, and its handle.
+    const LISTED: &str = "# public key: age1tagpq1qheld\nAGE-PLUGIN-YUBIKEY-1FAXYGMVPLQK\n";
+    for command in COMMANDS {
+        let run = Run {
+            machine: Machine::new(),
+            command,
+            store: "yubikey",
+        };
+        run.machine.yubikey_holds("age1tagpq1qheld");
+        let managed = run.path("dotfiles");
+        std::fs::create_dir(&managed).unwrap();
+        std::fs::write(managed.join("keys.txt"), LISTED).unwrap();
+        set_mode(&managed.join("keys.txt"), 0o444);
+        set_mode(&managed, 0o555);
+        let link = run.path("keys-link.txt");
+        symlink(managed.join("keys.txt"), &link).unwrap();
+        run.make_key("ada", &link).success();
+        assert_eq!(run.keys_made(), 0);
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), LISTED);
+        assert_eq!(mode(&managed), 0o555);
+        set_mode(&managed, 0o755);
+    }
+}
+
+/// `SOPSY_KEYS_FILE` may be in a folder that others use.
+#[test]
+fn a_run_that_saves_nothing_leaves_the_mode_of_the_keys_folder() {
+    for_every_key(|run| {
+        let folder = run.path("shared");
+        let keys_file = folder.join("keys.txt");
+        std::fs::create_dir(&folder).unwrap();
+        set_mode(&folder, 0o775);
+        std::fs::write(&keys_file, "-----BEGIN AGE ENCRYPTED FILE-----\n").unwrap();
+        run.refuses("ada", &keys_file, "encrypted with a passphrase");
+        assert_eq!(mode(&folder), 0o775);
+
+        std::fs::remove_file(&keys_file).unwrap();
+        std::fs::write(run.path("plugin-fails"), "").unwrap();
+        run.make_key("ada", &keys_file).failure();
+        assert_eq!(run.keys_made(), 1, "the plugin was asked, and failed");
+        assert_eq!(mode(&folder), 0o775);
     });
 }
 
@@ -163,7 +215,7 @@ fn a_name_that_cannot_be_saved_is_refused_before_a_key_is_made() {
     });
 }
 
-/// The keychain index would take the rest of the name for a public key.
+/// A software key follows the same rule, and is refused as early.
 #[test]
 fn a_keychain_key_is_not_made_for_a_name_with_a_line_break() {
     let machine = Machine::new();
