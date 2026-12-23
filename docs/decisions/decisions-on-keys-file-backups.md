@@ -32,7 +32,7 @@ The keys file (`keys.txt`) lists a member's own age identities. A Secure Enclave
 
 ## Reading a damaged file
 
-- **sopsy goes on with the valid identities.** It warns on stderr with the line numbers and passes the valid identities to `sops` in `SOPS_AGE_KEY`, as it does for keychain keys. It writes no temporary file, and does not change `keys.txt`.
+- **sopsy goes on with the valid identities.** It warns on stderr with the line numbers and passes the valid identities to `sops` in `SOPS_AGE_KEY`. It writes no temporary file, and does not change `keys.txt`.
 - **A good file costs one read** and no extra process. `sops` gets the file itself.
 - `sops` also reads its default keys file on every run. From 3.11 on, it carries on when that one is damaged. An older `sops` stops, and sopsy cannot prevent it.
 - A file encrypted with a passphrase is left to `sops`, which asks for the passphrase. sopsy adds nothing to it.

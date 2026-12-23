@@ -22,7 +22,7 @@ use self::inner_vault::InnerVault;
 use self::item::ItemLocation;
 use super::index::IndexEntry;
 use super::patience;
-use super::{Finding, NewKey, Placement, PlacementRequest, Retrieval, SecretVault};
+use super::{Finding, NewKey, Placement, PlacementRequest, SecretVault};
 use crate::error::{Error, Result};
 use crate::hardware::Availability;
 use crate::tool_version;
@@ -140,13 +140,9 @@ impl SecretVault for OnePassword {
         )))
     }
 
-    fn hands_sops_a_command(&self) -> bool {
-        true
-    }
-
-    fn retrieve(&self, entry: &IndexEntry) -> Result<Retrieval> {
+    fn print_command(&self, entry: &IndexEntry) -> Result<Command> {
         let location = ItemLocation::parse(entry.locator.as_deref().unwrap_or_default())?;
-        Ok(Retrieval::Command(read_command(&location)))
+        Ok(read_command(&location))
     }
 
     fn explain_failure(&self) -> Option<String> {

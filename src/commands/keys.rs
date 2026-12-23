@@ -227,7 +227,7 @@ fn place_in_vault(ui: &Ui, key: &StoreArgs, store: Store) -> Result<Placement> {
     let Store::Vault(vault) = store else {
         return Ok(Placement::default());
     };
-    if vault.hands_sops_a_command() {
+    if vault.needs_a_key_command() {
         crate::sops::ensure_available()?;
         crate::sops::require_version(
             KEY_COMMAND_SINCE,

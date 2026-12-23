@@ -15,14 +15,12 @@
 //! only to stop a vault that never answers.
 //!
 //! An older `sops` does not say which recipient it wants, and one before 3.11
-//! gives up on every identity when the command fails, so it gets no command.
-
-use std::sync::Once;
+//! gives up on every identity when the command fails, so it gets no command. Nor
+//! does it when the user has set one of their own.
 
 use crate::error::{Error, Result};
-use crate::hardware::vaults::{self, VaultKind};
+use crate::hardware::vaults;
 use crate::sops::{self, display_version};
-use crate::ui::stderr;
 
 /// Environment variable `sops` reads for a command that prints an identity.
 pub const KEY_COMMAND_ENV: &str = "SOPS_AGE_KEY_CMD";
@@ -41,50 +39,27 @@ pub(crate) fn is_users_own() -> bool {
     std::env::var_os(KEY_COMMAND_ENV).is_some()
 }
 
-/// The command to give `sops` for the keys in `vaults`, or `None` when it
-/// cannot use one. Says why on stderr, once.
-pub(crate) fn for_sops(vaults: &[VaultKind]) -> Option<String> {
-    static EXPLAINED: Once = Once::new();
-    if vaults.is_empty() {
-        return None;
-    }
-    let names: Vec<&str> = vaults.iter().map(|vault| vault.display_name()).collect();
-    let names = names.join(", ");
+/// The command to give `sops` for the user's vault keys, or why it cannot use
+/// one.
+pub(crate) fn for_sops() -> std::result::Result<String, String> {
     if is_users_own() {
-        EXPLAINED.call_once(|| {
-            stderr::warn(format!(
-                "{KEY_COMMAND_ENV} is set, so sops gets its key from that command and not from \
-                 {names}; unset it to use your key in {names}"
-            ));
-        });
-        return None;
+        return Err(format!(
+            "{KEY_COMMAND_ENV} is set, so sops gets its key from that command; unset it"
+        ));
     }
     if let Ok(found) = sops::version()
         && found < KEY_COMMAND_SINCE
     {
-        EXPLAINED.call_once(|| {
-            stderr::warn(format!(
-                "your key in {names} is not used: it needs sops {} or newer, and sops {} is \
-                 installed ({})",
-                display_version(KEY_COMMAND_SINCE),
-                display_version(found),
-                sops::UPGRADE_HINT
-            ));
-        });
-        return None;
+        return Err(format!(
+            "it needs sops {} or newer, and sops {} is installed ({})",
+            display_version(KEY_COMMAND_SINCE),
+            display_version(found),
+            sops::UPGRADE_HINT
+        ));
     }
-    match std::env::current_exe() {
-        Ok(sopsy) => Some(format!("{} {SUBCOMMAND}", quote(&sopsy.to_string_lossy()))),
-        Err(err) => {
-            EXPLAINED.call_once(|| {
-                stderr::warn(format!(
-                    "your key in {names} is not used: sopsy cannot tell where it is installed \
-                     ({err})"
-                ));
-            });
-            None
-        }
-    }
+    let sopsy = std::env::current_exe()
+        .map_err(|err| format!("sopsy cannot tell where it is installed ({err})"))?;
+    Ok(format!("{} {SUBCOMMAND}", quote(&sopsy.to_string_lossy())))
 }
 
 /// `word` as one word of a command line that `sops` splits as a shell would.
@@ -112,11 +87,6 @@ mod tests {
     fn a_path_with_spaces_and_quotes_stays_one_word() {
         assert_eq!(quote("/opt/my bin/sopsy"), "'/opt/my bin/sopsy'");
         assert_eq!(quote("/o'brien/sopsy"), r"'/o'\''brien/sopsy'");
-    }
-
-    #[test]
-    fn no_vault_needs_no_command() {
-        assert_eq!(for_sops(&[]), None);
     }
 
     #[test]

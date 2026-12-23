@@ -32,12 +32,13 @@ fn every_vault_says_what_it_is_and_who_can_read_a_key() {
     assert_eq!(VaultKind::OnePassword.remedy(), None);
 }
 
-/// Only a vault that works by command needs anything from `sops`, or has
+/// Only a vault that sopsy cannot read itself needs a recent `sops`, or has
 /// anything to explain when `sops` finds no key.
 #[test]
-fn the_keyring_reads_its_keys_itself() {
+fn the_keyring_also_works_without_a_command() {
     let keychain = VaultKind::Keychain.adapter();
-    assert!(!keychain.hands_sops_a_command());
+    assert!(!VaultKind::Keychain.needs_a_key_command());
+    assert!(VaultKind::OnePassword.needs_a_key_command());
     assert_eq!(keychain.explain_failure(), None);
     assert!(keychain.diagnose().is_empty());
     let anywhere = VaultKind::Keychain

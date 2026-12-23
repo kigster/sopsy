@@ -21,7 +21,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use super::index::IndexEntry;
-use super::{NewKey, Placement, Retrieval, SecretVault};
+use super::{NewKey, Placement, SecretVault};
 use crate::error::{Error, Result};
 use crate::hardware::Availability;
 use crate::time_limit;
@@ -71,11 +71,19 @@ impl SecretVault for Keychain {
         store(key.public_key, key.secret).map(|()| None)
     }
 
-    fn retrieve(&self, entry: &IndexEntry) -> Result<Retrieval> {
-        Ok(match read(&entry.public_key)? {
-            Some(secret) => Retrieval::Secret(secret),
-            None => Retrieval::Absent,
-        })
+    fn print_command(&self, entry: &IndexEntry) -> Result<Command> {
+        check_token(&entry.public_key)?;
+        let mut command = Command::new(bin());
+        command.args(read_args(MACOS, &entry.public_key));
+        Ok(command)
+    }
+
+    fn can_be_read_by_sopsy(&self) -> bool {
+        true
+    }
+
+    fn read(&self, entry: &IndexEntry) -> Result<Option<String>> {
+        read(&entry.public_key)
     }
 }
 

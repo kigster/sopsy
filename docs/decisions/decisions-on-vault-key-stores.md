@@ -41,7 +41,8 @@ In this order, before a key is made, and in `doctor`. The first failure is the o
 - **Decrypting:** `sops` gets `SOPS_AGE_KEY_CMD='<sopsy>' vault-key`. The hidden `vault-key` prints nothing unless `SOPS_AGE_RECIPIENT` is the user's key, and otherwise starts `op read` with its own stdout, which is the pipe to `sops`. The secret never enters sopsy.
 - That variable exists since sops 3.12.0. An older sops gets no command, and sopsy says why. Before 3.11 a failing command would also hide the user's hardware keys.
 - A `SOPS_AGE_KEY_CMD` the user has set wins, with a notice. A `SOPS_AGE_KEY` turns every other source off.
-- The keyring keeps its own path: sopsy reads the secret and passes it in `SOPS_AGE_KEY`.
+- This holds for every vault. `sops` starts the editor of `sopsy edit` with its own environment, so a secret in `SOPS_AGE_KEY` would reach the editor and everything it starts.
+- Keychain keys also work when `sops` cannot run that command, because it is too old or the user has set their own. Then sopsy reads the secret and passes it in `SOPS_AGE_KEY`.
 - Items are found by ID, so names never clash. A named account (`OP_ACCOUNT`) is recorded with the key.
 
 ## Time limits

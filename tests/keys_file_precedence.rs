@@ -130,8 +130,9 @@ fn a_user_sops_age_key_leaves_the_inherited_key_file_alone() {
 }
 
 /// A keyring-only setup: `SOPSY_KEYS_FILE` does not exist, but its keychain
-/// index names a key the (fake) OS keyring holds. sops gets that key through
-/// `SOPS_AGE_KEY`, and the inherited `SOPS_AGE_KEY_FILE` is removed.
+/// index names a key the (fake) OS keyring holds. sops gets a command for that
+/// key or, when it cannot run ours, the key itself in `SOPS_AGE_KEY`. Either way
+/// the inherited `SOPS_AGE_KEY_FILE` is removed.
 #[cfg(unix)]
 #[test]
 fn a_keyring_only_setup_drops_the_inherited_key_file() {
@@ -148,9 +149,18 @@ fn a_keyring_only_setup_drops_the_inherited_key_file() {
         "#!/bin/sh\ncase \"$1\" in find-generic-password|lookup) echo dummy;; esac\n",
     );
 
-    let mut cmd = decrypt(dir.path());
-    cmd.env("SOPSY_KEYS_FILE", dir.path().join("missing.txt"))
-        .env("SOPS_AGE_KEY_FILE", &inherited)
-        .env("SOPSY_KEYCHAIN_BIN", &keyring);
-    assert_eq!(child_env(&mut cmd), "KEYFILE=<unset>\nAGEKEY=dummy");
+    for (users_command, key) in [(None, "<unset>"), (Some("true"), "dummy")] {
+        let mut cmd = decrypt(dir.path());
+        cmd.env("SOPSY_KEYS_FILE", dir.path().join("missing.txt"))
+            .env("SOPS_AGE_KEY_FILE", &inherited)
+            .env("SOPSY_KEYCHAIN_BIN", &keyring)
+            .env_remove("SOPS_AGE_KEY_CMD");
+        if let Some(command) = users_command {
+            cmd.env("SOPS_AGE_KEY_CMD", command);
+        }
+        assert_eq!(
+            child_env(&mut cmd),
+            format!("KEYFILE=<unset>\nAGEKEY={key}")
+        );
+    }
 }
