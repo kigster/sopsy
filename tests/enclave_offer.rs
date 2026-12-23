@@ -39,8 +39,9 @@ fn homebrew_has_the_plugin() -> bool {
 }
 
 /// A Mac with neither the plugin nor a YubiKey, whose repository has the
-/// member "me", or is new when `command` is `init`. `brew install age-plugin-se` installs a fake that makes
-/// [`NEW_KEY`], unless `brew.broken` exists.
+/// member "me", or is new when `command` is `init`. `brew install
+/// age-plugin-se` installs a fake that makes [`NEW_KEY`], unless `brew.broken`
+/// exists.
 fn mac_without_the_plugin(command: &[&str]) -> Machine {
     let machine = Machine::new();
     machine.remove("age-plugin-se");
@@ -124,6 +125,9 @@ fn a_yes_installs_the_plugin_and_uses_the_enclave() {
             .expect("installed: age-plugin-se")
             .expect("Created a Secure Enclave-backed identity")
             .expect("Stored your identity in");
+        if command == ["recipient", "keygen"] {
+            terminal.expect(NEW_IDENTITY);
+        }
         assert!(!terminal.output.contains(MENU), "{}", terminal.output);
         drop(terminal);
         assert!(machine.log("brew").contains("install age-plugin-se"));
