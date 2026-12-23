@@ -79,6 +79,8 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 > - **`sopsy deps --dry-run` fails where the real run would,** for example when a tool is missing and there is no Homebrew to install it with. It used to exit 0.
 > - **Ctrl-C or Esc at an upgrade prompt now ends the command** with a non-zero exit. Until 2.3.0 it counted as a no. Answer no to carry on with the older tool.
 > - **`sopsy deps` and `init` may install `age-plugin-yubikey` with Cargo,** when Cargo's `bin` comes before Homebrew's on `PATH`, so the new copy is the one that runs. It compiles from source and can take minutes.
+> - **`.sopsy.yml` must be a file sopsy can keep whole.** A setting given twice in one section, or a whole number beyond 64 bits, is now an error even where sopsy does not know the setting. Before, sopsy dropped such settings when it saved the file. `recipient list`, `join` and `check` stop until the file is corrected; `decrypt` and `run` still work.
+> - **`sopsy init` stops at a `.sopsy.yml` it cannot read** instead of replacing it without a word. Correct the file, or pass `--overwrite` to replace it and lose what is in it.
 >
 > **Breaking changes between 2.2.0 → 2.3.0**
 >

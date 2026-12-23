@@ -24,11 +24,16 @@ future: !v2 [1, ~, 2.5]
 ";
 
 fn init(sandbox: &Sandbox, options: &[&str]) -> String {
+    init_as(sandbox, "ada", options)
+}
+
+/// Run `init` as the person `username`, under the name `ada`.
+fn init_as(sandbox: &Sandbox, username: &str, options: &[&str]) -> String {
     let output = sandbox
         .sopsy()
         .args(["init", "--store", "keychain", "--allow-stores", "keychain"])
         .args(["--no-emergency-keys", "--skip-deps"])
-        .args(["--recipient-name", "ada", "--username", "ada"])
+        .args(["--recipient-name", "ada", "--username", username])
         .args(options)
         .output()
         .unwrap();
@@ -146,6 +151,81 @@ fn init_run_again_keeps_settings_edited_by_hand() {
     std::fs::write(sandbox.path().join(".sopsy.sha"), "stale\n").unwrap();
     init(&sandbox, &[]);
     assert_keeps_everything(&sandbox, "init");
+}
+
+/// A name is not enough: someone else may run `init` under the same one.
+#[test]
+fn a_members_settings_do_not_pass_to_another_person() {
+    let sandbox = newer_repository();
+    let printed = init_as(&sandbox, "bob", &[]);
+    let found = settings(&sandbox);
+    assert_eq!(found["recipients"][0]["username"], "bob");
+    assert_eq!(found["recipients"][0].get("laptop"), None);
+    assert_eq!(found["agent"]["allow_caching"], false);
+    assert!(
+        printed.contains("with the members they belong to: recipients.ada.laptop."),
+        "{printed}"
+    );
+    assert!(!printed.contains("blue"), "{printed}");
+}
+
+#[test]
+fn init_refuses_a_file_it_cannot_read() {
+    for (addition, problem) in [
+        ("zebra: 1\nzebra: 2\n", "duplicate entry"),
+        ("huge: 340282366920938463463374607431768211455\n", "u128"),
+        ("  store: tpm\n", "unknown key store `tpm`"),
+        ("  state: suspended\n", "unknown variant `suspended`"),
+    ] {
+        let sandbox = newer_repository();
+        let raw = sandbox.read(".sopsy.yml");
+        // The indented ones belong to the first member, in place of its own.
+        let edited = match addition.trim().split_once(": ") {
+            Some((name, _)) if addition.starts_with(' ') => {
+                let member = raw.replacen("  store: keychain\n", "", 1);
+                assert!(!member.contains(&format!("  {name}:")), "{member}");
+                member.replacen(
+                    "  username: ada\n",
+                    &format!("  username: ada\n{addition}"),
+                    1,
+                )
+            }
+            _ => raw + addition,
+        };
+        std::fs::write(sandbox.path().join(".sopsy.yml"), edited).unwrap();
+        let before = files(&sandbox);
+        sandbox
+            .sopsy()
+            .args(["init", "--store", "keychain", "--allow-stores", "keychain"])
+            .args(["--no-emergency-keys", "--skip-deps"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(problem))
+            .stderr(predicate::str::contains("Nothing was changed"))
+            .stderr(predicate::str::contains("sopsy init --overwrite"));
+        assert!(files(&sandbox) == before, "a refused init changed a file");
+
+        let printed = init(&sandbox, &["--overwrite"]);
+        assert!(printed.contains("Everything in .sopsy.yml is replaced"));
+        assert_eq!(settings(&sandbox).get("agent"), None);
+    }
+}
+
+/// Every file of the sandbox, `.git` and the fake keyring's keys included.
+fn files(sandbox: &Sandbox) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut directories = vec![sandbox.path().to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                directories.push(path);
+            } else {
+                files.insert(path.clone(), std::fs::read(path).unwrap());
+            }
+        }
+    }
+    files
 }
 
 #[test]
