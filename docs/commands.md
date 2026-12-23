@@ -730,7 +730,7 @@ eval "$(sopsy completion zsh)"
 | `SOPSY_USB_LIST_BIN`               | Override the USB device listing used to count plugged-in YubiKeys (for testing).                                                      |
 | `SOPSY_KEYCHAIN_BIN`               | Override the Keychain / Secret Service tool (`security` / `secret-tool`) used by the keychain store (for testing).                    |
 | `SOPSY_OP_BIN`                     | Override the 1Password CLI (`op`) (for testing).                    |
-| `SOPSY_VAULT_TIMEOUT`              | How many seconds sopsy waits for you to answer a 1Password prompt (default: `120`). |
+| `SOPSY_VAULT_TIMEOUT`              | How many seconds sopsy waits for you to answer a prompt of 1Password or your keychain: a whole number above 0 (default: `120`). sopsy warns about anything else and uses the default. |
 | `SOPSY_PROCESS_LIST_BIN`           | Override the command that lists your running programs, one per line, where sopsy looks for the 1Password app (for testing). |
 | `SOPSY_AGE_KEYGEN_BIN`             | Override the `age-keygen` binary path (used by break-glass; for testing).                                                             |
 | `SOPSY_BREW_BIN`                   | Override the `brew` binary that `sopsy deps`, `init` and the tool checks run (for testing). |

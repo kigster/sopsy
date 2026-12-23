@@ -2,6 +2,7 @@
 
 use std::io::{ErrorKind, Write};
 use std::process::{Command, ExitStatus, Output};
+use std::sync::Once;
 use std::time::Duration;
 
 use crate::error::Result;
@@ -30,15 +31,39 @@ pub(super) enum Patience {
     Person(&'static str),
 }
 
+/// The time the user set, or the default. Warns once about a value that is not
+/// a number of seconds.
+fn persons_limit() -> Duration {
+    static WARNING: Once = Once::new();
+    let Some(value) = std::env::var_os(TIMEOUT_ENV) else {
+        return PERSON_LIMIT;
+    };
+    if let Some(seconds) = value.to_str().and_then(|value| value.parse().ok())
+        && seconds > 0
+    {
+        return Duration::from_secs(seconds);
+    }
+    WARNING.call_once(|| {
+        stderr::warn(format!(
+            "{TIMEOUT_ENV} is {value:?}, which is not a whole number of seconds above 0; sopsy \
+             waits {} seconds",
+            PERSON_LIMIT.as_secs()
+        ));
+    });
+    PERSON_LIMIT
+}
+
+/// Warn about a [`TIMEOUT_ENV`] that is no use. For the sopsy that starts `sops`:
+/// the one `sops` starts to get a key cannot, as `sops` drops its stderr.
+pub(crate) fn check_time_limit() {
+    persons_limit();
+}
+
 impl Patience {
     pub(super) fn limit(self) -> Duration {
         match self {
             Self::Program => PROGRAM_LIMIT,
-            Self::Person(_) => std::env::var(TIMEOUT_ENV)
-                .ok()
-                .and_then(|seconds| seconds.parse().ok())
-                .filter(|seconds| *seconds > 0)
-                .map_or(PERSON_LIMIT, Duration::from_secs),
+            Self::Person(_) => persons_limit(),
         }
     }
 
@@ -109,7 +134,14 @@ mod tests {
             )
         };
         assert_eq!(limits(Some("7")), (PROGRAM_LIMIT, Duration::from_secs(7)));
-        for unusable in [None, Some("0"), Some("soon")] {
+        for unusable in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("-1"),
+            Some("1.5"),
+            Some("7s"),
+        ] {
             assert_eq!(limits(unusable), (PROGRAM_LIMIT, PERSON_LIMIT));
         }
     }

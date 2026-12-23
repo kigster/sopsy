@@ -533,6 +533,27 @@ fn decrypting_ends_when_1password_does_not_answer() {
         .stderr(predicate::str::contains("unlock the app"));
 }
 
+/// `sops` drops what its key command prints, so the sopsy the user started warns.
+#[test]
+fn an_unusable_time_limit_is_told_once() {
+    let machine = Machine::with_key();
+    let output = machine
+        .decrypt()
+        .env("SOPSY_VAULT_TIMEOUT", "7s")
+        .assert()
+        .success()
+        .stdout(plaintext())
+        .get_output()
+        .clone();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(
+        stderr.matches("SOPSY_VAULT_TIMEOUT is \"7s\"").count(),
+        1,
+        "{stderr}"
+    );
+    assert!(stderr.contains("waits 120 seconds"), "{stderr}");
+}
+
 /// The list of vault keys is checked first, or the item would be left in
 /// 1Password for nothing.
 #[test]
