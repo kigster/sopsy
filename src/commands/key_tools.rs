@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::age::KeyType;
 use crate::commands::keys::NextStep;
 use crate::error::{Error, Result};
-use crate::hardware::{enclave_pq, tag, yubikey};
+use crate::hardware::{enclave, enclave_pq, tag, yubikey};
 use crate::sops;
 use crate::tools::{
     self, AGE_POST_QUANTUM, AGE_TAG_HELPERS, ENCLAVE_TAG, Outcome, Requirement, Status, YUBIKEY_TAG,
@@ -145,6 +145,7 @@ pub(crate) fn enclave_key_type(
 /// Refuse a classic tag key that the installed plugin could not decrypt with:
 /// `recipient rotate` would replace a working key with it.
 fn require_plugin_for_classic_tag_key(ui: &Ui) -> Result<()> {
+    enclave::ask_again_for_key()?;
     match tools::ensure(ui, &ENCLAVE_TAG)? {
         Outcome::Unmet(problem) | Outcome::Unknown(problem) => Err(Error::Validation(format!(
             "{problem}. No key was made, since that plugin may not decrypt with an `age1tag1…` \
@@ -161,6 +162,7 @@ fn enclave_plugin_problem(ui: &Ui, helper: Option<&Requirement>) -> Result<Optio
     if let Some(reason) = enclave_pq::unsupported_here() {
         return Ok(Some(reason));
     }
+    enclave::ask_again_for_key()?;
     let upgradable = matches!(ENCLAVE_TAG.status(), Status::Met | Status::Outdated(_));
     let helper = helper.filter(|_| upgradable);
     for requirement in helper.into_iter().chain([&ENCLAVE_TAG]) {

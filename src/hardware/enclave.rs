@@ -69,6 +69,17 @@ pub fn version() -> Result<crate::tools::Version> {
     crate::tool_version::version_of(PLUGIN_BIN, &plugin_bin())
 }
 
+/// Before a key whose type depends on the plugin's version is made: ask a plugin
+/// that did not answer once more. Still no answer is an error.
+pub(crate) fn ask_again_for_key() -> Result<()> {
+    crate::tool_version::ask_again_for_key(
+        PLUGIN_BIN,
+        &plugin_bin(),
+        "try again, or pass --no-pq for a classic key",
+    )
+    .map(drop)
+}
+
 /// How to install the plugin on `platform`.
 fn install_hint(platform: &Platform) -> String {
     if homebrew_has_plugin(platform) {
