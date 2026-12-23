@@ -500,6 +500,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn drive_redraws_and_returns_the_confirmed_selection() {
         let list = Checklist::new(vec!["a".into(), "b".into()], &[0], Vec::new());
         let (picked, out) = drive_keys(list, &[Key::Down, Key::Toggle, Key::Submit]);
@@ -515,11 +516,9 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn drive_cancels_and_honors_the_pointer_override() {
-        // SAFETY: serialized.
-        unsafe { std::env::set_var(POINTER_ENV, ">") };
+        let _env = crate::test_support::EnvGuard::new().set(POINTER_ENV, ">");
         let list = Checklist::single(vec!["a".into()]);
         let (picked, out) = drive_keys(list, &[Key::Other, Key::Cancel]);
-        unsafe { std::env::remove_var(POINTER_ENV) };
         assert!(picked.is_none());
         assert!(out.contains("> "), "{out}");
         assert!(out.contains("Pick <canceled>"));
