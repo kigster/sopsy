@@ -69,6 +69,9 @@ impl Offered {
             is_order_changed: is_set(DECRYPTION_ORDER_ENV),
             ..Self::default()
         };
+        if let Some(keys) = std::env::var_os(SOPS_AGE_KEY_ENV) {
+            offered.add_file(one_key_per_line(&keys.to_string_lossy()).as_bytes());
+        }
         for path in keys_files_of_sops() {
             match files::read(&path) {
                 Ok(contents) => offered.add_file(&contents.unwrap_or_default()),
@@ -98,7 +101,7 @@ impl Offered {
                 self.on_yubikey.push(OnYubikey {
                     handle: one.text().to_string(),
                     noted: noted.collect(),
-                    policies: Policies::from_comments(&one.comments),
+                    policies: Policies::from_comments(one.own_comments()),
                 });
             } else {
                 self.may_be_more |= one.public_keys.is_empty();
@@ -126,7 +129,10 @@ impl Offered {
         for recipient in group {
             let proven =
                 |key: &&OnYubikey| public_key::yubikey_handle_is_for(&key.handle, recipient);
-            if let Some(key) = self.on_yubikey.iter().find(proven) {
+            // One key may be listed twice, and only one of them with policies.
+            let mut listed = self.on_yubikey.iter().filter(proven);
+            let has_policies = |key: &&OnYubikey| key.policies.touch.is_some();
+            if let Some(key) = listed.clone().find(has_policies).or_else(|| listed.next()) {
                 return Some(YubikeyUse {
                     policies: key.policies,
                     is_certain,
@@ -152,6 +158,18 @@ impl Offered {
         }
         None
     }
+}
+
+/// The value of `SOPS_AGE_KEY`, where a line may hold several keys, as a keys file.
+fn one_key_per_line(keys: &str) -> String {
+    let split = |line: &str| {
+        if line.starts_with('#') {
+            line.to_string()
+        } else {
+            line.split_whitespace().collect::<Vec<_>>().join("\n")
+        }
+    };
+    keys.lines().map(split).collect::<Vec<_>>().join("\n")
 }
 
 /// The keys files `sops` reads when sopsy starts it: the one it is pointed at,
@@ -244,6 +262,34 @@ mod tests {
     }
 
     #[test]
+    fn a_note_left_by_a_deleted_key_is_not_about_the_next() {
+        let [handle, ..] = yubikey_handles(7);
+        let mine = named("age1tag", &point(7));
+        let left = "# sopsy: old\n# PIN policy: once\n# Touch policy: never\n";
+        let own = "# PIN policy: once\n# Touch policy: cached\n";
+        for (notes, touch) in [("", None), (own, Some(TouchPolicy::Cached))] {
+            let keys = offered(&format!("{left}# sopsy: me\n{notes}{handle}\n"));
+            let used = keys.yubikey_for(&encrypted_for(&[&mine])).unwrap();
+            assert_eq!(used.policies.touch, touch, "{notes:?}");
+        }
+    }
+
+    #[test]
+    fn a_key_listed_twice_has_the_policies_of_either() {
+        let [short, _, full, _] = yubikey_handles(7);
+        let mine = named("age1tag", &point(7));
+        let noted = format!("# Touch policy: cached\n{full}\n");
+        for contents in [format!("{short}\n{noted}"), format!("{noted}{short}\n")] {
+            let used = offered(&contents).yubikey_for(&encrypted_for(&[&mine]));
+            assert_eq!(
+                used.unwrap().policies.touch,
+                Some(TouchPolicy::Cached),
+                "{contents}"
+            );
+        }
+    }
+
+    #[test]
     fn every_key_group_is_opened() {
         let [first, _, _, _] = yubikey_handles(7);
         let [second, _, _, _] = yubikey_handles(8);
@@ -307,7 +353,15 @@ mod tests {
         // sopsy then hands over neither its keys file nor its vaults.
         let env = env.set(SOPS_AGE_KEY_ENV, "a key of the user's");
         assert_eq!(yubikey_used_for(&file), None);
-        let _env = env.set(SOPS_AGE_KEY_FILE_ENV, &keys);
+        // A handle in the variable is used, also beside another on its line.
+        let other = sample_handle("SE", 1);
+        let env = env.set(SOPS_AGE_KEY_ENV, format!("# mine\n{other} {handle}"));
+        let used = yubikey_used_for(&file).unwrap();
+        assert_eq!((used.policies, used.is_certain), Default::default());
+
+        let _env = env
+            .set(SOPS_AGE_KEY_ENV, "a key of the user's")
+            .set(SOPS_AGE_KEY_FILE_ENV, &keys);
         assert_eq!(yubikey_used_for(&file), certain(false));
     }
 }

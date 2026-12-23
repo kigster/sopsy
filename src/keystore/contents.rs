@@ -42,6 +42,16 @@ impl Identity {
         self.text.trim()
     }
 
+    /// The comments since the last `# sopsy: name` line, which starts an entry:
+    /// one above it may be left from an entry that was deleted.
+    pub(super) fn own_comments(&self) -> &[String] {
+        let start = self
+            .comments
+            .iter()
+            .rposition(|comment| comment.starts_with(LABEL_PREFIX));
+        &self.comments[start.unwrap_or(0)..]
+    }
+
     /// Whether the identity itself is good, spaces around it or not.
     pub(super) fn is_usable(&self) -> bool {
         matches!(self.entry.flaw, None | Some(Flaw::SurroundedBySpaces))
