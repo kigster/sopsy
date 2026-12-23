@@ -169,8 +169,16 @@ fn ended(child: &mut Child, wait: &Wait) -> io::Result<ExitStatus> {
 mod tests {
     use super::*;
 
+    /// A shell in a directory that always exists. Started in a working directory
+    /// that another test is deleting, it writes a complaint to stderr.
+    fn shell(script: &str) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]).current_dir("/");
+        command
+    }
+
     fn run(script: &str, limit: Duration) -> io::Result<Output> {
-        output(Command::new("/bin/sh").args(["-c", script]), limit)
+        output(&mut shell(script), limit)
     }
 
     #[test]
@@ -210,9 +218,12 @@ mod tests {
     fn input_is_passed_on_or_ignored() {
         let long = "x".repeat(200_000);
         for (script, printed) in [("wc -c | tr -d ' '", "200000\n"), ("echo done", "done\n")] {
-            let mut command = Command::new("/bin/sh");
-            command.args(["-c", script]);
-            let result = answer(&mut command, Some(&long), Duration::from_secs(30), None);
+            let result = answer(
+                &mut shell(script),
+                Some(&long),
+                Duration::from_secs(30),
+                None,
+            );
             assert_eq!(String::from_utf8(result.unwrap().stdout).unwrap(), printed);
         }
     }
@@ -222,11 +233,10 @@ mod tests {
         for (script, limit, explained) in [("exec sleep 60", 300, 1), ("exit 0", 30_000, 0)] {
             let count = Cell::new(0);
             let tell = || count.set(count.get() + 1);
-            let mut command = Command::new("/bin/sh");
             let after = Duration::from_millis(if explained == 1 { 20 } else { 20_000 });
             let slow = Slow { after, tell: &tell };
             let limit = Duration::from_millis(limit);
-            let result = status(command.args(["-c", script]), limit, Some(slow));
+            let result = status(&mut shell(script), limit, Some(slow));
             assert_eq!(result.is_err(), explained == 1);
             assert_eq!(count.get(), explained, "{script}");
         }
