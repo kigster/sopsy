@@ -430,7 +430,7 @@ Since age 1.4.0, `age-keygen` makes **post-quantum hybrid** keys (ML-KEM-768 + X
 
 sopsy checks the installed sops before every command except `doctor` and `deps`, which report it, and `completion` (one `sops --version`, about 10 ms, no network):
 
-- **Homebrew or Cargo installed sops:** sopsy offers to upgrade it the same way (see [Outdated tools](#outdated-tools)). It asks at a terminal, and upgrades without asking only under `-y`/`--yes` (or `SOPSY_ASSUME_YES=1`). Without a terminal and without `-y` (a pipe, direnv, a git hook) it never upgrades. The upgrade's output goes to stderr, so the output of `sopsy decrypt` stays clean for whatever reads it.
+- **Homebrew installed sops:** sopsy offers to upgrade it with `brew upgrade` (see [Outdated tools](#outdated-tools)). It asks at a terminal, and upgrades without asking only under `-y`/`--yes` (or `SOPSY_ASSUME_YES=1`). Without a terminal and without `-y` (a pipe, direnv, a git hook) it never upgrades. The upgrade's output goes to stderr, so the output of `sopsy decrypt` stays clean for whatever reads it.
 - **sops came from elsewhere, you decline, or there is no terminal and no `-y`:** sopsy warns on stderr and carries on. New `keychain`, break-glass and CI keys are then **classic X25519** (`age-keygen -pq=false`), which every sops reads. If the repository's `.sops.yaml` already lists a post-quantum recipient, the warning says what will fail.
 
 Every command that generates a `keychain`, break-glass or CI key takes `--pq` / `--no-pq` ([Secure Enclave](#which-secure-enclave-key-types-sopsy-makes) and [YubiKey](#which-yubikey-key-types-sopsy-makes) keys too, with their own rules):
@@ -459,7 +459,7 @@ sopsy keeps working with older tools. It checks a version only when the key at h
 
 Without `age-plugin-tagpq`, a new Secure Enclave key is an `age1se1…` one too, since the Enclave has that choice.
 
-- **It upgrades the copy on `PATH` the way it was installed:** `brew upgrade` for Homebrew's, `cargo install --locked` for one Cargo built, which compiles from source and can take minutes. For any other copy it names the path and the version you need.
+- **It upgrades the copy on `PATH` the way it was installed:** `brew upgrade` for Homebrew's, `cargo install --locked` for an `age-plugin-yubikey` that Cargo built, which compiles from source and can take minutes. For any other copy it names the path and the version you need.
 - **It asks first.** `-y`/`--yes` or `SOPSY_ASSUME_YES=1` upgrades without asking; the variable counts whatever its value, so `SOPSY_ASSUME_YES=0` is a yes too. In a pipe, direnv or CI without them, sopsy only warns.
 - **No and Ctrl-C differ.** A no carries on with the older tool where that is possible. Ctrl-C or Esc stops the command before it makes a key or changes a file.
 - **One copy can hide another.** `~/.cargo/bin` often comes before Homebrew on `PATH`. `sopsy deps` and `sopsy doctor` warn when the first copy is older, and name both paths. Upgrade the first one, or remove it (`cargo uninstall …`) to use Homebrew's.
