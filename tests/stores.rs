@@ -10,14 +10,8 @@
 
 mod support;
 
-use std::path::{Path, PathBuf};
-use std::process::Command as StdCommand;
-
-use assert_cmd::Command;
-use assert_fs::TempDir;
 use predicates::prelude::*;
-
-const PLAINTEXT: &str = "PASSWORD=hunter2\n"; // pragma: allowlist secret
+use support::sandbox::{Sandbox, write_script};
 
 /// Whether `text` starts with an age secret key: classic X25519
 /// (`AGE-SECRET-KEY-1…`) or, the `age-keygen` default since age 1.4.0,
@@ -29,84 +23,6 @@ fn starts_with_age_secret(text: &str) -> bool {
 /// Whether some line of `text` is an age secret key (either kind).
 fn holds_age_secret(text: &str) -> bool {
     text.lines().any(starts_with_age_secret)
-}
-
-fn write_script(path: &Path, body: &str) {
-    support::write_executable(path, format!("#!/bin/sh\n{body}"));
-}
-
-fn git_repo(dir: &Path) {
-    for args in [
-        &["init", "-q"][..],
-        &["config", "user.email", "test@example.com"],
-        &["config", "user.name", "Sopsy Test"],
-    ] {
-        assert!(
-            StdCommand::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
-}
-
-/// A test sandbox: a git repo with a seed `.env`, its own keys file, no USB
-/// YubiKey, and a stateful fake keyring that logs its arguments.
-struct Sandbox {
-    dir: TempDir,
-}
-
-impl Sandbox {
-    fn new() -> Self {
-        let dir = TempDir::new().unwrap();
-        git_repo(dir.path());
-        std::fs::write(dir.path().join(".env"), PLAINTEXT).unwrap();
-        support::fake_keyring::install(dir.path());
-        write_script(&dir.path().join("no-usb"), "echo 'Apple Keyboard'\n");
-        Self { dir }
-    }
-
-    fn path(&self) -> &Path {
-        self.dir.path()
-    }
-
-    fn keys_file(&self) -> PathBuf {
-        self.path().join("age-keys.txt")
-    }
-
-    fn read(&self, name: &str) -> String {
-        std::fs::read_to_string(self.path().join(name)).unwrap_or_default()
-    }
-
-    fn sopsy(&self) -> Command {
-        let mut cmd = support::sopsy();
-        cmd.env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew"); // never run a real `brew` from tests
-        cmd.current_dir(self.path())
-            .env("SOPSY_KEYS_FILE", self.keys_file())
-            .env("SOPSY_KEYCHAIN_BIN", self.path().join("fake-keyring"))
-            .env("SOPSY_USB_LIST_BIN", self.path().join("no-usb"))
-            .env(
-                "SOPSY_AGE_PLUGIN_SE_BIN",
-                self.path().join("no-such-plugin"),
-            )
-            .env_remove("SOPSY_PRIVATE_KEY_STORE_PRIORITY")
-            .env_remove("SOPS_AGE_KEY")
-            .env_remove("SOPS_AGE_KEY_FILE")
-            .arg("--non-interactive");
-        cmd
-    }
-
-    /// `secrets decrypt .env.encrypted` must print the seed back.
-    fn assert_decrypts(&self) {
-        self.sopsy()
-            .args(["secrets", "decrypt", ".env.encrypted"])
-            .assert()
-            .success()
-            .stdout(predicate::str::contains("PASSWORD=hunter2"));
-    }
 }
 
 /// Sandbox machines have no Enclave plugin and no YubiKey. On Linux that makes
