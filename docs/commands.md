@@ -45,19 +45,19 @@ Before anything else, `init` installs missing supporting tools (the `sopsy deps`
 
 | Flag | Description |
 | --- | --- |
-| `-A`, `--allow-stores <STORES>` | Key stores members may use, in order of preference within each tier (hardware, then software), comma-separated: `enclave`, `yubikey`, `keychain`, or the groups `onchip`, `exthardware`, `software`. The order is also the default order `auto` tries ([details](key-stores.md#how-sopsy-picks-a-key-store)). `any` or `all` records no restriction. Non-interactive default: hardware only (`onchip,exthardware`). Interactive runs ask, with hardware stores pre-selected. On a machine with no hardware store, init fails rather than weakening the policy: pass `--allow-stores software` or `--allow-stores any`. |
+| `-A`, `--allow-stores <STORES>` | Key stores members may use, in order of preference within each tier (hardware, then software), comma-separated: `enclave`, `yubikey`, `keychain`, `1password`, or the groups `onchip`, `exthardware`, `software`. The order is also the default order `auto` tries ([details](key-stores.md#how-sopsy-picks-a-key-store)). `any` or `all` records no restriction. Non-interactive default: hardware only (`onchip,exthardware`). Interactive runs ask, with hardware stores pre-selected. On a machine with no hardware store, init fails rather than weakening the policy: pass `--allow-stores software` or `--allow-stores any`. |
 | `--no-emergency-keys` | Skip the break-glass emergency key that interactive runs create. Unattended runs (`-y`) always skip it; run `sopsy recipient break-glass` later. |
 
 **Personal options** only shape the admin's (your) own key:
 
 | Flag | Description |
 | --- | --- |
-| `-s`, `--store <STORE>` | Where your private key lives: `auto` (default), `enclave`, `yubikey`, `keychain`. Members choose their own with `sopsy join --store`. |
+| `-s`, `--store <STORE>` | Where your private key lives: `auto` (default), `enclave`, `yubikey`, `keychain`, `1password` (never picked by `auto`). Members choose their own with `sopsy join --store`. |
 | `-n`, `--recipient-name <NAME>` | Name to record for your recipient (default: `admin`). |
 | `-u`, `--username <NAME>` | Username of who generated the key, recorded in `.sopsy.yml`. When generating interactively, this is the default offered at the prompt (falls back to `$USER`). |
 | `-p`, `--age-public-key <age1...>` | Use an existing `age` public key instead of generating a new identity. |
 | `--no-generate` | Skip identity generation. Requires `--age-public-key`, else init errors. |
-| `--pq` / `--no-pq` | A post-quantum key (the default) or a classic X25519 one, for the `keychain` store and the break-glass key `init` offers. `--pq` fails when sops or age is too old instead of falling back. For `yubikey`, see [its key types](key-stores.md#which-yubikey-key-types-sopsy-makes). See [Post-quantum keys need sops 3.12.0](key-stores.md#post-quantum-keys-need-sops-3120). |
+| `--pq` / `--no-pq` | A post-quantum key (the default) or a classic X25519 one, for the `keychain` and `1password` stores and the break-glass key `init` offers. `--pq` fails when sops or age is too old instead of falling back. For `yubikey`, see [its key types](key-stores.md#which-yubikey-key-types-sopsy-makes). See [Post-quantum keys need sops 3.12.0](key-stores.md#post-quantum-keys-need-sops-3120). |
 
 **YubiKey options** (also on `join` and `recipient keygen`):
 
@@ -106,7 +106,7 @@ Print a colorful, grouped health report and **always exit 0** - it is purely inf
 It reports six groups:
 
 - **System** - macOS version, Apple Silicon, Secure Enclave, Touch ID (macOS only; a neutral "n/a" line elsewhere).
-- **Key stores** - which stores this machine can use (Secure Enclave, YubiKey, keychain), the `auto` order, and the store `auto` would pick. It warns about a [plaintext private key](key-stores.md#moving-off-the-file-store) in the keys file sopsy uses, by path and line.
+- **Key stores** - which stores this machine can use (Secure Enclave, YubiKey, keychain, 1Password), the `auto` order, and the store `auto` would pick. It warns about a [plaintext private key](key-stores.md#moving-off-the-file-store) in the keys file sopsy uses, by path and line.
 - **Keys file** - malformed lines (with the reason), keys listed twice, permissions that let other users in, the number and age of the [backups](key-stores.md#backups-of-your-keys-file), and temporary files a killed sopsy left behind, which may hold a copy of your keys. It never prints an identity.
 - **Tools** - where `sops`, `age`, and `git` resolve on `PATH`, and whether sops reads post-quantum keys (3.12.0 or newer; ✗ with the upgrade command otherwise).
 - **Repository** - git presence, `.sops.yaml` (and whether it lists post-quantum recipients your sops cannot read), `.sopsy.yml` presence and parsing (and whether it still names the removed `file` store), and the `.sopsy.sha` integrity checksum. A missing or stale checksum is **repaired** here - the doctor's one write - so after a legitimate manual edit of `.sopsy.yml`, run `sopsy doctor` and commit both files.
@@ -149,10 +149,12 @@ Alias: `sopsy request-access`. Request membership in a repo someone else bootstr
 | ---------------------------------- | ------------------------------------------------------------------------------------- |
 | `<name>`                           | Your name as recorded in `.sopsy.yml` - full name or first name (required).           |
 | `--username <NAME>`                | System username recorded alongside the name (defaults to `$USER`).                    |
-| `-s`, `--store <STORE>`            | Where to generate your key: `auto` (default), `enclave`, `yubikey`, `keychain`. |
+| `-s`, `--store <STORE>`            | Where to generate your key: `auto` (default), `enclave`, `yubikey`, `keychain`, `1password` (never picked by `auto`). |
+| `--op-vault <VAULT>`               | The vault inside 1Password for a `--store 1password` key [default: your own built-in vault]. |
+| `--allow-shared-vault`             | Accept a 1Password vault others may open: [everyone in it can decrypt as you](key-stores.md#1password-keys). |
 | `-p`, `--age-public-key <age1...>` | Use an existing public key instead of generating a new identity.                      |
 | `-t`, `--without-touch-id`         | No presence gate: an Enclave key without Touch ID, a YubiKey key without touch (PIN kept). |
-| `--pq` / `--no-pq`                 | A post-quantum key (the default) or a classic one, for the `keychain` and [`yubikey`](key-stores.md#which-yubikey-key-types-sopsy-makes) stores. |
+| `--pq` / `--no-pq`                 | A post-quantum key (the default) or a classic one, for the `keychain`, `1password` and [`yubikey`](key-stores.md#which-yubikey-key-types-sopsy-makes) stores. |
 | `--sopsy-file <FILE>`              | Path to the `.sopsy.yml` to update (defaults to the one in the repo root).            |
 | `-- <age flags>`                   | Everything after `--` is forwarded to the store's plugin (`age-plugin-se` or `age-plugin-yubikey`). |
 
@@ -253,7 +255,7 @@ sopsy recipient list
 
 ### `recipient keygen`
 
-Generate a fresh identity in any store (`-s enclave|yubikey|keychain`) and print its public key, without changing the repository (register the key with `recipient add`, or use `recipient rotate` to swap it in). It is saved where `sops` finds it: a keychain key in the keychain, and for the Enclave and YubiKey a non-secret handle to the device in your `keys.txt`. Trailing args after `--` are forwarded to the store's plugin. `--no-pq` makes a classic X25519 key instead of a post-quantum one for the `keychain` store, and a P-256 one for [`yubikey`](key-stores.md#which-yubikey-key-types-sopsy-makes) (see [Post-quantum keys need sops 3.12.0](key-stores.md#post-quantum-keys-need-sops-3120)).
+Generate a fresh identity in any store (`-s enclave|yubikey|keychain|1password`) and print its public key, without changing the repository (register the key with `recipient add`, or use `recipient rotate` to swap it in). It is saved where `sops` finds it: a keychain key in the keychain, and for the Enclave and YubiKey a non-secret handle to the device in your `keys.txt`. Trailing args after `--` are forwarded to the store's plugin. `--no-pq` makes a classic X25519 key instead of a post-quantum one for the `keychain` store, and a P-256 one for [`yubikey`](key-stores.md#which-yubikey-key-types-sopsy-makes) (see [Post-quantum keys need sops 3.12.0](key-stores.md#post-quantum-keys-need-sops-3120)).
 
 ```bash
 sopsy recipient keygen
@@ -628,6 +630,8 @@ sopsy deps --check              # CI / pre-flight: fail if a dependency is absen
 - A copy is skipped, with a warning that says where it is, when Cargo built it from a git repository or a local path, or when sopsy cannot tell how it was installed. A pre-release installed with Cargo is left alone.
 - An old copy on `PATH` that hides a newer Homebrew one gets a warning naming both.
 
+**The 1Password CLI is optional.** `sopsy deps` (and `init`) installs `op`, from Homebrew's `1password-cli`, only while the 1Password app is running. To find that out, sopsy looks at the names of **your own running programs**, once; nothing is stored or sent. Without the app, a missing `op` is not reported and `--check` does not fail over it. While the app is running, or once you or the repository keep a key in 1Password, an installed `op` is upgraded like every other tool, with `--upgrade` too, and `--check` fails on one older than 2.44.0 only if such a key exists. Another program called `op` is reported and left alone.
+
 ### What sopsy installed: `deps-manifest.csv`
 
 sopsy adds a row for every tool it installs or upgrades, in `$XDG_CONFIG_HOME/sopsy/deps-manifest.csv`, or `~/.config/sopsy/deps-manifest.csv` when that variable is unset, on macOS too. `SOPSY_CONFIG_DIR` names another directory. `deps` prints the path when it added a row.
@@ -691,7 +695,7 @@ eval "$(sopsy completion zsh)"
 | `SOPSY_KEYS_FILE`                  | Override where sopsy stores/reads the age identity (default: the per-user `sops` keys file). Wins over `SOPS_AGE_KEY_FILE`.           |
 | `SOPS_AGE_KEY_FILE`                | Standard `sops` var for the age identity file; unless `SOPSY_KEYS_FILE` is set, sopsy honors it and stores there.                     |
 | `SOPS_AGE_KEY`                     | Standard `sops` var holding a literal age identity - how CI decrypts (see [`recipient ci`](#recipient-ci)). sopsy never overrides it. |
-| `SOPSY_CONFIG_DIR`                 | The directory for sopsy's own files, such as the list of projects, `deps-manifest.csv` and the backups of your keys file (default: `$XDG_CONFIG_HOME/sopsy`, else `~/.config/sopsy`). It does not move the age identity file; `SOPSY_KEYS_FILE` does. |
+| `SOPSY_CONFIG_DIR`                 | The directory for sopsy's own files, such as the list of projects, the list of your 1Password keys, `deps-manifest.csv` and the backups of your keys file (default: `$XDG_CONFIG_HOME/sopsy`, else `~/.config/sopsy`). It does not move the age identity file; `SOPSY_KEYS_FILE` does. |
 | `SOPSY_REMEMBER_PROJECTS`          | Set it to `0` to stop sopsy keeping [a list of the projects you use it in](how-it-works.md#the-list-of-your-projects).                 |
 | `SOPSY_SOPS_BIN`                   | Override the `sops` binary path (primarily for testing).                                                                              |
 | `SOPSY_GIT_BIN`                    | Override the `git` binary path (for testing).                                                                                         |
@@ -700,6 +704,8 @@ eval "$(sopsy completion zsh)"
 | `SOPSY_YKMAN_BIN`                  | Override the `ykman` binary that sets a separate YubiKey PUK (for testing).                                                           |
 | `SOPSY_USB_LIST_BIN`               | Override the USB device listing used to count plugged-in YubiKeys (for testing).                                                      |
 | `SOPSY_KEYCHAIN_BIN`               | Override the Keychain / Secret Service tool (`security` / `secret-tool`) used by the keychain store (for testing).                    |
+| `SOPSY_OP_BIN`                     | Override the 1Password CLI (`op`) (for testing).                    |
+| `SOPSY_PROCESS_LIST_BIN`           | Override the command that lists your running programs, one per line, where sopsy looks for the 1Password app (for testing). |
 | `SOPSY_AGE_KEYGEN_BIN`             | Override the `age-keygen` binary path (used by break-glass; for testing).                                                             |
 | `SOPSY_BREW_BIN`                   | Override the `brew` binary that `sopsy deps`, `init` and the tool checks run (for testing). |
 | `SOPSY_CARGO_BIN`                  | Override the `cargo` binary that upgrades a tool installed with Cargo (for testing). |

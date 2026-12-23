@@ -12,7 +12,7 @@ Three settings decide where a new key goes (`init`, `join`, `recipient keygen`).
 | `SOPSY_PRIVATE_KEY_STORE_PRIORITY` | your shell | you | Your own order for `--store auto`, e.g. `yubikey,enclave`. It can reorder or narrow the repository's list, never widen it. |
 | `--allow-stores` (`key_policy.allowed`) | `sopsy init`, committed in `.sopsy.yml` | everyone | Which stores members may use, **and** the default order for `auto` within each tier: hardware stores always come before software. |
 
-With none of them set (`--allow-stores any`, no env var), `auto` tries `enclave, yubikey, keychain`.
+With none of them set (`--allow-stores any`, no env var), `auto` tries `enclave, yubikey, keychain`. It never picks `1password`, wherever it is listed: only `--store 1password` does.
 
 The tier rule keeps a committed list from steering members onto a weaker key: `--allow-stores keychain,enclave` still tries `enclave` first. Only you can rank a weaker store first, with the env var or `--store`.
 
@@ -243,7 +243,7 @@ On a YubiKey still at factory settings, `age-plugin-yubikey` makes you choose a 
 
 With no Secure Enclave and no YubiKey, the next choice is the OS keyring: the macOS login Keychain (through `security`) or the Linux Secret Service, i.e. GNOME Keyring or KWallet (through `secret-tool`). sopsy generates a regular age key with `age-keygen` and files it under the service `sopsy`, with the public key as the account name.
 
-- The secret goes in through stdin, so it never shows up in a process list, and it is never written to disk in plaintext. An index beside `keys.txt` lists only the public keys.
+- The secret goes in through stdin, so it never shows up in a process list, and it is never written to disk in plaintext. An index, `~/.config/sopsy/vaults.txt`, lists only the public keys. sopsy 2.3 and older kept `sopsy-keychain.txt` beside `keys.txt`; sopsy copies its lines the first time it reads the index, and leaves the old file for an older sopsy.
 - To decrypt, sopsy reads the key from the keyring and hands it to `sops` in the `SOPS_AGE_KEY` environment variable of that one child process.
 - No PIN or touch is asked: the keyring is unlocked with your login session.
 
@@ -255,21 +255,87 @@ $ sopsy join "Alex Example" -s keychain        # illustrative output
 
 > [!WARNING]
 >
-> Any program running as you can read a keyring item. Use this store when no hardware store is available. `sopsy init` already records a hardware-only policy by default; pass `--allow-stores onchip,exthardware,software` (or `--allow-stores any`) only when the repository should accept software keys as well. `--allow-stores software` alone accepts only the keychain.
+> Any program running as you can read a keyring item. Use this store when no hardware store is available. `sopsy init` already records a hardware-only policy by default; pass `--allow-stores onchip,exthardware,software` (or `--allow-stores any`) only when the repository should accept software keys as well. `--allow-stores software` alone accepts only the keychain and [1Password](#1password-keys).
+
+## 1Password keys
+
+> [!IMPORTANT]
+>
+> This store is tested against a fake `op` and the real `sops` and `age`, not yet against a real 1Password account.
+
+If you use [1Password](https://1password.com), sopsy can keep your key there, through 1Password's own command-line tool, `op`. The key is a regular age key, encrypted by 1Password. sopsy picks this store only when you name it; `auto` never does.
+
+```bash
+sopsy deps                                    # installs `op` while the 1Password app is running
+sopsy doctor                                  # shows what is ready and what is not
+sopsy join "Alex Example" --store 1password
+sopsy recipient rotate --store 1password      # already a member: move your key
+```
+
+Before it makes a key, sopsy checks three things, in this order:
+
+1. `op` is 1Password's tool, and not another program of that name.
+2. `op` is 2.44.0 or newer, and `sops` is 3.12.0 or newer.
+3. The 1Password app is running. sopsy looks for it among **your own running programs**; it does not start it. Unlock it, and turn on *Settings → Developer → Integrate with 1Password CLI*.
+
+**Where the key goes.** Into a new item, `sopsy age key: <you> (<repository>)`, tagged `sopsy`, in your own built-in vault (1Password calls it Personal, Private or Employee). sopsy finds the item by ID, so you may rename it; deleting it or moving it to another vault breaks decryption. Every key gets its own item, so several repositories do not clash. sopsy never deletes an item: after a rotation, delete the old one yourself.
+
+**How decryption works.** sopsy never holds the key. It gives `sops` a command to run (`SOPS_AGE_KEY_CMD`), and 1Password's answer goes straight to `sops`:
+
+```mermaid
+sequenceDiagram
+    participant S as sopsy
+    participant O as sops
+    participant V as sopsy vault-key
+    participant P as op read
+    S->>O: decrypt, SOPS_AGE_KEY_CMD = sopsy vault-key
+    loop each recipient of the file, until one decrypts
+        O->>V: SOPS_AGE_RECIPIENT = age1…
+        alt your key
+            V->>P: becomes `op read op://…`
+            P-->>O: the secret key
+        else someone else's
+            V-->>O: nothing, and 1Password is not asked
+        end
+    end
+```
+
+- Each decrypted file asks 1Password once. According to 1Password, one approval lasts [10 minutes of inactivity in that terminal](https://www.1password.dev/cli/app-integration-security/), so re-keying many files should not ask each time.
+- If you have set `SOPS_AGE_KEY_CMD` yourself, sopsy leaves it alone and says that your 1Password key is not used.
+- A hardware key and a 1Password key can be used side by side. When 1Password is locked, the other key still decrypts.
+- With several 1Password accounts, set `OP_ACCOUNT` when you make the key. sopsy records it with the key.
+- **Every member needs sopsy 2.4.0 or newer** once `.sopsy.yml` records a `1password` key: older ones cannot read the file.
+
+> [!WARNING]
+>
+> **Never keep your key in a shared vault.** Everyone who can open that vault can decrypt as you, and a removed member who can still open it keeps your access. sopsy refuses any vault that 1Password does not report as personal. `--op-vault <VAULT>` picks another vault, and `--allow-shared-vault` accepts a shared one, with a warning.
+
+It is still a software key: it leaves 1Password on each use, and once you approve a terminal, any program in it can read the key. A Secure Enclave or YubiKey key is stronger.
+
+### 1Password on a headless machine
+
+A server has no 1Password app. There, `op` works with a [service account](https://www.1password.dev/service-accounts/), whose token is in `OP_SERVICE_ACCOUNT_TOKEN`:
+
+```bash
+sopsy join "Alex Example" --store 1password --op-vault sopsy-server --allow-shared-vault
+```
+
+- A service account cannot open your built-in vault, so make a vault for it alone. sopsy cannot tell who else can open that vault, which is why it asks for `--allow-shared-vault`.
+- **The token is a secret too:** whoever has it can read your key. Do not put it in the repository, and do not leave it in a plaintext file.
 
 ## Machines with no key store
 
-A headless Linux server or a container has no Secure Enclave, usually no YubiKey, and no keyring to unlock. sopsy has no store for a **member** key there, and stops before making one:
+A headless Linux server or a container has no Secure Enclave, usually no YubiKey, and no keyring to unlock. No store that `auto` picks works for a **member** key there, so sopsy stops before making one:
 
 ```text
 $ sopsy join "Alex Example"        # illustrative output, in a repository that allows any store
 ✗ validation failed: no usable key store on this machine (enclave: no Secure Enclave on this platform;
   yubikey: no YubiKey with PIV (CCID) is plugged in; keychain: no D-Bus session for the Secret Service).
   No key was made: plug in a YubiKey, or log in to a desktop session that runs a keyring (GNOME Keyring
-  or KWallet), then run this again
+  or KWallet), or pass --store 1password, then run this again
 ```
 
-- **You work on that machine:** plug in a YubiKey, or keep your key on another machine and decrypt there. A 1Password store that covers this case is planned in [#108](https://github.com/kigster/sopsy/issues/108).
+- **You work on that machine:** plug in a YubiKey, use [1Password with a service account](#1password-on-a-headless-machine), or keep your key on another machine and decrypt there.
 - **A pipeline or a service decrypts there:** it is not a member. Give it a portable key with [`sopsy recipient ci`](commands.md#recipient-ci) and pass that in `SOPS_AGE_KEY`.
 
 ## Moving off the `file` store
@@ -286,7 +352,7 @@ To replace it, on the machine that has it:
 
 ```bash
 git switch -c sopsy/rotate/alex
-sopsy recipient rotate                # the best store this machine has; or -s keychain, enclave, yubikey
+sopsy recipient rotate                # the best store this machine has; or -s keychain, 1password, enclave, yubikey
 git add -A && git commit -m "Rotate sopsy key for Alex" && git push   # then merge the pull request
 ```
 

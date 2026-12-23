@@ -48,7 +48,7 @@ Every decryption asks for Touch ID. That is fine for an occasional `sopsy edit`,
 | --- | --- | --- |
 | `-A onchip,exthardware` (default) | `sopsy join "Dennis Ritchie"` | Refused: no allowed store works on his machine. He needs a YubiKey, or Ada widens the policy. |
 | `-A onchip,exthardware,keychain` | `sopsy join "Dennis Ritchie" -s keychain` | His key is kept in the Secret Service keyring (GNOME Keyring, KWallet), encrypted at rest. No plaintext key on disk. |
-| `-A any`, and his machine is a headless server | `sopsy join "Dennis Ritchie"` | Refused before a key is made: [no store works there](key-stores.md#machines-with-no-key-store). He needs a YubiKey, or a machine with a keyring. |
+| `-A any`, and his machine is a headless server | `sopsy join "Dennis Ritchie"` | Refused before a key is made: [no store works there](key-stores.md#machines-with-no-key-store). He needs a YubiKey, a machine with a keyring, or [1Password with a service account](key-stores.md#1password-on-a-headless-machine). |
 
 If Dennis joined with sopsy 2.3.0 or older and `-s file`, his key is in plaintext in `keys.txt`. It still decrypts; he [moves off it](key-stores.md#moving-off-the-file-store) with `sopsy recipient rotate -s keychain`.
 

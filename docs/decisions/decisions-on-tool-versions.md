@@ -1,6 +1,6 @@
 # Decisions on outdated tools
 
-Which versions of `sops`, `age` and `age-plugin-yubikey` sopsy needs, when it checks, and how it upgrades. The code is `src/tools/`; the key types themselves are in [decisions on post-quantum age keys](decisions-on-post-quantum-keys.md).
+Which versions of `sops`, `age`, `age-plugin-yubikey` and `op` sopsy needs, when it checks, and how it upgrades. The code is `src/tools/`; the key types themselves are in [decisions on post-quantum age keys](decisions-on-post-quantum-keys.md).
 
 ## What each kind of key needs
 
@@ -10,6 +10,7 @@ Which versions of `sops`, `age` and `age-plugin-yubikey` sopsy needs, when it ch
 | `age` | making `age1pq1…` keys | version 1.3.0 | classic X25519 key |
 | `age` | encrypting to `age1tag1…` / `age1tagpq1…` | `age-plugin-tag` / `age-plugin-tagpq` on `PATH` | no other key type with plugin 0.6.0: see below |
 | `age-plugin-yubikey` | making or using `age1tag1…` / `age1tagpq1…` keys | version 0.6.0 | 0.5.x makes an `age1yubikey1…` key |
+| `op` (`1password-cli`) | the `1password` key store | version 2.44.0 | `--store 1password` is refused |
 
 - **The helper on `PATH` decides, not the age version.** sops never runs `age`; it looks up the helper binary. The version does not tell whether it is there: age has the helpers in its source since [1.3.0](https://github.com/FiloSottile/age/tree/v1.3.0/extra) and in its release archives since [1.3.2](https://github.com/FiloSottile/age/releases/tag/v1.3.2), and Homebrew added them in a later rebuild of 1.3.2. An older age with its helpers on `PATH` is left alone.
 - When a helper is missing, sopsy recommends age 1.4.0, the first version whose Homebrew builds all have them.
@@ -31,12 +32,18 @@ sops on this machine would fail half way, so these stop first, and name the miss
 
 ## `deps --check`
 
-- It fails on an old tool only when `.sops.yaml` lists a recipient this machine cannot serve.
+- It fails on an old tool only when `.sops.yaml` lists a recipient this machine cannot serve, and on an old `op` only when the user or the repository keeps a key in 1Password.
+
+## `op` is optional
+
+- `deps` and `init` install it only while the 1Password desktop app is running, which they read from the list of the user's own processes, once. Without the app, a missing `op` is not mentioned.
+- Another program called `op` is reported and left alone.
+- An `op` that is too old is upgraded under the same consent rules as every tool.
 
 ## Checks run only when they matter
 
 - sops: before every command but `doctor`, `deps` and `completion` (one `sops --version`).
-- age: before a post-quantum `keychain`, break-glass or CI key is made.
+- age: before a post-quantum `keychain`, `1password`, break-glass or CI key is made.
 - The helpers: before encrypting or re-keying, when `.sops.yaml` lists a tag recipient or one is being approved or added. Looking on `PATH` comes first and starts no process.
 - `age-plugin-yubikey`: before a new YubiKey key, and before decrypting when `.sops.yaml` lists a tag key whose YubiKey identity is in the user's keys file. A teammate's tag key does not count: encrypting to it does not run the plugin.
 - `sopsy decrypt` in any other repository starts no extra process.
@@ -45,7 +52,7 @@ sops on this machine would fail half way, so these stop first, and name the miss
 
 | Copy on `PATH` | Command |
 | --- | --- |
-| in the formula's Homebrew prefix | `brew upgrade <formula>` |
+| in the package's Homebrew prefix (a formula) or `Caskroom` directory (a cask) | `brew upgrade <package>` |
 | in Cargo's `bin`, and listed by `cargo install --list` as a crates.io crate | `cargo install --locked <crate>` |
 | anything else | none: sopsy names the path, the version needed and the download page |
 
@@ -96,7 +103,7 @@ sops on this machine would fail half way, so these stop first, and name the miss
 
 ## Tests never reach a real installer
 
-- Debug and test builds run only the `brew` or `cargo` that `SOPSY_BREW_BIN` or `SOPSY_CARGO_BIN` names, never one from `PATH` (`src/installer_guard.rs`).
+- Debug and test builds run only the `brew`, `cargo` or `op` that `SOPSY_BREW_BIN`, `SOPSY_CARGO_BIN` or `SOPSY_OP_BIN` names, never one from `PATH` (`src/installer_guard.rs`).
 - `support::sopsy()`, which starts sopsy in every integration test, points both at `tests/support/refuse-installer.sh`, which fails loudly. So does `.cargo/config.toml`, for the unit tests and `cargo run`.
 - `tests/installer_guard.rs` proves that a run with no fakes reaches neither.
 
