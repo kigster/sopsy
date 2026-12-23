@@ -53,6 +53,7 @@ mod restore;
 #[cfg(test)]
 pub(crate) mod samples;
 mod sources;
+mod used_first;
 
 pub use backups::{Backup, Saved};
 pub(crate) use bound::{LocalKeys, local_keys};
@@ -66,6 +67,8 @@ pub(crate) use sources::Sources;
 
 /// For the vault index, which deserves the same care as the keys file.
 pub(crate) use files::{Replacement, read as read_regular_file, target as link_target};
+
+pub(crate) use used_first::{YubikeyUse, yubikey_used_for};
 
 pub(crate) use named::{ensure_named_keys, ensure_named_keys_open};
 
@@ -170,7 +173,7 @@ fn plaintext_keys_in(contents: &str) -> Vec<PlaintextKey> {
 /// [`keys_file`], creating it (and parents) if needed.
 ///
 /// Idempotent: if the exact identity line is already present, the file is left
-/// unchanged. `label` and `public_key` are written as comments for humans. The
+/// unchanged. `label`, `public_key` and `notes`, which are comment lines, go above it. The
 /// file gets mode `0600` and its directory `0700`. The old file is backed up
 /// first; without a backup nothing changes. Returns the path written so callers
 /// can show it.
@@ -178,8 +181,13 @@ fn plaintext_keys_in(contents: &str) -> Vec<PlaintextKey> {
 /// Fails, writing nothing, for anything but a valid handle: a secret key must
 /// never reach the disk, and one malformed line would make `sops` reject every
 /// identity in the file.
-pub fn store_identity(label: &str, public_key: &str, identity: &str) -> Result<PathBuf> {
-    let entry = new_entry(label, public_key, identity.trim())?;
+pub fn store_identity(
+    label: &str,
+    public_key: &str,
+    identity: &str,
+    notes: &[String],
+) -> Result<PathBuf> {
+    let entry = new_entry(label, public_key, identity.trim(), notes)?;
     let path = keys_file();
     prepare_directory_of(&path)?;
     let saved = change::change(&path, &Backups::of_user, &|contents| {
@@ -245,9 +253,9 @@ fn refuse_encrypted(path: &Path, contents: &[u8]) -> Result<()> {
 }
 
 /// The lines [`store_identity`] adds, once they are known to be good.
-fn new_entry(label: &str, public_key: &str, identity: &str) -> Result<String> {
+fn new_entry(label: &str, public_key: &str, identity: &str, notes: &[String]) -> Result<String> {
     check_label(label)?;
-    let entry = contents::entry_text(label, public_key, identity);
+    let entry = contents::entry_text(label, public_key, identity, notes);
     if !identity::is_handle(identity) || holds_secret_key(&entry) {
         return Err(Error::Validation(
             "refusing to write a private key to the keys file: only the handle of a key that \
@@ -612,7 +620,7 @@ mod tests {
             ("AGE-SECRET-KEY-1LABEL", "AGE-PLUGIN-SE-1Q"),
             ("ada", ""),
         ] {
-            let err = store_identity(label, "age1qada", identity)
+            let err = store_identity(label, "age1qada", identity, &[])
                 .unwrap_err()
                 .to_string();
             assert!(err.contains("refusing to write a private key"), "{err}");
@@ -651,8 +659,8 @@ mod tests {
         let _env = KeysFileEnv::set(KEYS_FILE_ENV, &keys);
 
         let id = "AGE-PLUGIN-SE-1VESKKEGWFK8LM";
-        store_identity("admin", "age1se1abc", id).unwrap();
-        store_identity("admin", "age1se1abc", id).unwrap();
+        store_identity("admin", "age1se1abc", id, &[]).unwrap();
+        store_identity("admin", "age1se1abc", id, &[]).unwrap();
 
         let contents = std::fs::read_to_string(&keys).unwrap();
         assert_eq!(

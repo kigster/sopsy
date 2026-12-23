@@ -208,8 +208,15 @@ pub(super) fn identities(contents: &[u8]) -> Vec<Identity> {
 }
 
 /// The text sopsy adds to a keys file for one identity.
-pub(super) fn entry_text(label: &str, public_key: &str, identity: &str) -> String {
-    format!("{LABEL_PREFIX}{label}\n# public key: {public_key}\n{identity}\n")
+/// `notes` are comment lines.
+pub(super) fn entry_text(
+    label: &str,
+    public_key: &str,
+    identity: &str,
+    notes: &[String],
+) -> String {
+    let notes: String = notes.iter().map(|note| format!("{note}\n")).collect();
+    format!("{LABEL_PREFIX}{label}\n# public key: {public_key}\n{notes}{identity}\n")
 }
 
 /// `contents` with `addition` on lines of its own at the end.

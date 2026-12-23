@@ -347,6 +347,7 @@ fn parse_keygen_output(stdout: &str, stderr: &str) -> Result<GeneratedIdentity> 
         store: Store::Enclave,
         public_key,
         identity,
+        policies: Default::default(),
     })
 }
 
@@ -515,6 +516,7 @@ mod tests {
             store: Store::Enclave,
             public_key: "age1se1qexample".into(),
             identity: "AGE-PLUGIN-SE-1...".into(),
+            policies: Default::default(),
         };
         assert!(id.public_key.starts_with("age1se1"));
     }

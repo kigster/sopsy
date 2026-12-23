@@ -1,7 +1,7 @@
 //! What an encrypted file says about itself without being decrypted: the keys
 //! that open it, and the names of the variables in it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::Deserialize;
@@ -41,6 +41,8 @@ impl OtherKey {
 pub(crate) struct EncryptedFile {
     /// The age public keys it is encrypted for.
     pub(crate) recipients: BTreeSet<String>,
+    /// The same keys in the order of the file, in a list for each key group.
+    pub(crate) age_groups: Vec<Vec<String>>,
     /// The keys of another kind that open it too, such as a cloud KMS key.
     pub(crate) other_keys: BTreeSet<OtherKey>,
     /// Whether it has several groups of keys and needs keys from more than one
@@ -111,6 +113,8 @@ impl EncryptedFile {
     /// `key_groups__list_0__map_age__list_0__map_recipient`.
     fn from_flat_metadata<'a>(pairs: impl Iterator<Item = (&'a str, &'a str)>) -> Self {
         let mut file = Self::default();
+        // By group and position: the lines are sorted by name, so 10 is before 2.
+        let mut groups = BTreeMap::<usize, BTreeMap<usize, String>>::new();
         for (name, value) in pairs {
             // `sops` writes key groups only when there are several.
             file.has_key_groups |= name.trim().starts_with("key_groups__list_1__");
@@ -118,18 +122,30 @@ impl EncryptedFile {
                 continue;
             };
             let id = list;
-            let Some((list, _)) = list.rsplit_once("__list_") else {
+            let Some((list, position)) = list.rsplit_once("__list_") else {
                 continue;
             };
             let kind = list.rsplit_once("__map_").map_or(list, |(_, kind)| kind);
             if kind == "age" && field == "recipient" {
                 file.recipients.insert(value.trim().to_string());
+                let group = list
+                    .strip_prefix("key_groups__list_")
+                    .and_then(|rest| rest.split_once("__"))
+                    .map_or("0", |(group, _)| group);
+                if let (Ok(group), Ok(position)) = (group.parse(), position.parse()) {
+                    let group: &mut BTreeMap<_, _> = groups.entry(group).or_default();
+                    group.insert(position, value.trim().to_string());
+                }
             }
             if let Some(kind) = OTHER_KINDS.into_iter().find(|&other| other == kind) {
                 let id = id.to_string();
                 file.other_keys.insert(OtherKey { kind, id });
             }
         }
+        file.age_groups = groups
+            .into_values()
+            .map(|group| group.into_values().collect())
+            .collect();
         file
     }
 
@@ -148,13 +164,17 @@ impl EncryptedFile {
 
     fn add_keys(&mut self, group: &Value) {
         let list = |name| group.get(name).and_then(Value::as_sequence);
-        self.recipients.extend(
-            list("age")
-                .into_iter()
-                .flatten()
-                .filter_map(|key| key.get("recipient")?.as_str())
-                .map(String::from),
-        );
+        let age_keys: Vec<String> = list("age")
+            .into_iter()
+            .flatten()
+            .filter_map(|key| key.get("recipient")?.as_str())
+            .map(String::from)
+            .collect();
+        self.recipients.extend(age_keys.iter().cloned());
+        // Every document of a YAML file repeats them.
+        if !age_keys.is_empty() && !self.age_groups.contains(&age_keys) {
+            self.age_groups.push(age_keys);
+        }
         for kind in OTHER_KINDS {
             for key in list(kind).into_iter().flatten() {
                 let id = serde_yaml_ng::to_string(key).unwrap_or_default();
@@ -283,7 +303,31 @@ mod tests {
                 let file = EncryptedFile::parse(&text).unwrap();
                 assert_eq!(file.has_key_groups, expected, "{text}");
                 assert_eq!(file.recipients.len(), groups, "{text}");
+                let expected: Vec<_> = (0..groups).map(|at| vec![format!("age1{at}")]).collect();
+                assert_eq!(file.age_groups, expected, "{text}");
             }
+        }
+    }
+
+    #[test]
+    fn age_keys_keep_the_order_of_the_file() {
+        let keys: Vec<String> = (0..12).map(|at| format!("age1{}", 99 - at)).collect();
+        // As `sops` writes them: sorted by name.
+        let mut lines: Vec<String> = keys
+            .iter()
+            .enumerate()
+            .map(|(at, key)| format!("sops_age__list_{at}__map_recipient={key}\n"))
+            .collect();
+        lines.sort();
+        let dotenv = format!("A=ENC[x]\n{}sops_mac=x\n", lines.concat());
+        let list: String = keys
+            .iter()
+            .map(|key| format!("    - recipient: {key}\n"))
+            .collect();
+        let yaml = format!("a: ENC[x]\nsops:\n  age:\n{list}");
+        for text in [&dotenv, &yaml, &format!("{yaml}---\n{yaml}")] {
+            let file = EncryptedFile::parse(text).unwrap();
+            assert_eq!(file.age_groups, vec![keys.clone()], "{text}");
         }
     }
 

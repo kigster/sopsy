@@ -52,6 +52,10 @@ pub fn rotate_data_key(ui: &Ui, args: &RotateDataKeyArgs) -> Result<()> {
         match rotated {
             Ok(()) => ui.success(format!("new data key for {}", file.display())),
             Err(err) => {
+                // It goes on with the next file, so `main` never sees this one.
+                if let Some(advice) = crate::advice_on(&err) {
+                    ui.warn(advice);
+                }
                 ui.warn(format!("{}: {err}", file.display()));
                 failed.push(file.display().to_string());
             }

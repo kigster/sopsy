@@ -13,6 +13,9 @@ fn main() -> ExitCode {
     match sopsy::run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
+            if let Some(advice) = sopsy::advice_on(&err) {
+                sopsy::ui::stderr::warn(advice);
+            }
             sopsy::ui::print_fatal(&err);
             ExitCode::FAILURE
         }

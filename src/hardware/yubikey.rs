@@ -25,6 +25,7 @@ use std::ffi::OsString;
 use std::process::{Command, Output, Stdio};
 
 use self::piv::Piv;
+use super::yubikey_touch::Policies;
 use super::{Availability, GeneratedIdentity, Store, tag};
 use crate::age::KeyType;
 use crate::error::{Error, Result};
@@ -88,7 +89,7 @@ impl PinPolicy {
         }
     }
 
-    fn parse(value: &str) -> Option<Self> {
+    pub(super) fn parse(value: &str) -> Option<Self> {
         match first_word_lowercase(value).as_str() {
             "always" => Some(PinPolicy::Always),
             "once" => Some(PinPolicy::Once),
@@ -108,7 +109,7 @@ impl TouchPolicy {
         }
     }
 
-    fn parse(value: &str) -> Option<Self> {
+    pub(super) fn parse(value: &str) -> Option<Self> {
         match first_word_lowercase(value).as_str() {
             "always" => Some(TouchPolicy::Always),
             "cached" => Some(TouchPolicy::Cached),
@@ -646,6 +647,10 @@ fn single_identity(stdout: &str) -> Result<GeneratedIdentity> {
         store: Store::YubiKey,
         public_key: block.preferred_recipient().to_string(),
         identity,
+        policies: Policies {
+            pin: block.pin_policy,
+            touch: block.touch_policy,
+        },
     })
 }
 
@@ -733,7 +738,7 @@ fn parse_serial_slot(line: &str) -> Option<(u32, u8)> {
 }
 
 /// For a `# <label> <value>` comment line, return the trimmed value.
-fn comment_value<'a>(line: &'a str, label: &str) -> Option<&'a str> {
+pub(super) fn comment_value<'a>(line: &'a str, label: &str) -> Option<&'a str> {
     let body = line.strip_prefix('#')?.trim_start();
     body.strip_prefix(label).map(str::trim)
 }

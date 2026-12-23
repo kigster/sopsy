@@ -513,17 +513,11 @@ pub(crate) fn prompt_for_yubikey_if_needed(ui: &Ui) -> Result<()> {
         Err(_) => None,
     };
     match config {
-        Some(config) if needs_yubikey(&config, &user) => {
-            wait_for_yubikey(
-                ui,
-                yubikey::absence_by_name,
-                "set SOPS_AGE_KEY to another key",
-            )?;
-            ui.info("Decrypting with your YubiKey: enter its PIN if asked.");
-            ui.info(YUBIKEY_TOUCH);
-            ui.info(YUBIKEY_PIN_CACHE_NOTE);
-            Ok(())
-        }
+        Some(config) if needs_yubikey(&config, &user) => wait_for_yubikey(
+            ui,
+            yubikey::absence_by_name,
+            "set SOPS_AGE_KEY to another key",
+        ),
         _ => Ok(()),
     }
 }
@@ -1235,7 +1229,8 @@ esac"
         }
         let saved = std::fs::read_to_string(dir.path().join("keys.txt")).unwrap();
         assert_eq!(saved.matches("AGE-PLUGIN-YUBIKEY-").count(), 1, "{saved}");
-        assert_eq!(saved.lines().count(), 3, "{saved}");
+        // Its name, public key and two policies, then the handle.
+        assert_eq!(saved.lines().count(), 5, "{saved}");
     }
 
     #[test]

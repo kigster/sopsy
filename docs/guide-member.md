@@ -199,6 +199,7 @@ flowchart TD
 | `edit` fails to decrypt (no key)           | Your key isn't in `.sops.yaml` yet — run `sopsy join` and get approved.     |
 | *keys.txt is damaged (line 5)*             | A line of your keys file is malformed. sopsy goes on with the others. `sopsy doctor` says what is wrong; `sopsy keys restore` lists the [backups](key-stores.md#backups-of-your-keys-file) to repair it from. |
 | Touch ID never prompts / decrypt hangs     | Enclave/Touch ID not enrolled. Check `sopsy doctor` **System** group.       |
+| *Failed to decrypt YubiKey stanza*         | Perhaps a touch was missed. Run the command again, and touch the YubiKey when it blinks: see [Will it need a touch?](key-stores.md#yubikey-keys) |
 | *You keep a key in 1Password, but …*       | sops got no key from 1Password. Open and unlock the app, run `op signin` in this terminal, approve its prompt and try again. `sopsy doctor` shows what is missing. |
 | `not inside a git repository`              | Run commands from within the cloned repo (or `git init`).                   |
 | `.sopsy.yml not found — run sopsy init`    | The repo wasn't bootstrapped with sopsy; the owner should run `sopsy init`. |

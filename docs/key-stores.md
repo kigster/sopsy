@@ -181,9 +181,20 @@ sequenceDiagram
 - `sopsy init -s yubikey`, `join -s yubikey` and `recipient keygen -s yubikey` ask before making the key.
 - With `--store auto` and the YubiKey first in your order, sopsy asks you to insert it **or press `e`** to use the Secure Enclave hardware chip instead (`k` for the keychain, when that comes next and works). Someone without their YubiKey is not stuck.
 - `sopsy decrypt`, `edit` and re-keying (`approve`, `recipient add` / `remove`) ask when every active key you have in the repository (matched by `$USER`) is on a YubiKey.
-- Before decrypting it reminds you to touch the key after the PIN, and how to cache the PIN.
 - `sopsy encrypt` never asks: it uses only public keys.
 - Unattended runs (`-y`, no terminal) and `SOPS_AGE_KEY` skip the prompt.
+
+**Will it need a touch?** `sops` shows nothing while the YubiKey waits, so sopsy says it first, on stderr, for every command that uses your private key:
+
+```text
+Your YubiKey needs your PIN (once per session), then a touch when it blinks.
+```
+
+- In a terminal the line is black on yellow, and blinks where the terminal allows it.
+- It appears only when `sops` will use a key on your YubiKey and that key wants a touch. `sops` tries the recipients in the order they have in the file, and the first one that is a key of yours decides: when that is your Enclave or vault key, nothing is said.
+- With the touch policy `always`, each file needs its own touch, so each gets a line with its name.
+- **"may need"** means that sopsy does not know. It notes the PIN and touch policy above the handle in `keys.txt` when it saves a key. A key saved by sopsy 2.3.0 or older has no such note. `sopsy yubikey --identity` prints the two lines, `# PIN policy: …` and `# Touch policy: …`; copy them to just above the handle. It also says so when a key it cannot identify, such as one in `SOPS_AGE_KEY`, may come first.
+- A missed touch makes `sops` fail with `Failed to decrypt YubiKey stanza`. Run the command again, and touch the YubiKey when it blinks. The plugin gives the same error for other failures too.
 
 ### Set up a repository with a YubiKey
 
@@ -236,8 +247,8 @@ After approval, decrypting asks for the PIN (once per session, with the default 
 
 ```text
 $ sopsy decrypt .env.encrypted
+Your YubiKey needs your PIN (once per session), then a touch when it blinks.
 🔐 Enter PIN for YubiKey with serial 12345678: [hidden]
-👆 Please touch the YubiKey
 DATABASE_URL=postgres://localhost:5432/myapp
 API_KEY=…
 ```

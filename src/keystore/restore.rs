@@ -214,7 +214,12 @@ mod tests {
     use crate::test_support::Numbers;
 
     fn entry(name: &str, seed: u8) -> String {
-        entry_text(name, &format!("age1se1q{name}"), &sample_handle("SE", seed))
+        entry_text(
+            name,
+            &format!("age1se1q{name}"),
+            &sample_handle("SE", seed),
+            &[],
+        )
     }
 
     fn labels(entries: &[Entry]) -> Vec<&str> {
