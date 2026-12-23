@@ -85,6 +85,7 @@ sops on this machine would fail half way, so these stop first, and name the miss
 
 - `-y`/`--yes` or `SOPSY_ASSUME_YES`, or a yes at a terminal (`tools::confirm`). With neither, sopsy never upgrades: a missing terminal is not consent to change the system.
 - A no at the prompt carries on without the upgrade, as a run without a terminal does. Ctrl-C or Esc (`Error::Canceled`) ends the command with a non-zero exit, before it makes a key or changes a file. `init` therefore settles the type of its emergency key before it writes anything.
+- The same question is asked once per run: a no holds for every later check (`Ui::confirm_unless_declined`).
 - A prompt that cannot be shown is a failed upgrade, not a cancel: it is a warning, so `sopsy decrypt` still runs.
 - `SOPSY_ASSUME_YES` counts as a yes whenever it is set, whatever its value: `SOPSY_ASSUME_YES=0` consents too. Unset it to be asked.
 - One question at most: Homebrew runs with no terminal on stdin and with `HOMEBREW_NO_ASK=1`, since sopsy already has consent.

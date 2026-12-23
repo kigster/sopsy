@@ -1013,4 +1013,44 @@ mod tests {
         .unwrap();
         assert!(tools.runs_of("age-keygen").contains("-pq=false"));
     }
+
+    /// The emergency key and the member's own key both need age.
+    #[cfg(unix)]
+    #[test]
+    #[serial]
+    fn a_no_to_a_newer_age_counts_for_both_keys() {
+        let tools = crate::test_support::FakeTools::new();
+        tools.version("age", "1.2.1");
+        let keyring = crate::test_support::write_sh_script(
+            &tools.repo().join(".."),
+            "fake-keyring",
+            &format!(
+                "secret='{}'\n\
+                 case \"$1\" in\n\
+                 -i) read -r line; echo \"${{line##* }}\" > \"$secret\";;\n\
+                 store) cat > \"$secret\";;\n\
+                 find-generic-password|lookup) cat \"$secret\";;\nesac",
+                tools.repo().join("../secret").display()
+            ),
+        );
+        let _env =
+            crate::test_support::EnvGuard::new().set(crate::hardware::keychain::BIN_ENV, keyring);
+        let args = init_args(&[
+            "--recipient-name=me",
+            "--username=me",
+            "--store=keychain",
+            "--allow-stores=any",
+            "--skip-deps",
+        ]);
+        // No to the upgrade, yes to a new identity, its owner, and ENTER once
+        // the emergency key is stored.
+        let ui = Ui::scripted(vec![
+            Answer::Yes(false),
+            Answer::Yes(true),
+            Answer::Text("me".into()),
+            Answer::Enter,
+        ]);
+        run(&ui, &args).unwrap();
+        assert_eq!(tools.runs_of("age-keygen"), "-pq=false\n-pq=false\n");
+    }
 }

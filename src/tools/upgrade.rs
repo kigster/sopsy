@@ -35,7 +35,8 @@ pub enum Upgrade {
 }
 
 /// Whether to run `installer`'s upgrade: yes with `--yes`/`SOPSY_ASSUME_YES`,
-/// the user's answer at a terminal (default yes), and no otherwise.
+/// the user's answer at a terminal (default yes), and no otherwise. A no holds
+/// for the rest of the run: `init` checks age for two keys.
 pub fn confirm(
     ui: &Ui,
     requirement: &Requirement,
@@ -48,7 +49,7 @@ pub fn confirm(
     if !ui.is_interactive() {
         return Ok(false);
     }
-    ui.confirm(&prompt(requirement, found, installer), "--yes", true)
+    ui.confirm_unless_declined(&prompt(requirement, found, installer), "--yes", true)
 }
 
 /// The question [`confirm`] asks: the tool, its version, the version needed and

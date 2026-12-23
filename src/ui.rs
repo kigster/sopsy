@@ -21,6 +21,7 @@
 
 use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use indicatif::{ProgressBar, ProgressStyle};
@@ -89,6 +90,9 @@ pub struct Ui {
     /// grants consent to replace files (see [`Ui::consents_to_overwrite`]);
     /// trust gates ignore it. Set via [`Ui::with_yes_flag`].
     yes_flag: bool,
+    /// Questions already answered with no, shared by every clone of this handle
+    /// (see [`Ui::confirm_unless_declined`]).
+    declined: Arc<Mutex<Vec<String>>>,
     /// Canned prompt answers, replayed in order instead of reading the
     /// terminal. Unit tests only; see [`Ui::scripted`].
     #[cfg(test)]
@@ -152,6 +156,7 @@ impl Ui {
             // nested call starts without staging behavior.
             git: false,
             yes_flag: false,
+            declined: Arc::default(),
             #[cfg(test)]
             script: None,
         }
@@ -226,6 +231,7 @@ impl Ui {
             interactive: true,
             git: false,
             yes_flag: false,
+            declined: Arc::default(),
             script: Some(std::rc::Rc::new(std::cell::RefCell::new(answers.into()))),
         }
     }
@@ -723,6 +729,20 @@ impl Ui {
         })
     }
 
+    /// [`Ui::confirm`], but a question the user already answered with no in this
+    /// run is not asked again: the answer is still no.
+    pub fn confirm_unless_declined(&self, prompt: &str, flag: &str, default: bool) -> Result<bool> {
+        let declined = || self.declined.lock().unwrap_or_else(|err| err.into_inner());
+        if declined().iter().any(|question| question == prompt) {
+            return Ok(false);
+        }
+        let agreed = self.confirm(prompt, flag, default)?;
+        if !agreed {
+            declined().push(prompt.to_string());
+        }
+        Ok(agreed)
+    }
+
     /// Ask the user for a free-form text value.
     ///
     /// Returns [`Error::NonInteractive`] when prompting is disabled.
@@ -885,6 +905,7 @@ mod tests {
             interactive: false,
             git: false,
             yes_flag: false,
+            declined: Arc::default(),
             script: None,
         }
     }
@@ -901,6 +922,7 @@ mod tests {
             interactive: true,
             git: false,
             yes_flag: false,
+            declined: Arc::default(),
             script: None,
         }
     }
@@ -1225,6 +1247,20 @@ mod tests {
     fn end_of_input_cancels_a_press_enter_prompt() {
         let err = confirm_enter(&mut "".as_bytes()).unwrap_err();
         assert!(err.to_string().contains("prompt canceled"), "{err}");
+    }
+
+    #[test]
+    fn a_no_holds_for_the_rest_of_the_run() {
+        let ui = Ui::scripted(vec![
+            Answer::Yes(false),
+            Answer::Yes(true),
+            Answer::Yes(true),
+        ]);
+        let ask = |ui: &Ui, question| ui.confirm_unless_declined(question, "--yes", true).unwrap();
+        assert!(!ask(&ui, "Upgrade age?"));
+        assert!(!ask(&ui.without_git(), "Upgrade age?"), "not asked again");
+        assert!(ask(&ui, "Upgrade sops?"), "another question");
+        assert!(ask(&ui, "Upgrade sops?"), "a yes is asked again");
     }
 
     #[test]
