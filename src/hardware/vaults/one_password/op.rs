@@ -11,8 +11,8 @@ use crate::installer_guard::installer_binary;
 /// Environment variable that overrides the `op` binary.
 pub const BIN_ENV: &str = "SOPSY_OP_BIN";
 
-/// The tool's name, for messages.
-const OP: &str = "op";
+/// The tool's executable, and its name in messages.
+pub const OP: &str = "op";
 
 /// The binary to run: what [`BIN_ENV`] names, else `op` from `PATH`.
 ///

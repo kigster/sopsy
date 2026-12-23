@@ -12,9 +12,10 @@ use crate::platform::Platform;
 /// One tool and its packages.
 #[derive(Debug, Clone, Copy)]
 pub struct Package {
-    /// The tool's name in `sopsy deps`, and its executable on `PATH` unless
-    /// [`Tool::path`](super::tool::Tool::path) knows another.
+    /// The tool's name in `sopsy deps`.
     pub name: &'static str,
+    /// Its executable on `PATH`.
+    pub executable: &'static str,
     /// Its Homebrew formula or cask.
     pub formula: &'static str,
     /// The crates.io crate `cargo install` builds a missing copy from; `None`
@@ -31,6 +32,7 @@ pub struct Package {
 const PACKAGES: [Package; 6] = [
     Package {
         name: "sops",
+        executable: "sops",
         formula: "sops",
         crate_name: None,
         releases: "https://github.com/getsops/sops/releases",
@@ -38,6 +40,7 @@ const PACKAGES: [Package; 6] = [
     },
     Package {
         name: "age",
+        executable: "age",
         formula: "age",
         crate_name: None,
         releases: "https://github.com/FiloSottile/age/releases",
@@ -47,6 +50,7 @@ const PACKAGES: [Package; 6] = [
     // to a teammate's Enclave key.
     Package {
         name: "age-plugin-se",
+        executable: "age-plugin-se",
         formula: "age-plugin-se",
         crate_name: None,
         releases: "https://github.com/remko/age-plugin-se/releases",
@@ -54,6 +58,7 @@ const PACKAGES: [Package; 6] = [
     },
     Package {
         name: "age-plugin-yubikey",
+        executable: "age-plugin-yubikey",
         formula: "age-plugin-yubikey",
         crate_name: Some("age-plugin-yubikey"),
         releases: "https://github.com/str4d/age-plugin-yubikey/releases",
@@ -64,15 +69,17 @@ const PACKAGES: [Package; 6] = [
     // `crate_name` to `Some("ykman-cli")` once a stable crate is out.
     Package {
         name: "ykman",
+        executable: "ykman",
         formula: "ykman",
         crate_name: None,
         releases: "https://github.com/Yubico/yubikey-manager/releases",
         installs_on: |_| true,
     },
-    // `op`. Nobody needs it by default: `deps` asks for it while the 1Password
+    // Nobody needs it by default: `deps` asks for it while the 1Password
     // app runs. Homebrew has it as a cask.
     Package {
         name: one_password::PACKAGE,
+        executable: one_password::EXECUTABLE,
         formula: one_password::PACKAGE,
         crate_name: None,
         releases: "https://www.1password.dev/cli/get-started/",
@@ -93,7 +100,17 @@ impl Package {
     pub fn path(&self) -> Option<PathBuf> {
         match Tool::named(self.name) {
             Some(tool) => tool.path(),
-            None => which::which(self.name).ok(),
+            None => which::which(self.executable).ok(),
+        }
+    }
+
+    /// Where its executable is on `PATH`. For age that is `age` itself, while
+    /// [`Self::path`] is its `age-keygen`. Only `op` is never looked up there by
+    /// a debug build (see [`crate::installer_guard`]).
+    pub(super) fn on_path(&self) -> Option<PathBuf> {
+        match Tool::named(self.name) {
+            Some(Tool::OnePasswordCli) => self.path(),
+            _ => which::which(self.executable).ok(),
         }
     }
 

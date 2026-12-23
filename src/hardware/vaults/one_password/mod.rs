@@ -29,7 +29,7 @@ use crate::tools::Version;
 
 pub use self::checks::{MINIMUM_VERSION, PACKAGE, SERVICE_ACCOUNT_ENV};
 pub use self::desktop_app::PROCESS_LIST_BIN_ENV;
-pub use self::op::BIN_ENV;
+pub use self::op::{BIN_ENV, OP as EXECUTABLE};
 
 /// The `op` sopsy runs, resolved on `PATH`; `None` when not installed.
 pub fn resolved_path() -> Option<PathBuf> {
