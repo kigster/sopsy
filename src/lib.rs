@@ -266,6 +266,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn dispatch_stub_commands_are_ok() {
         let ui = test_ui();
         assert!(dispatch(&ui, Command::Check).is_ok());

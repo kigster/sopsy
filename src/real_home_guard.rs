@@ -204,6 +204,7 @@ mod tests {
     /// Not only the default places: an exported `SOPSY_KEYS_FILE` or
     /// `XDG_CONFIG_HOME` can put the developer's file anywhere.
     #[test]
+    #[serial_test::serial]
     fn a_unit_test_panics_outside_the_temp_dir() {
         for file in real_files() {
             assert_panics(&file);

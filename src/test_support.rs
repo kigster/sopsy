@@ -120,7 +120,8 @@ impl Drop for EnvGuard {
 }
 
 /// Changes the working directory for one test and restores it on drop. Every
-/// test using it is `#[serial]`.
+/// test using it is `#[serial]`, and so is every other unit test that reads or
+/// writes in the working directory.
 struct WorkingDirectory(PathBuf);
 
 impl WorkingDirectory {
