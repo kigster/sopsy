@@ -22,6 +22,7 @@
 
 pub mod age;
 pub mod brew;
+pub mod cargo;
 pub mod cli;
 pub mod commands;
 pub mod config;
@@ -32,6 +33,7 @@ pub(crate) mod fs_guard;
 pub mod git;
 pub mod hardware;
 pub mod help;
+pub(crate) mod installer_guard;
 pub mod keystore;
 pub(crate) mod platform;
 pub(crate) mod preflight;

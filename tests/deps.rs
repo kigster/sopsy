@@ -25,10 +25,15 @@ fn present(dir: &Path, name: &str) {
     write_exe(dir, name, "#!/bin/sh\nexit 0\n");
 }
 
-/// `sopsy` with a clean `SOPSY_BREW_BIN` so only the test's `PATH` decides.
-fn sopsy() -> Command {
+/// `sopsy` seeing only the tools in `bin`, its `brew` included when the test
+/// wrote one, and never a real installer.
+fn sopsy(bin: &Path) -> Command {
     let mut cmd = support::sopsy();
-    cmd.env_remove("SOPSY_BREW_BIN");
+    cmd.env("PATH", bin)
+        .env("SOPSY_BREW_BIN", bin.join("brew"))
+        .env("SOPSY_CARGO_BIN", bin.join("cargo"))
+        .env("CARGO_HOME", bin.join("cargo-home"))
+        .env_remove("CARGO_INSTALL_ROOT");
     cmd
 }
 
@@ -38,9 +43,8 @@ fn reports_nothing_to_do_when_all_present() {
     for tool in sopsy::commands::deps::dependencies() {
         present(bin.path(), tool);
     }
-    sopsy()
+    sopsy(bin.path())
         .args(["deps", "-y"])
-        .env("PATH", bin.path())
         .assert()
         .success()
         .stdout(predicate::str::contains("already installed"));
@@ -59,11 +63,7 @@ fn installs_only_missing_tools_via_brew() {
         &format!("#!/bin/sh\necho \"$@\" >> {log:?}\nexit 0\n"),
     );
 
-    sopsy()
-        .args(["deps", "-y"])
-        .env("PATH", bin.path())
-        .assert()
-        .success();
+    sopsy(bin.path()).args(["deps", "-y"]).assert().success();
 
     let recorded = fs::read_to_string(&log).unwrap();
     assert!(
@@ -87,11 +87,7 @@ fn installs_all_dependencies_when_none_present() {
         &format!("#!/bin/sh\necho \"$@\" >> {log:?}\nexit 0\n"),
     );
 
-    sopsy()
-        .args(["deps", "-y"])
-        .env("PATH", bin.path())
-        .assert()
-        .success();
+    sopsy(bin.path()).args(["deps", "-y"]).assert().success();
 
     let recorded = fs::read_to_string(&log).unwrap();
     assert!(
@@ -117,9 +113,8 @@ fn honors_brew_bin_override() {
         &format!("#!/bin/sh\necho \"$@\" >> {log:?}\nexit 0\n"),
     );
 
-    support::sopsy()
+    sopsy(bin.path())
         .args(["deps", "-y"])
-        .env("PATH", bin.path())
         .env("SOPSY_BREW_BIN", brew_dir.path().join("fake-brew"))
         .assert()
         .success();
@@ -143,9 +138,8 @@ fn dry_run_prints_command_without_running_brew() {
         &format!("#!/bin/sh\necho ran >> {log:?}\nexit 0\n"),
     );
 
-    sopsy()
+    sopsy(bin.path())
         .args(["deps", "--dry-run", "-y"])
-        .env("PATH", bin.path())
         .assert()
         .success()
         .stdout(
@@ -163,9 +157,8 @@ fn surfaces_brew_failure() {
     present(bin.path(), "age");
     // key-store plugins missing; brew exists but fails.
     write_exe(bin.path(), "brew", "#!/bin/sh\necho 'boom' >&2\nexit 1\n");
-    sopsy()
+    sopsy(bin.path())
         .args(["deps", "-y"])
-        .env("PATH", bin.path())
         .assert()
         .failure()
         .stderr(predicate::str::contains("brew").and(predicate::str::contains("failed")));
@@ -176,9 +169,8 @@ fn check_exits_nonzero_when_a_tool_is_missing() {
     let bin = TempDir::new().unwrap();
     present(bin.path(), "sops");
     // age and the key-store plugins missing.
-    sopsy()
+    sopsy(bin.path())
         .args(["deps", "--check"])
-        .env("PATH", bin.path())
         .assert()
         .failure()
         .stdout(predicate::str::contains("age is not installed"));
@@ -190,9 +182,8 @@ fn check_exits_zero_when_all_present() {
     for tool in sopsy::commands::deps::dependencies() {
         present(bin.path(), tool);
     }
-    sopsy()
+    sopsy(bin.path())
         .args(["deps", "--check"])
-        .env("PATH", bin.path())
         .assert()
         .success()
         .stdout(predicate::str::contains("all dependencies are installed"));
@@ -204,9 +195,8 @@ fn errors_with_guidance_when_brew_missing() {
     present(bin.path(), "sops");
     present(bin.path(), "age");
     // age-plugin-se missing AND no `brew` on PATH.
-    sopsy()
+    sopsy(bin.path())
         .args(["deps", "-y"])
-        .env("PATH", bin.path())
         .assert()
         .failure()
         .stderr(predicate::str::contains("brew.sh"));

@@ -74,6 +74,51 @@ pub(crate) fn write_sh_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     path
 }
 
+/// Changes environment variables for one test and restores them on drop, a
+/// failed assertion included. Every test using it is `#[serial]`.
+#[derive(Default)]
+pub(crate) struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+impl EnvGuard {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn set(self, name: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
+        let guard = self.remember(name);
+        // SAFETY: serialized via `#[serial]`.
+        unsafe { std::env::set_var(name, value) };
+        guard
+    }
+
+    pub(crate) fn remove(self, name: &'static str) -> Self {
+        let guard = self.remember(name);
+        // SAFETY: serialized via `#[serial]`.
+        unsafe { std::env::remove_var(name) };
+        guard
+    }
+
+    fn remember(mut self, name: &'static str) -> Self {
+        self.0.push((name, std::env::var_os(name)));
+        self
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        // Newest first, so a variable set twice gets its first value back.
+        for (name, value) in self.0.drain(..).rev() {
+            // SAFETY: serialized via `#[serial]`.
+            unsafe {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

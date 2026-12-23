@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::error::{Error, Result};
+use crate::tool_version::parse_version;
 
 /// The default Homebrew binary name.
 pub const BREW_BIN: &str = "brew";
@@ -19,7 +20,7 @@ pub const BREW_BIN_ENV: &str = "SOPSY_BREW_BIN";
 
 /// Resolve the `brew` binary to invoke, honoring [`BREW_BIN_ENV`].
 fn brew_bin() -> OsString {
-    std::env::var_os(BREW_BIN_ENV).unwrap_or_else(|| OsString::from(BREW_BIN))
+    crate::installer_guard::installer_binary(BREW_BIN_ENV, BREW_BIN)
 }
 
 /// Whether Homebrew is on `PATH` (or at [`BREW_BIN_ENV`]).
@@ -62,16 +63,35 @@ pub fn manages(formula: &str, binary: &Path) -> Result<bool> {
 /// Whether `brew list --versions <formula>` reports it installed. Homebrew
 /// exits non-zero for a formula it did not install.
 fn lists(formula: &str) -> Result<bool> {
+    Ok(!listed_versions(formula)?.is_empty())
+}
+
+/// The newest version of `formula` Homebrew has installed; `None` when it has
+/// none, or lists no version sopsy can read.
+pub fn installed_version(formula: &str) -> Result<Option<(u32, u32, u32)>> {
+    Ok(listed_versions(formula)?
+        .split_whitespace()
+        .skip(1)
+        .filter_map(parse_version)
+        .max())
+}
+
+/// The `sops 3.11.0 3.12.0` line of `brew list --versions <formula>`, empty for
+/// a formula Homebrew did not install.
+fn listed_versions(formula: &str) -> Result<String> {
     let output = Command::new(brew_bin())
         .args(["list", "--versions", formula])
         .stderr(Stdio::null())
         .output()?;
-    Ok(output.status.success() && !output.stdout.trim_ascii().is_empty())
+    if !output.status.success() {
+        return Ok(String::new());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 /// `brew --prefix <formula>`: where Homebrew keeps it
 /// (`/opt/homebrew/opt/sops`, a link into the `Cellar`).
-fn formula_prefix(formula: &str) -> Result<PathBuf> {
+pub fn formula_prefix(formula: &str) -> Result<PathBuf> {
     let output = Command::new(brew_bin())
         .args(["--prefix", formula])
         .output()?;
@@ -180,6 +200,23 @@ mod tests {
 
         fake_brew(dir.path(), &prefix, false, 0);
         assert!(!manages("sops", &sops).unwrap(), "not installed with brew");
+        clear();
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn the_newest_installed_version_is_reported() {
+        let dir = assert_fs::TempDir::new().unwrap();
+        for (listing, expected) in [
+            ("echo 'age 1.4.0_1 1.3.2'", Some((1, 4, 0))),
+            ("echo 'age HEAD-abcdef'", None),
+            ("exit 1", None),
+        ] {
+            let script = crate::test_support::write_sh_script(dir.path(), "brew", listing);
+            // SAFETY: serialized via `#[serial]`.
+            unsafe { std::env::set_var(BREW_BIN_ENV, script) };
+            assert_eq!(installed_version("age").unwrap(), expected, "{listing}");
+        }
         clear();
     }
 

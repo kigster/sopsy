@@ -118,6 +118,7 @@ pub fn sopsy_in(dir: &Path) -> Command {
     cmd.current_dir(dir)
         .env("SOPSY_KEYS_FILE", dir.join("key.txt"))
         .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
+        .env("SOPSY_CARGO_BIN", "/nonexistent/sopsy-test-cargo")
         .env_remove("SOPS_AGE_KEY")
         .env_remove("SOPS_AGE_KEY_FILE")
         .arg("--non-interactive");
