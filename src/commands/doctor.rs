@@ -492,7 +492,13 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn run_is_always_ok() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::KeysFileEnv::set(
+            crate::keystore::KEYS_FILE_ENV,
+            &dir.path().join("keys.txt"),
+        );
         // The doctor is informational and must never fail, regardless of the
         // surrounding environment.
         run(&ui()).unwrap();

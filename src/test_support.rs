@@ -1,6 +1,45 @@
 //! Helpers shared by the unit tests.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+
+use crate::keystore::{KEYS_FILE_ENV, SOPS_AGE_KEY_FILE_ENV};
+
+/// Points the keys file somewhere harmless, and restores the environment when
+/// dropped. Every test that reads or writes the keys file needs one, and is
+/// `#[serial]`: without it the path is the developer's own keys file.
+pub(crate) struct KeysFileEnv([(&'static str, Option<OsString>); 2]);
+
+impl KeysFileEnv {
+    /// Set `variable` to `path` and clear the other variable that names the
+    /// keys file.
+    pub(crate) fn set(variable: &'static str, path: &Path) -> Self {
+        let saved =
+            [KEYS_FILE_ENV, SOPS_AGE_KEY_FILE_ENV].map(|name| (name, std::env::var_os(name)));
+        // SAFETY: every test that uses this is `#[serial]`.
+        unsafe {
+            for (name, _) in &saved {
+                std::env::remove_var(name);
+            }
+            std::env::set_var(variable, path);
+        }
+        Self(saved)
+    }
+}
+
+impl Drop for KeysFileEnv {
+    fn drop(&mut self) {
+        for (name, value) in &self.0 {
+            // SAFETY: as above.
+            unsafe {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+}
 
 /// Write an executable script named `name` in `dir` running `body`, and return
 /// its path. This helper adds the `#!/bin/sh` line itself, so `body` holds

@@ -279,38 +279,7 @@ fn restrict(path: &Path, mode: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Points the keys file at `path` through `SOPS_AGE_KEY_FILE`, and back when
-    /// dropped. An inherited `SOPSY_KEYS_FILE` would win and take a test's
-    /// writes to someone's real keys file, so it is cleared meanwhile.
-    struct KeysFileEnv([(&'static str, Option<std::ffi::OsString>); 2]);
-
-    impl KeysFileEnv {
-        fn at(path: &Path) -> Self {
-            let saved =
-                [KEYS_FILE_ENV, SOPS_AGE_KEY_FILE_ENV].map(|name| (name, std::env::var_os(name)));
-            // SAFETY: every test that uses this is `#[serial]`.
-            unsafe {
-                std::env::remove_var(KEYS_FILE_ENV);
-                std::env::set_var(SOPS_AGE_KEY_FILE_ENV, path);
-            }
-            Self(saved)
-        }
-    }
-
-    impl Drop for KeysFileEnv {
-        fn drop(&mut self) {
-            for (name, value) in &self.0 {
-                // SAFETY: as above.
-                unsafe {
-                    match value {
-                        Some(value) => std::env::set_var(name, value),
-                        None => std::env::remove_var(name),
-                    }
-                }
-            }
-        }
-    }
+    use crate::test_support::KeysFileEnv;
 
     /// `keys_file` honors an explicit `SOPS_AGE_KEY_FILE`.
     #[serial_test::serial]
@@ -318,7 +287,7 @@ mod tests {
     fn keys_file_honors_explicit_override() {
         let dir = assert_fs::TempDir::new().unwrap();
         let keys = dir.path().join("custom/keys.txt");
-        let _env = KeysFileEnv::at(&keys);
+        let _env = KeysFileEnv::set(SOPS_AGE_KEY_FILE_ENV, &keys);
         assert_eq!(keys_file(), keys);
     }
 
@@ -326,7 +295,7 @@ mod tests {
     #[serial_test::serial]
     #[test]
     fn a_unit_test_never_gets_an_exported_keys_file() {
-        let _restore = KeysFileEnv::at(Path::new("/unused"));
+        let _restore = KeysFileEnv::set(SOPS_AGE_KEY_FILE_ENV, Path::new("/unused"));
         // SAFETY: serialized; `_restore` puts it back.
         unsafe { std::env::set_var(KEYS_FILE_ENV, "/custom/exported/keys.txt") };
         assert!(std::panic::catch_unwind(keys_file).is_err());
@@ -338,7 +307,7 @@ mod tests {
     fn store_identity_refuses_secret_key_material() {
         let dir = assert_fs::TempDir::new().unwrap();
         let keys = dir.path().join("new/keys.txt");
-        let _env = KeysFileEnv::at(&keys);
+        let _env = KeysFileEnv::set(KEYS_FILE_ENV, &keys);
         for (label, identity) in [
             ("ada", "AGE-SECRET-KEY-1CLASSIC"),
             ("ada", "AGE-SECRET-KEY-PQ-1HYBRID"),
@@ -391,7 +360,7 @@ mod tests {
     fn store_identity_appends_once() {
         let dir = assert_fs::TempDir::new().unwrap();
         let keys = dir.path().join("keys.txt");
-        let _env = KeysFileEnv::at(&keys);
+        let _env = KeysFileEnv::set(KEYS_FILE_ENV, &keys);
 
         let id = "AGE-PLUGIN-SE-1QXAMPLE";
         store_identity("admin", "age1se1abc", id).unwrap();
