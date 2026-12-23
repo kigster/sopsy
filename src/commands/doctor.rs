@@ -305,6 +305,26 @@ fn sops_version_line(found: (u32, u32, u32)) -> std::result::Result<String, Stri
     }
 }
 
+/// Report on a `.sops.yaml` that lists post-quantum recipients. A sops whose
+/// version is unreadable may well read them, so that is only a warning.
+fn post_quantum_recipients_check(ui: &Ui) {
+    use crate::sops::Support;
+
+    let support = crate::sops::post_quantum_support();
+    if matches!(support, Support::Unreadable(_)) {
+        ui.warn(format!(
+            ".sops.yaml lists post-quantum recipients, and the version of sops is not known: \
+             encrypting, editing and re-keying need sops {} or newer",
+            crate::sops::display_version(crate::sops::POST_QUANTUM_SINCE)
+        ));
+        return;
+    }
+    match post_quantum_recipients_line(support.allows_post_quantum()) {
+        Ok(line) => ui.info(line),
+        Err(line) => ui.failure(line),
+    }
+}
+
 /// The line for a `.sops.yaml` that lists post-quantum recipients: `Ok` (an
 /// info line) when the installed sops reads them, `Err` (a failure) otherwise.
 fn post_quantum_recipients_line(sops_reads_them: bool) -> std::result::Result<String, String> {
@@ -463,12 +483,7 @@ fn repo_checks(ui: &Ui) {
             Ok(()) => {
                 ui.success(".sops.yaml present and parses");
                 if matches!(crate::sops::lists_post_quantum_recipient(&root), Ok(true)) {
-                    match post_quantum_recipients_line(
-                        crate::sops::installed_supports_post_quantum(),
-                    ) {
-                        Ok(line) => ui.info(line),
-                        Err(line) => ui.failure(line),
-                    }
+                    post_quantum_recipients_check(ui);
                 }
                 recipient_tools_check(ui, &root);
             }
