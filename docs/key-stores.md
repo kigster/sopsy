@@ -19,7 +19,7 @@ The tier rule keeps a committed list from steering members onto a weaker key: `-
 `auto` walks the resulting list and takes the first store that works here. Stores this machine cannot support are skipped, and when that leaves a software store sopsy says why each hardware store was not used:
 
 - **Secure Enclave:** skipped on Linux, even with `age-plugin-se` installed: there the plugin only encrypts to a teammate's Enclave key. On a Mac with the plugin it is used. On a Mac that has an Enclave but not the plugin, sopsy never falls back to a weaker store by itself. Where Homebrew can install the plugin, a run at a terminal offers to do it; after a no you can stop (the default), use a YubiKey, or choose the keychain by name. Without a terminal sopsy stops and gives the command. Where Homebrew cannot, it stops and says [how to install the plugin by hand](#installing-the-plugin-by-hand). A Mac with no Enclave (Intel without a T2 chip) skips it.
-- **YubiKey:** skipped unless a PIV-capable YubiKey is plugged in. With one plugged in but no `age-plugin-yubikey`, it is skipped if a store earlier in the list already works, and sopsy stops otherwise.
+- **YubiKey:** skipped unless a [YubiKey with PIV](#which-yubikeys-work) is plugged in. With one plugged in but no `age-plugin-yubikey`, it is skipped if a store earlier in the list already works, and sopsy stops otherwise.
 - **Keychain:** skipped on Linux without a D-Bus session, or when no keyring answers on it within 5 seconds.
 - In an interactive run with several usable stores, sopsy asks, listing them in this order.
 - When no store works, sopsy stops before making a key and gives each store's reason: see [Machines with no key store](#machines-with-no-key-store).
@@ -146,7 +146,7 @@ This matters when simulating a **team on a single Mac** - e.g. exercising the ow
 A YubiKey keeps your private key on the device, so it never touches the disk. That suits machines without a Secure Enclave: Intel Macs and Linux. sopsy drives [`age-plugin-yubikey`](https://github.com/str4d/age-plugin-yubikey) to make the key, and `sops` calls the same plugin to decrypt with it. Only the public recipient (`age1tagpq1…`, `age1tag1…` or `age1yubikey1…`) is committed.
 
 ```bash
-brew install age-plugin-yubikey ykman   # ykman is only needed to set a separate PUK
+brew install age-plugin-yubikey ykman   # ykman sets a separate PUK, and tells whether a YubiKey has PIV
 sopsy doctor                            # check that the YubiKey is seen
 ```
 
@@ -243,6 +243,21 @@ API_KEY=…
 ```
 
 To have every member's `auto` prefer a plugged-in YubiKey over the Secure Enclave, list it first when you create the repository: `sopsy init --allow-stores yubikey,enclave`. For just yourself, set your own order: `export SOPSY_PRIVATE_KEY_STORE_PRIORITY=yubikey,enclave`.
+
+### Which YubiKeys work
+
+An age key lives in the YubiKey's PIV application, so sopsy needs a model that has it.
+
+| Model | Works |
+| --- | --- |
+| YubiKey 5 series, YubiKey 4, YubiKey Bio - Multi-protocol Edition | yes |
+| YubiKey Bio - FIDO Edition, YubiKey C Bio - FIDO Edition | no: it has no PIV |
+| Security Key series | no: it has no PIV |
+
+- **Recognizing one.** The USB name is enough for most YubiKeys. A FIDO Edition with firmware 5.8 and a YubiKey 5 with OTP switched off are both called `YubiKey FIDO+CCID`, so sopsy asks `ykman` about those.
+- **No PIV.** `sopsy doctor` and `--store yubikey` say so and name the model, and `auto` goes on to the next store. sopsy does not count such a YubiKey when it asks which one to use.
+- **PIV switched off.** `ykman config usb --enable PIV` switches it on.
+- **sopsy cannot tell,** because `ykman` is not installed or gives no clear answer: `doctor` says so instead of "available". `auto` and `--store yubikey` use the YubiKey after a warning. If it has no PIV after all, making the key fails. Pick another store with `--store`, or install `ykman` with `sopsy deps`.
 
 ### Which YubiKey key types sopsy makes
 
