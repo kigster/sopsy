@@ -76,7 +76,8 @@ sops on this machine would fail half way, so these stop first, and name the miss
 ## `deps-manifest.csv` records, and decides nothing
 
 - One row per tool sopsy installed or upgraded, through `tools::manifest`, in sopsy's config directory. Nothing reads it back: users change tools behind sopsy's back, so the copy on `PATH` is the only truth.
-- A row describes what is there after the change. An install is recorded only for a tool that had no copy before, neither on `PATH` nor in the installer's `bin`, so a later uninstall could not remove the user's own. One that `brew install` managed before it failed on another is recorded too.
+- **One rule:** a row means that sopsy ran the command and the tool changed between just before and just after it (`record_changes`). A changed version or a replaced executable proves it. The command's exit code does not: Homebrew can upgrade a tool and then fail to link it. An unreadable version proves nothing either.
+- An install is recorded only for a tool that had no copy before, neither on `PATH` nor in the installer's `bin`, so a later uninstall could not remove the user's own. `brew install` can upgrade such a copy, which is then an `upgrade`.
 - An installed copy that an older one hides on `PATH` is recorded where the installer put it, not as the older copy.
 - Failing to write it is one warning on stderr, never a failed install. A debug build silently skips the developer's own file.
 

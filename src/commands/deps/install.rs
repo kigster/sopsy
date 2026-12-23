@@ -2,7 +2,7 @@
 
 use super::packages;
 use crate::error::{Error, Result};
-use crate::tools::{Installer, Installers, Package, PendingInstallation, Tool};
+use crate::tools::{self, Installer, Installers, Package, Tool};
 use crate::ui::Ui;
 use crate::{brew, cargo};
 
@@ -127,10 +127,7 @@ impl Plan {
 
 impl Step {
     fn install(&self) -> Result<()> {
-        let pending = PendingInstallation::new(&self.installer, &self.tools);
-        let result = self.run_installer();
-        pending.record();
-        result
+        tools::record_install(&self.installer, &self.tools, || self.run_installer())
     }
 
     fn run_installer(&self) -> Result<()> {

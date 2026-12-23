@@ -635,7 +635,7 @@ sopsy adds a row for every tool it installs or upgrades, in `$XDG_CONFIG_HOME/so
 - **Every way in counts:** `deps`, `deps --upgrade`, the tools `init` installs, and the upgrades other commands offer.
 - **It starts empty.** Tools you installed earlier, or without sopsy, are not listed.
 - **It is a record only.** sopsy never reads it, so it can be out of date once you change a tool yourself. Edit or delete it as you like.
-- **Only what happened:** a declined, canceled, failed or `--dry-run` change adds nothing, and neither does an upgrade of a tool that was already the latest.
+- **Only what happened:** sopsy adds a row when it ran a command and the tool changed between just before and just after it. A declined, canceled or `--dry-run` change adds nothing, and neither does an upgrade of a tool that was already the latest. A command that changed the tool and then failed does add one.
 - It holds no secrets. If sopsy cannot write it, you get a warning and the tool is installed all the same.
 
 | Column | Value |

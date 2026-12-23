@@ -98,10 +98,9 @@ fn run_upgrade(requirement: &Requirement, found: Version, installer: &Installer)
     if let Some(caveat) = installer.caveat() {
         stderr::info(caveat);
     }
-    if let Err(err) = installer.upgrade() {
+    if let Err(err) = record_upgrade(installer, tool.package(), || installer.upgrade()) {
         return Upgrade::Failed(err);
     }
-    record_upgrade(installer, tool.package(), Some(found));
     match requirement.status() {
         Status::Met => match tool.version() {
             Ok(now) => Upgrade::Upgraded(now),
@@ -264,5 +263,19 @@ mod tests {
             attempt(Answer::Yes(true)),
             Ok(Upgrade::Upgraded((9, 0, 0)))
         ));
+    }
+
+    /// The user upgraded sops in another terminal while the prompt was open.
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial]
+    fn someone_elses_upgrade_is_not_recorded() {
+        let tools = crate::test_support::FakeTools::new();
+        tools.version("sops", "9.0.0");
+        let ui = Ui::scripted(vec![Answer::Yes(true)]);
+        let outcome = upgrade_outdated(&ui, &SOPS_POST_QUANTUM, (3, 11, 0)).unwrap();
+        assert!(matches!(outcome, Upgrade::Upgraded((9, 0, 0))));
+        let manifest = tools.repo().join("../config/deps-manifest.csv");
+        assert!(!manifest.exists());
     }
 }

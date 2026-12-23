@@ -77,8 +77,7 @@ fn upgrade_one(ui: &Ui, package: &Package) -> Result<()> {
     if let Some(caveat) = installer.caveat() {
         ui.info(caveat);
     }
-    installer.upgrade()?;
-    tools::record_upgrade(&installer, package, before);
+    tools::record_upgrade(&installer, package, || installer.upgrade())?;
     ui.success(outcome(package.name, before, package.version()));
     Ok(())
 }

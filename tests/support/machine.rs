@@ -72,8 +72,9 @@ impl Machine {
 
     pub fn write_package_managers(&self) {
         let root = self.dir.path().display().to_string();
-        // `brew upgrade` succeeds unless `brew.broken` exists. An upgraded age
-        // comes with its helpers.
+        // `brew upgrade` changes nothing and fails with `brew.broken`, and
+        // succeeds with `brew.current`. With `brew.unlinked` it upgrades, then
+        // fails to link. An upgraded age comes with its helpers.
         write_executable(
             self.path("brew"),
             format!(
@@ -86,13 +87,17 @@ impl Machine {
                  case \"$1\" in\n\
                  install) shift; for f in \"$@\"; do\n\
                    [ -f '{root}/brew.broken' ] || [ -f \"{root}/brew.broken.$f\" ] && exit 1\n\
+                   [ -f \"{root}/homebrew/bin/$f\" ] && continue\n\
                    printf '#!/bin/sh\\necho 9.0.0\\n' > \"{root}/homebrew/bin/$f\"\n\
                    chmod 755 \"{root}/homebrew/bin/$f\"\n\
                    [ \"$f\" = age ] && cp '{root}/helper' '{root}/bin/age-plugin-tag' \
                      && cp '{root}/helper' '{root}/bin/age-plugin-tagpq'; done; exit 0;;\n\
                  upgrade) echo 'brew output'\n\
                    [ -f '{root}/brew.broken' ] && exit 1\n\
+                   [ -f '{root}/brew.current' ] && exit 0\n\
+                   [ \"$(cat \"{root}/homebrew/$2.version\")\" = 9.0.0 ] && exit 0\n\
                    echo 9.0.0 > \"{root}/homebrew/$2.version\"\n\
+                   [ -f '{root}/brew.unlinked' ] && rm \"{root}/homebrew/bin/$2\" && exit 1\n\
                    [ \"$2\" = age ] && cp '{root}/helper' '{root}/bin/age-plugin-tag' \
                      && cp '{root}/helper' '{root}/bin/age-plugin-tagpq'\n\
                    exit 0;;\nesac\n"
@@ -108,6 +113,7 @@ impl Machine {
                  echo 'cargo output'\n\
                  [ -f '{root}/cargo.broken' ] && exit 101\n\
                  echo 0.6.0 > '{root}/cargo/age-plugin-yubikey.version'\n\
+                 [ -f '{root}/cargo.fails-late' ] && exit 101\n\
                  if [ ! -f \"{root}/cargo/bin/$3\" ] && [ \"$3\" != yubikey-crate ]; then\n\
                  printf '#!/bin/sh\\necho 0.6.0\\n' > \"{root}/cargo/bin/$3\"\n\
                  chmod 755 \"{root}/cargo/bin/$3\"; fi\n"
@@ -165,7 +171,8 @@ impl Machine {
 
     /// Uninstall `executable`, whoever installed it.
     pub fn remove(&self, executable: &str) {
-        for directory in ["bin", "cargo/bin", "homebrew/bin"] {
+        let keg = format!("homebrew/opt/{executable}/bin");
+        for directory in ["bin", "cargo/bin", "homebrew/bin", &keg] {
             let _ = std::fs::remove_file(self.path(directory).join(executable));
         }
     }

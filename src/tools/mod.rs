@@ -21,7 +21,7 @@ pub use catalog::Package;
 pub use hidden_copy::{HiddenCopy, newer_homebrew_copy};
 pub use install_choice::Installers;
 pub use installer::Installer;
-pub use manifest::{PendingInstallation, record_upgrade, written_path as manifest_written};
+pub use manifest::{record_install, record_upgrade, written_path as manifest_written};
 pub use repository::{
     encrypting_needs, own_yubikey_needs, own_yubikey_tag_keys, rekeying_needs, requirements,
 };

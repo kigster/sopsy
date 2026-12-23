@@ -200,6 +200,60 @@ fn a_tool_installed_before_the_command_failed_is_recorded() {
     );
 }
 
+/// Homebrew upgrades a tool and then fails to link it; Cargo fails late too.
+#[test]
+fn an_upgrade_is_recorded_even_when_the_command_then_fails() {
+    // `deps` offers the upgrade, and `deps --upgrade` just does it.
+    for arguments in [&["deps", "--yes"][..], &["deps", "--upgrade"]] {
+        let machine = Machine::new();
+        machine.homebrew("sops", "sops", "3.11.0");
+        machine.homebrew("age", "age", "9.0.0");
+        machine.homebrew("age", "age-keygen", "9.0.0");
+        machine.cargo_plugin();
+        for failure in ["brew.unlinked", "cargo.fails-late"] {
+            std::fs::write(machine.path(failure), "").unwrap();
+        }
+        machine
+            .piped(arguments)
+            .failure()
+            .stdout(contains("recorded in"))
+            .stderr(contains("could not upgrade sops"))
+            .stderr(contains("could not upgrade age-plugin-yubikey"));
+        assert_eq!(
+            rows(&machine),
+            [
+                row(
+                    &machine,
+                    "upgrade,sops,9.0.0,3.11.0,homebrew,sops",
+                    "homebrew/opt/sops/bin",
+                    "sops"
+                ),
+                row(
+                    &machine,
+                    "upgrade,age-plugin-yubikey,0.6.0,0.5.1,cargo,yubikey-crate",
+                    "cargo/bin",
+                    "age-plugin-yubikey"
+                ),
+            ],
+            "{arguments:?}"
+        );
+    }
+}
+
+#[test]
+fn an_unreadable_version_alone_is_no_upgrade() {
+    let machine = Machine::new();
+    machine.homebrew("ykman", "ykman", "unknown");
+    std::fs::write(machine.path("brew.current"), "").unwrap();
+    for _ in 0..2 {
+        machine
+            .piped(&["deps", "--upgrade"])
+            .success()
+            .stdout(contains("recorded in").not());
+    }
+    assert!(!manifest_of(&machine).exists(), "{:?}", rows(&machine));
+}
+
 /// `brew install` succeeds for a tool the user already has off `PATH`, but
 /// sopsy did not install that one.
 #[test]
