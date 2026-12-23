@@ -441,7 +441,8 @@ Two keys are not always two ways in: a Secure Enclave key and a keychain key of 
 
 `.sopsy.yml` is what members say about their keys, not proof. sopsy believes it only when it can see every key on this machine. Each of these turns those answers into "cannot tell":
 
-- a keys file with a passphrase, an entry without its public key, or a plaintext private key;
+- a keys file with a passphrase, or an entry without its public key;
+- a plaintext private key that `age-keygen` cannot read: age is missing or too old, or the line is damaged;
 - `SOPS_AGE_KEY` or `SOPS_AGE_KEY_CMD` in the environment.
 
 "Cannot tell" may be fine: a teammate who was added with `recipient add` has no `username`, for example. A break-glass key settles it.

@@ -151,8 +151,13 @@ pub(super) fn listing(contents: &[u8]) -> Listing {
             (label, comments) = (None, Vec::new());
         } else if line.starts_with('#') {
             comments.push(line.to_string());
-            if identity::holds_secret_key(line) {
+            if let Some(secret_key) = identity::secret_key_on(line) {
                 // A private key written there by hand is not a name to print.
+                listing.disabled.push(Disabled {
+                    line: index + 1,
+                    text: secret_key.to_string(),
+                    public_keys: Vec::new(),
+                });
                 continue;
             }
             if let Some(name) = line.strip_prefix(LABEL_PREFIX) {

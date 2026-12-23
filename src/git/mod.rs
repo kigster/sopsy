@@ -12,8 +12,6 @@ use std::time::Duration;
 use crate::error::{Error, Result};
 use crate::ui::Ui;
 
-mod time_limit;
-
 /// The name of the external binary this module drives.
 pub const GIT_BIN: &str = "git";
 
@@ -109,7 +107,10 @@ pub fn candidate_files(repo: &Path) -> Result<Vec<PathBuf>> {
 pub(crate) fn candidate_files_within(repo: &Path, limit: Duration) -> Result<Vec<PathBuf>> {
     let mut arguments = vec!["-c", "core.fsmonitor=false"];
     arguments.extend(LIST_CANDIDATES);
-    listed_files(time_limit::output(command(repo, &arguments), limit)?)
+    listed_files(crate::time_limit::output(
+        &mut command(repo, &arguments),
+        limit,
+    )?)
 }
 
 const LIST_CANDIDATES: [&str; 5] = [

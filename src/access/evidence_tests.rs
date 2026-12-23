@@ -236,7 +236,19 @@ fn good_news_needs_a_key_that_is_really_elsewhere() {
         let home = tempfile::tempdir().unwrap();
         let variables = furnish(home.path(), &keys, &mut numbers);
         let sources = Sources::in_environment(&|name| variables.get(name).cloned());
-        let machine = ThisMachine::with(LocalKeys::from(&sources), Some("ada".into()));
+        let has_age = !numbers.once_in(3);
+        let derive = |secrets: &[String]| {
+            secrets
+                .iter()
+                .map(|secret| {
+                    let holder = keys
+                        .iter()
+                        .find(|key| sample_secret_key(key.seed) == *secret);
+                    holder.filter(|_| has_age).map(|key| key.names[0].clone())
+                })
+                .collect()
+        };
+        let machine = ThisMachine::with(LocalKeys::from(&sources, &derive), Some("ada".into()));
         let members: Vec<Recipient> = keys
             .iter()
             .filter_map(|key| key.declared(&mut numbers))

@@ -436,7 +436,7 @@ fn a_file_sopsy_did_not_look_at_leaves_no_good_news() {
         hide(&project);
         let report = home.doctor(&project, &[]);
         let expected = if name == "pipe" {
-            "took more than"
+            "no answer within"
         } else {
             expected
         };
@@ -523,6 +523,138 @@ fn a_key_in_any_place_of_sops_leaves_no_good_news() {
         assert!(!report.contains("STANDIN"), "{name}: {report}");
     }
     assert!(!ran.exists(), "the command was run");
+}
+
+/// The secret keys `age-keygen` makes now, with their public keys: one of each
+/// kind it knows.
+fn new_plaintext_keys() -> Vec<(String, String)> {
+    let mut made = Vec::new();
+    for kind in ["-pq=false", "-pq"] {
+        let output = std::process::Command::new("age-keygen")
+            .arg(kind)
+            .output()
+            .unwrap();
+        let printed = String::from_utf8(output.stdout).unwrap();
+        let line = |start: &str| printed.lines().find_map(|line| line.strip_prefix(start));
+        if let (Some(public), Some(rest)) = (line("# public key: "), line("AGE-SECRET-KEY-")) {
+            made.push((format!("AGE-SECRET-KEY-{rest}"), public.to_string()));
+        }
+    }
+    made
+}
+
+/// A plaintext key is a known key of this machine, whatever its comment says.
+#[test]
+fn a_plaintext_key_is_recognised_without_its_comment() {
+    let home = Home::new();
+    let made = new_plaintext_keys();
+    assert!(!made.is_empty(), "age-keygen made no key");
+    for (secret, public) in made {
+        home.write_keys(&format!("# public key: {OTHER_MAC}\n{secret}\n"));
+        let project = home.project("plain", &["APP_TOKEN"], &[&public]);
+        let report = home.doctor(&project, &[]);
+        assert!(report.contains("✗ this project: nobody"), "{report}");
+        let project = home.project("vault", &["APP_TOKEN"], &[&public, BREAK_GLASS]);
+        let report = home.doctor(&project, &[]);
+        assert!(report.contains(SAFE), "{report}");
+    }
+}
+
+/// Without an answer from age, sopsy cannot tell, and it never shows the key.
+#[test]
+fn a_plaintext_key_age_does_not_know_leaves_a_doubt() {
+    let home = Home::new();
+    let project = home.project("plain", &["APP_TOKEN"], &[HERE, BREAK_GLASS]);
+    let (secret, _) = new_plaintext_keys().remove(0);
+    home.write_keys(&format!("{secret}\n"));
+    let seen = home.dir.path().join("seen");
+    let path = home.dir.path().join("age-keygen");
+    for (tool, body) in [
+        ("missing", None),
+        ("failing", Some("cat >&2; exit 1")),
+        ("silent", Some("exit 0")),
+        ("babbling", Some("cat")),
+        ("hanging", Some("exec sleep 60")),
+    ] {
+        let _ = std::fs::remove_file(&path);
+        if let Some(body) = body {
+            let script = format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", seen.display());
+            support::write_executable(&path, &script);
+        }
+        let run = home
+            .sopsy(&project)
+            .env("SOPSY_AGE_KEYGEN_BIN", &path)
+            .args(["doctor", "-v"])
+            .assert()
+            .success();
+        let output = run.get_output();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(report.contains(CANNOT_TELL), "{tool}: {report}");
+        assert!(!report.contains(SAFE), "{tool}: {report}");
+        let named = format!(
+            "{} holds a plaintext private key",
+            home.dir.path().join("keys.txt").display()
+        );
+        assert!(report.contains(&named), "{tool}: {report}");
+        for printed in [&output.stdout, &output.stderr] {
+            let printed = String::from_utf8_lossy(printed);
+            assert!(!printed.contains(&secret), "{tool} shows the key");
+        }
+    }
+    let arguments = std::fs::read_to_string(&seen).unwrap();
+    assert!(arguments.contains("-y"), "{arguments}");
+    assert!(!arguments.contains("SECRET"), "the key is an argument");
+}
+
+/// The whole story: a red line, the fix it names, and then a ✔. An unrelated
+/// plaintext key on the same machine does not stand in the way.
+#[test]
+fn a_break_glass_key_settles_the_warning() {
+    let home = Home::new();
+    let project = home.project("story", &["APP_TOKEN"], &[HERE]);
+    let member = format!("recipients:\n  - name: ada\n    public_key: {HERE}\n    username: ada\n");
+    std::fs::write(project.join(".sopsy.yml"), member).unwrap();
+    let (secret, _) = new_plaintext_keys().remove(0);
+    let default = home.dir.path().join("home/.config/sops/age");
+    std::fs::create_dir_all(&default).unwrap();
+    std::fs::write(default.join("keys.txt"), format!("{secret}\n")).unwrap();
+    // Re-keys the file for the recipients of .sops.yaml. The real one would ask
+    // the Secure Enclave.
+    let sops = home.dir.path().join("sops");
+    support::write_executable(
+        &sops,
+        "#!/bin/sh\ncase \"$*\" in *--version*) echo 'sops 3.13.3'; exit;; esac\n\
+         for file; do :; done\n\
+         { echo 'APP_TOKEN=ENC[x]'; n=0\n\
+         for key in $(grep -oE 'age1[0-9a-z]+' .sops.yaml | sort -u); do\n\
+         echo \"sops_age__list_${n}__map_recipient=$key\"; n=$((n+1)); done\n\
+         echo 'sops_mac=ENC[y]'; } > \"$file\"\n",
+    );
+    let sopsy = || {
+        let mut command = home.sopsy(&project);
+        command
+            .env("HOME", home.dir.path().join("home"))
+            .env("XDG_CONFIG_HOME", home.dir.path().join("home/.config"))
+            .env("SOPSY_SOPS_BIN", &sops);
+        command
+    };
+    sopsy()
+        .arg("doctor")
+        .assert()
+        .success()
+        .stdout(contains("✗ this project: nobody could open it again"))
+        .stdout(contains("sopsy recipient break-glass").and(contains("cannot tell").not()));
+    sopsy()
+        .args(["recipient", "break-glass", "-o", "vault-key"])
+        .env("SOPSY_ASSUME_YES", "1")
+        .assert()
+        .success();
+    assert!(!project.join("vault-key.private").exists());
+    sopsy()
+        .arg("doctor")
+        .assert()
+        .success()
+        .stdout(contains(SAFE).and(contains("cannot tell").not()));
 }
 
 /// The comment of a lost line is above the entry of a YubiKey.

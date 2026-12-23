@@ -5,7 +5,7 @@
 //!
 //! | Place | What sopsy does |
 //! | --- | --- |
-//! | `SOPS_AGE_KEY` | a doubt: a private key does not say its public key |
+//! | `SOPS_AGE_KEY` | a doubt: sopsy does not look at it |
 //! | `SOPS_AGE_KEY_CMD` | a doubt: sopsy never runs it to find out |
 //! | `SOPS_AGE_KEY_FILE` | read |
 //! | `sops/age/keys.txt` in `$XDG_CONFIG_HOME` (macOS too), `~/.config` or `~/Library/Application Support` | read |
@@ -62,10 +62,7 @@ impl Sources {
             }
         }
         for (name, reason) in [
-            (
-                SOPS_AGE_KEY_ENV,
-                "and a private key does not say whose it is",
-            ),
+            (SOPS_AGE_KEY_ENV, "and sopsy does not look at it"),
             (SOPS_AGE_KEY_CMD_ENV, "and sopsy does not run it"),
         ] {
             if set(name).is_some() {

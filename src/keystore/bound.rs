@@ -9,8 +9,9 @@ use crate::hardware::yubikey::IDENTITY_PREFIX as YUBIKEY_HANDLE;
 /// What is known about the keys sopsy or `sops` can use on this machine.
 ///
 /// The comments of a keys file say which public key an identity has. Only the
-/// handle of a YubiKey proves it. So a comment can say that a key is here, or
-/// that sopsy does not know where it is, but never that it is safe elsewhere.
+/// handle of a YubiKey and a plaintext private key prove it. So a comment can
+/// say that a key is here, or that sopsy does not know where it is, but never
+/// that it is safe elsewhere.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct LocalKeys {
     /// Public keys of those that would be lost with this machine: in its Secure
@@ -25,25 +26,31 @@ pub(crate) struct LocalKeys {
     pub(crate) doubts: Vec<String>,
 }
 
+/// Finds the public key of each secret key, or `None` when it cannot.
+pub(crate) type Derive<'a> = &'a dyn Fn(&[String]) -> Option<Vec<String>>;
+
 /// The keys in every place where sopsy or `sops` looks for one.
 pub(crate) fn local_keys() -> LocalKeys {
-    LocalKeys::from(&Sources::of_user())
+    LocalKeys::from(&Sources::of_user(), &crate::age::public_keys_of)
 }
 
+/// The line of a private key, the key, and the public keys noted for it.
+type Plaintext = (usize, String, Vec<String>);
+
 impl LocalKeys {
-    pub(crate) fn from(sources: &Sources) -> Self {
+    pub(crate) fn from(sources: &Sources, derive: Derive) -> Self {
         let mut found = Self {
             doubts: sources.doubts.clone(),
             ..Self::default()
         };
         for keys_file in &sources.keys_files {
-            found.add_file(keys_file);
+            found.add_file(keys_file, derive);
             found.add_index(&super::keychain_index_beside(keys_file));
         }
         found
     }
 
-    fn add_file(&mut self, keys_file: &Path) {
+    fn add_file(&mut self, keys_file: &Path, derive: Derive) {
         let Some(contents) = self.read(keys_file) else {
             return;
         };
@@ -56,12 +63,11 @@ impl LocalKeys {
         }
         let listing = contents::listing(&contents);
         self.unplaced.extend(listing.strays);
-        let (mut plaintext, mut unnamed) = (Vec::new(), Vec::new());
+        let (mut plaintext, mut unnamed) = (Vec::<Plaintext>::new(), Vec::new());
         for one in listing.identities {
             let (line, handle) = (one.entry.line, one.text().to_string());
-            if identity::holds_secret_key(&handle) {
-                plaintext.push(line);
-                self.bound.extend(one.public_keys);
+            if let Some(key) = identity::secret_key_on(&handle) {
+                plaintext.push((line, key.to_string(), one.public_keys));
             } else if handle.starts_with(YUBIKEY_HANDLE) {
                 let (proven, claimed): (Vec<_>, Vec<_>) = one
                     .public_keys
@@ -78,10 +84,11 @@ impl LocalKeys {
             }
         }
         for one in listing.disabled {
-            if identity::holds_secret_key(&one.text) {
-                plaintext.push(one.line);
+            // One that is commented out still is on this machine.
+            match identity::secret_key_on(&one.text) {
+                Some(key) => plaintext.push((one.line, key.to_string(), one.public_keys)),
+                None => self.unplaced.extend(one.public_keys),
             }
-            self.unplaced.extend(one.public_keys);
         }
         if !unnamed.is_empty() {
             self.doubts.push(format!(
@@ -91,13 +98,42 @@ impl LocalKeys {
             ));
         }
         if !plaintext.is_empty() {
-            plaintext.sort_unstable();
-            self.doubts.push(format!(
-                "{shown} holds a plaintext private key ({}), and sopsy cannot check which public \
-                 key it has",
-                super::line_numbers(&plaintext)
-            ));
+            self.add_plaintext(&shown.to_string(), plaintext, derive);
         }
+    }
+
+    /// Add the private keys of the keys file `shown`, all of them with one call
+    /// of `derive`.
+    fn add_plaintext(&mut self, shown: &str, found: Vec<Plaintext>, derive: Derive) {
+        let (valid, mut unknown): (Vec<_>, Vec<_>) = found
+            .into_iter()
+            .partition(|(_, key, _)| identity::check(key).is_ok());
+        let secret_keys: Vec<String> = valid.iter().map(|(_, key, _)| key.clone()).collect();
+        let derived = if secret_keys.is_empty() {
+            None
+        } else {
+            derive(&secret_keys)
+        };
+        if let Some(public_keys) = derived {
+            self.bound.extend(public_keys);
+            // The comments were not needed, and may be wrong.
+            self.unplaced
+                .extend(valid.into_iter().flat_map(|(_, _, noted)| noted));
+        } else {
+            unknown.extend(valid);
+        }
+        if unknown.is_empty() {
+            return;
+        }
+        let mut lines: Vec<usize> = unknown.iter().map(|(line, _, _)| *line).collect();
+        lines.sort_unstable();
+        self.bound
+            .extend(unknown.into_iter().flat_map(|(_, _, noted)| noted));
+        self.doubts.push(format!(
+            "{shown} holds a plaintext private key ({}), and `age-keygen -y` does not tell sopsy \
+             its public key: install or upgrade age, or remove the line if it is damaged",
+            super::line_numbers(&lines)
+        ));
     }
 
     fn add_index(&mut self, index: &Path) {
@@ -127,7 +163,7 @@ mod tests {
 
     fn keys_in(path: &Path) -> LocalKeys {
         let mut found = LocalKeys::default();
-        found.add_file(path);
+        found.add_file(path, &|_| None);
         found
     }
 
@@ -161,6 +197,45 @@ mod tests {
         assert_eq!(found.unplaced, ["age1yubikey1mine"]);
         assert_eq!(found.doubts.len(), 1);
         assert!(found.doubts[0].contains("(line 8)"), "{found:?}");
+    }
+
+    /// The comment may be missing or wrong, and the key commented out.
+    #[test]
+    fn a_plaintext_key_is_known_by_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("keys.txt");
+        let [one, two, three] = [1, 2, 3].map(sample_secret_key);
+        std::fs::write(
+            &path,
+            format!("# public key: age1wrong\n{one}\n# {two}\n# sopsy: {three}\n"),
+        )
+        .unwrap();
+        let calls = std::cell::Cell::new(0);
+        let derive = |keys: &[String]| {
+            calls.set(calls.get() + 1);
+            assert_eq!(keys.len(), 3);
+            let all = [(&one, "age1one"), (&two, "age1two"), (&three, "age1three")];
+            let public = |key| all.iter().find(|(secret, _)| *secret == key);
+            keys.iter()
+                .map(|key| public(key).map(|(_, public)| public.to_string()))
+                .collect()
+        };
+        let mut found = LocalKeys::default();
+        found.add_file(&path, &derive);
+        found.bound.sort();
+        assert_eq!(found.bound, ["age1one", "age1three", "age1two"]);
+        assert_eq!(found.unplaced, ["age1wrong"]);
+        assert!(found.doubts.is_empty(), "{found:?}");
+        assert_eq!(calls.get(), 1);
+
+        // A damaged key stays a doubt, and does not spoil the good ones.
+        let damaged = format!("{one}\n{two}\n{three}\nAGE-SECRET-KEY-1BROKEN\n");
+        std::fs::write(&path, damaged).unwrap();
+        let mut found = LocalKeys::default();
+        found.add_file(&path, &derive);
+        assert_eq!(found.bound.len(), 3);
+        assert!(found.doubts[0].contains("(line 4)"), "{found:?}");
+        assert!(!format!("{found:?}").contains("SECRET-KEY"), "{found:?}");
     }
 
     /// A line that is lost leaves its comment above the next entry.
