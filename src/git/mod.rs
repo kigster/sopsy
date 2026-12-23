@@ -185,7 +185,12 @@ pub fn is_tracked(repo: &Path, path: &Path) -> Result<bool> {
 /// Runs `git -C <repo> check-ignore <path>`: exit 0 means ignored, exit 1 means
 /// not ignored, and any other exit code is surfaced as [`Error::ProcessFailed`].
 pub fn is_ignored(repo: &Path, path: &Path) -> Result<bool> {
-    let path_str = path.to_string_lossy();
+    let mut path_str = path.to_string_lossy().into_owned();
+    // git reads a leading `:` as pathspec magic, and `check-ignore` refuses
+    // `--literal-pathspecs`.
+    if path_str.starts_with(':') {
+        path_str.insert_str(0, "./");
+    }
     // `--` keeps a path that starts with `-` from reading as an option.
     let output = git(repo, &["check-ignore", "--quiet", "--", &path_str])?;
     match output.status.code() {
@@ -209,8 +214,11 @@ pub fn stage(repo: &Path, files: &[PathBuf]) -> Result<Vec<PathBuf>> {
     if existing.is_empty() {
         return Ok(existing);
     }
-    // `--` guards against any path that looks like an option.
-    let mut args: Vec<String> = vec!["add".to_string(), "--".to_string()];
+    // `--` guards against any path that looks like an option, and a name
+    // holding `*` or `?` stages that one file, not its neighbours.
+    let mut args: Vec<String> = ["--literal-pathspecs", "add", "--"]
+        .map(String::from)
+        .to_vec();
     args.extend(
         existing
             .iter()
