@@ -642,7 +642,10 @@ fn the_enclave_plugin_on_a_linux_path_is_not_an_enclave() {
         .args(["init", "--allow-stores", "any", "--no-emergency-keys"])
         .arg("--skip-deps")
         .assert()
-        .success();
+        .success()
+        .stdout(predicate::str::contains(
+            "enclave not used: no Secure Enclave on this platform",
+        ));
     assert!(sb.read(".sopsy.yml").contains("store: keychain"));
     sb.assert_decrypts();
 }

@@ -16,7 +16,7 @@ With none of them set (`--allow-stores any`, no env var), `auto` tries `enclave,
 
 The tier rule keeps a committed list from steering members onto a weaker key: `--allow-stores file,keychain,enclave` still tries `enclave` first. Only you can rank a weaker store first, with the env var or `--store`.
 
-`auto` walks the resulting list and takes the first store that works here. Stores this machine cannot support are skipped:
+`auto` walks the resulting list and takes the first store that works here. Stores this machine cannot support are skipped, and when that leaves a software store sopsy says why each hardware store was not used:
 
 - **Secure Enclave:** skipped on Linux, even with `age-plugin-se` installed: there the plugin only encrypts to a teammate's Enclave key. On a Mac with the plugin it is used. On an Apple Silicon Mac without it, sopsy stops and tells you to install it (`sopsy deps`) rather than quietly falling back to a weaker store. Homebrew cannot install it on Intel Macs or before macOS 26, so without it those Macs skip the Enclave; a plugin you [install by hand](https://github.com/remko/age-plugin-se#installation) works.
 - **YubiKey:** skipped unless a PIV-capable YubiKey is plugged in. With one plugged in but no `age-plugin-yubikey`, it is skipped if a store earlier in the list already works, and sopsy stops otherwise.
