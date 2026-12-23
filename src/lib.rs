@@ -18,6 +18,7 @@
 //! - `platform` — the operating system, architecture and macOS release.
 //! - `preflight` — the startup check that sops reads post-quantum keys.
 //! - `projects` — the list of projects sopsy is used in.
+//! - `time_limit` — running a command that may never end.
 //! - `user_files` — sopsy's own files in the user's config directory.
 
 pub mod age;
@@ -43,6 +44,7 @@ pub(crate) mod regular_file;
 pub mod sops;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub(crate) mod time_limit;
 pub(crate) mod tool_version;
 pub mod tools;
 pub mod ui;

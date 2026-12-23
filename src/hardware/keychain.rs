@@ -15,13 +15,14 @@
 //! macOS, `secret-tool` elsewhere) so tests can inject a fake.
 
 use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Write};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::Availability;
 use crate::error::{Error, Result};
+use crate::time_limit;
 
 /// Environment variable that overrides the keyring binary.
 pub const BIN_ENV: &str = "SOPSY_KEYCHAIN_BIN";
@@ -92,34 +93,21 @@ fn known_secret_service_problem() -> Option<String> {
 /// fails silently when the service answers, and `secret-tool` prints why when
 /// it does not. No answer within `limit` counts as none.
 fn secret_service_problem(limit: Duration) -> Option<String> {
-    let mut lookup = Command::new(bin())
-        .args(read_args(false, "probe"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
-    let started = Instant::now();
-    let status = loop {
-        match lookup.try_wait().ok()? {
-            Some(status) => break status,
-            None if started.elapsed() >= limit => {
-                let _ = lookup.kill();
-                let _ = lookup.wait();
-                return Some(format!(
-                    "the Secret Service does not answer (waited {} seconds)",
-                    limit.as_secs()
-                ));
-            }
-            None => std::thread::sleep(Duration::from_millis(10)),
+    let mut lookup = Command::new(bin());
+    lookup.args(read_args(false, "probe"));
+    let output = match time_limit::output(&mut lookup, limit) {
+        Err(err) if err.kind() == ErrorKind::TimedOut => {
+            return Some(format!(
+                "the Secret Service does not answer (waited {} seconds)",
+                limit.as_secs()
+            ));
         }
+        output => output.ok()?,
     };
-    if status.success() {
+    if output.status.success() {
         return None;
     }
-    let mut stderr = Vec::new();
-    lookup.stderr.take()?.read_to_end(&mut stderr).ok()?;
-    String::from_utf8_lossy(&stderr)
+    String::from_utf8_lossy(&output.stderr)
         .lines()
         .find_map(|line| line.strip_prefix("secret-tool: "))
         .map(|problem| format!("the Secret Service does not answer: {}", problem.trim()))
@@ -360,7 +348,7 @@ mod tests {
     #[serial_test::serial]
     fn a_secret_service_that_hangs_is_given_up_on() {
         let (_dir, bin) = fake_keyring("exec sleep 60");
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         let problem = with_bin(&bin, || secret_service_problem(Duration::ZERO)).unwrap();
         assert!(problem.contains("does not answer (waited"), "{problem}");
         assert!(started.elapsed() < Duration::from_secs(30));

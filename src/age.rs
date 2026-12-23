@@ -49,8 +49,7 @@ pub fn resolved_path() -> Option<std::path::PathBuf> {
 
 /// The installed age version, from `age-keygen --version`.
 pub fn version() -> Result<(u32, u32, u32)> {
-    let output = Command::new(keygen_bin()).arg("--version").output()?;
-    crate::tools::parse_output("age", &output)
+    crate::tool_version::version_of("age", &keygen_bin())
 }
 
 /// Verify the `age-keygen` binary is available on `PATH` (or via

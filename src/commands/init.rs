@@ -9,9 +9,7 @@
 //! Every step is idempotent: existing files are preserved unless `--overwrite` is
 //! given, so re-running `init` is always safe.
 
-use std::ffi::OsString;
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 use crate::age::KeyType;
@@ -193,7 +191,7 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     };
     let config = Config {
         recipients: vec![recipient.clone()],
-        sops_version: detect_sops_version(),
+        sops_version: sops::version_text(),
         key_policy: (!required.is_empty()).then_some(KeyPolicy { allowed: required }),
         encrypted_globs,
         ..Config::default()
@@ -614,20 +612,6 @@ fn read_seed(root: &Path) -> Result<String> {
     Ok(ENV_EXAMPLE_TEMPLATE.to_string())
 }
 
-/// Best-effort detection of the installed `sops` version (honoring the
-/// `SOPSY_SOPS_BIN` override). Returns `None` if it cannot be determined.
-fn detect_sops_version() -> Option<String> {
-    let bin =
-        std::env::var_os(sops::SOPS_BIN_ENV).unwrap_or_else(|| OsString::from(sops::SOPS_BIN));
-    let output = Command::new(bin).arg("--version").output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    // e.g. "sops 3.13.1 (latest)" -> "3.13.1"
-    text.split_whitespace().nth(1).map(str::to_string)
-}
-
 /// Print the closing health summary and the break-glass reminder.
 fn print_summary(ui: &Ui, recipient: &Recipient, has_break_glass: bool) {
     ui.banner_success("All set — your repository is ready");
@@ -688,14 +672,14 @@ mod tests {
 
     #[test]
     #[serial]
-    fn detect_sops_version_parses_real_output() {
+    fn the_recorded_sops_version_parses_real_output() {
         let dir = assert_fs::TempDir::new().unwrap();
         let fake = write_fake_sops(dir.path(), "echo 'sops 3.13.1 (latest)'\n");
         // SAFETY: serialized via `#[serial]`.
         unsafe {
             std::env::set_var(sops::SOPS_BIN_ENV, &fake);
         }
-        assert_eq!(detect_sops_version().as_deref(), Some("3.13.1"));
+        assert_eq!(sops::version_text().as_deref(), Some("3.13.1"));
         // SAFETY: see above.
         unsafe {
             std::env::remove_var(sops::SOPS_BIN_ENV);
@@ -704,7 +688,7 @@ mod tests {
 
     #[test]
     #[serial]
-    fn detect_sops_version_handles_failures() {
+    fn the_recorded_sops_version_handles_failures() {
         let dir = assert_fs::TempDir::new().unwrap();
 
         // Non-zero exit → None.
@@ -713,7 +697,7 @@ mod tests {
         unsafe {
             std::env::set_var(sops::SOPS_BIN_ENV, &failing);
         }
-        assert!(detect_sops_version().is_none());
+        assert!(sops::version_text().is_none());
 
         // Success but no version token → None.
         let blank = write_fake_sops(dir.path(), "echo ''\n");
@@ -721,14 +705,14 @@ mod tests {
         unsafe {
             std::env::set_var(sops::SOPS_BIN_ENV, &blank);
         }
-        assert!(detect_sops_version().is_none());
+        assert!(sops::version_text().is_none());
 
         // Missing binary → None.
         // SAFETY: serialized via `#[serial]`.
         unsafe {
             std::env::set_var(sops::SOPS_BIN_ENV, "/nonexistent/sops-xyz");
         }
-        assert!(detect_sops_version().is_none());
+        assert!(sops::version_text().is_none());
 
         // SAFETY: see above.
         unsafe {

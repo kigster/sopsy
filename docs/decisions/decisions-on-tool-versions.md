@@ -92,6 +92,7 @@ sops on this machine would fail half way, so these stop first, and name the miss
 - The prompt names the tool, its version, the version needed, why, and the exact command. For Cargo it adds that compiling can take minutes.
 - Notices and the package manager's output go to stderr, so the stdout of `sopsy decrypt` stays clean.
 - A version that cannot be read is a warning and never leads to an upgrade.
+- Every `--version` run goes through `tool_version::printed`, which turns off the online check of `sops --version` and waits at most 10 seconds. A tool that does not answer has an unreadable version, and is not asked again in the same run.
 
 ## Tests never reach a real installer
 
