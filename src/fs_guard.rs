@@ -269,6 +269,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn a_symlink_is_refused_naming_its_target() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("shared")).unwrap();
@@ -319,6 +320,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn a_repository_file_or_a_dangling_link_gets_its_own_fix() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("shared.yml"), "").unwrap();
@@ -374,6 +376,7 @@ mod tests {
     /// Issue #100: a link swapped in after the path was checked is refused at
     /// the open, not written through, and named as a repository file.
     #[test]
+    #[serial_test::serial]
     fn write_real_repo_file_refuses_a_link_made_after_the_check() {
         let dir = tempfile::tempdir().unwrap();
         let victim = dir.path().join("victim.yml");
@@ -400,6 +403,7 @@ mod tests {
     /// open is refused at the open. A helper that re-checks and then writes
     /// through `std::fs::write` would follow it.
     #[test]
+    #[serial_test::serial]
     fn write_real_repo_file_refuses_a_link_swapped_in_before_the_open() {
         let dir = tempfile::tempdir().unwrap();
         let victim = dir.path().join("victim");
@@ -437,6 +441,7 @@ mod tests {
 
     /// Issue #100: a link to a directory is named as a directory, not a file.
     #[test]
+    #[serial_test::serial]
     fn a_link_to_a_directory_says_directory() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("shared")).unwrap();
@@ -466,6 +471,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn create_real_file_refuses_a_link_and_keeps_its_target() {
         use std::io::Write;
         use std::os::unix::fs::PermissionsExt;

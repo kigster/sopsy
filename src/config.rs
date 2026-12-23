@@ -897,6 +897,7 @@ mod tests {
     /// in after `save`'s own checks.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn save_refuses_a_link_swapped_in_before_the_open() {
         use crate::fs_guard::race::swap_in_link;
         let mut cfg = Config::default();
@@ -918,6 +919,7 @@ mod tests {
     /// Issue #95: sopsy works on real files only, its own metadata included.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn a_symlinked_config_or_checksum_is_refused() {
         use std::os::unix::fs::symlink;
         let mut cfg = Config::default();

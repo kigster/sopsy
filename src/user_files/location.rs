@@ -94,15 +94,8 @@ mod tests {
     #[serial_test::serial]
     fn a_unit_test_gets_a_path_in_the_temp_directory_or_none() {
         let resolve_with = |config_dir: &std::path::Path| {
-            let original = std::env::var_os(CONFIG_DIR_ENV);
-            // SAFETY: serialized via `#[serial]`; restored below.
-            unsafe { std::env::set_var(CONFIG_DIR_ENV, config_dir) };
-            let resolved = std::panic::catch_unwind(|| path("x.csv"));
-            match original {
-                Some(value) => unsafe { std::env::set_var(CONFIG_DIR_ENV, value) },
-                None => unsafe { std::env::remove_var(CONFIG_DIR_ENV) },
-            }
-            resolved
+            let _env = crate::test_support::EnvGuard::new().set(CONFIG_DIR_ENV, config_dir);
+            std::panic::catch_unwind(|| path("x.csv"))
         };
         let dir = assert_fs::TempDir::new().unwrap();
         assert_eq!(

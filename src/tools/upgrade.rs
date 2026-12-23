@@ -169,13 +169,17 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn no_terminal_and_no_yes_never_upgrades() {
+        let _env = crate::test_support::EnvGuard::new().remove(crate::ui::ASSUME_YES_ENV);
         assert!(!agrees(&Ui::new(false, false, false)));
         assert!(agrees(&Ui::new(false, false, false).with_yes_flag(true)));
     }
 
     #[test]
+    #[serial_test::serial]
     fn an_interactive_run_asks_first() {
+        let _env = crate::test_support::EnvGuard::new().remove(crate::ui::ASSUME_YES_ENV);
         assert!(!agrees(&Ui::scripted(vec![Answer::Yes(false)])));
         assert!(agrees(&Ui::scripted(vec![Answer::Yes(true)])));
     }
@@ -209,6 +213,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn every_outcome_but_success_says_what_to_do() {
         let explain = |outcome: Upgrade| outcome.problem(&YUBIKEY_TAG, (0, 5, 1));
         assert_eq!(explain(Upgrade::Upgraded((0, 6, 0))), None);

@@ -1,5 +1,8 @@
 //! A guard for the process's working directory and environment.
 
+// The one place under `tests/` that may change them; see `clippy.toml`.
+#![allow(clippy::disallowed_methods)]
+
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -30,7 +33,12 @@ pub struct CwdEnvGuard {
 }
 
 impl CwdEnvGuard {
+    #[track_caller]
     pub fn new() -> Self {
+        assert!(
+            serial_test::is_locked_serially(None),
+            "a test that changes the environment or working directory must be #[serial]"
+        );
         let mut guard = Self {
             original_cwd: env::current_dir().expect("the working directory should exist"),
             original_vars: Vec::new(),

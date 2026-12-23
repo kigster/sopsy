@@ -98,6 +98,7 @@ mod tests {
     /// nested file the rule covers is selected even though no single-level
     /// glob reaches it. A gitignored one is not.
     #[test]
+    #[serial_test::serial]
     fn a_nested_file_a_creation_rule_covers_is_selected() {
         let dir = TempDir::new().unwrap();
         let repo = dir.path();
@@ -124,6 +125,7 @@ mod tests {
     /// Review of #40: a broad rule selects only `*.encrypted` names, never a
     /// README or fixture that merely contains `ENC[`.
     #[test]
+    #[serial_test::serial]
     fn a_broad_rule_selects_only_encrypted_names() {
         let dir = TempDir::new().unwrap();
         let repo = dir.path();
@@ -141,6 +143,7 @@ mod tests {
     /// A rule regex sopsy cannot read makes the rules unfollowable; discovery
     /// says so instead of missing nested files silently.
     #[test]
+    #[serial_test::serial]
     fn rules_sopsy_cannot_read_draw_a_warning() {
         let dir = TempDir::new().unwrap();
         let repo = dir.path();
@@ -162,6 +165,7 @@ mod tests {
     /// tree (sparse checkout, or deleted) cannot be re-keyed; discovery warns,
     /// which `RequireYes` turns into a refusal.
     #[test]
+    #[serial_test::serial]
     fn a_tracked_file_missing_from_the_tree_draws_a_warning() {
         let dir = TempDir::new().unwrap();
         let repo = dir.path();
@@ -189,6 +193,7 @@ mod tests {
     /// Review of #40: a rule without a `path_regex` covers every file, as in
     /// sops, so discovery follows it to nested files.
     #[test]
+    #[serial_test::serial]
     fn a_catch_all_rule_reaches_nested_files() {
         let dir = TempDir::new().unwrap();
         let repo = dir.path();
@@ -209,6 +214,7 @@ mod tests {
     /// rules is refused, like one reached through a glob.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn a_nested_symlink_reached_through_the_rules_is_refused() {
         let (_dir, repo, outside) = repo_and_outside();
         git(&repo, &["init", "-q"]);
@@ -226,6 +232,7 @@ mod tests {
     /// Issue #40: without git the rules cannot be followed; discovery keeps
     /// the glob matches and says why it may have missed nested files.
     #[test]
+    #[serial_test::serial]
     fn without_git_discovery_falls_back_to_the_globs_and_warns() {
         let dir = TempDir::new().unwrap();
         let repo = dir.path();
@@ -249,6 +256,7 @@ mod tests {
     /// `.sops.yaml` itself is never selected, even by a catch-all rule, and a
     /// repository without `.sops.yaml` raises no warning.
     #[test]
+    #[serial_test::serial]
     fn the_rules_never_select_sops_yaml_and_need_a_sops_yaml() {
         let dir = TempDir::new().unwrap();
         let repo = dir.path();

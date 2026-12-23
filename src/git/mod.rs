@@ -403,6 +403,7 @@ mod tests {
     /// swapped in after `ensure_gitignored`'s own check.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn ensure_gitignored_refuses_a_link_swapped_in_before_the_open() {
         use crate::fs_guard::race::swap_in_link;
         let dir = assert_fs::TempDir::new().unwrap();
@@ -421,6 +422,7 @@ mod tests {
     /// Issue #95: the `.gitignore` sopsy edits must be a real file.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn ensure_gitignored_refuses_a_symlinked_gitignore() {
         let dir = assert_fs::TempDir::new().unwrap();
         std::fs::write(dir.path().join("shared-ignore"), ".env\n").unwrap();

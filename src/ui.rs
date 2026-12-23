@@ -992,22 +992,16 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn yes_flag_consents_to_overwrite_but_never_assumes_yes() {
-        let saved = std::env::var_os(ASSUME_YES_ENV);
-        // SAFETY: serialized with every other test that touches this variable.
-        unsafe { std::env::remove_var(ASSUME_YES_ENV) };
+        let env = crate::test_support::EnvGuard::new().remove(ASSUME_YES_ENV);
         let ui = Ui::new(false, false, false).with_yes_flag(true);
         assert!(ui.consents_to_overwrite());
         assert!(!ui.assumes_yes(), "--yes must not open trust gates");
 
         let plain = Ui::new(false, false, false);
         assert!(!plain.consents_to_overwrite());
-        unsafe { std::env::set_var(ASSUME_YES_ENV, "1") };
+        let _env = env.set(ASSUME_YES_ENV, "1");
         assert!(plain.assumes_yes());
         assert!(plain.consents_to_overwrite());
-        match saved {
-            Some(v) => unsafe { std::env::set_var(ASSUME_YES_ENV, v) },
-            None => unsafe { std::env::remove_var(ASSUME_YES_ENV) },
-        }
     }
 
     #[test]
@@ -1188,6 +1182,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn scripted_prompts_answer_through_the_real_widgets() {
         let opts = || vec!["a".to_string(), "b".to_string(), "c".to_string()];
         let ui = Ui::scripted(vec![
@@ -1264,6 +1259,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn a_canceled_or_empty_select_is_an_error() {
         let ui = Ui::scripted(vec![Answer::Keys(vec![Key::Cancel]), pick(0)]);
         let err = ui.select("pick", "--x", vec!["a".into()]).unwrap_err();

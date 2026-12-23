@@ -618,6 +618,7 @@ mod tests {
     /// one is reported, never written through.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn checksum_repair_keeps_the_mode_and_refuses_a_link() {
         use std::os::unix::fs::PermissionsExt;
         let dir = assert_fs::TempDir::new().unwrap();
@@ -647,6 +648,7 @@ mod tests {
     /// link swapped in after the doctor's own check.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn checksum_repair_refuses_a_link_swapped_in_before_the_open() {
         use crate::fs_guard::race::swap_in_link;
         let dir = assert_fs::TempDir::new().unwrap();
@@ -726,6 +728,7 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    #[serial_test::serial]
     fn capture_helpers_handle_success_failure_and_missing() {
         // Success with output.
         assert_eq!(capture_stdout("echo", &["hi"]).as_deref(), Some("hi"));

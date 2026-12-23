@@ -66,6 +66,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn a_pipe_a_device_and_a_directory_are_refused_at_once() {
         let dir = TempDir::new().unwrap();
         let fifo = dir.path().join("fifo");

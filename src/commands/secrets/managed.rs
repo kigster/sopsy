@@ -301,6 +301,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn outside_a_repository_nothing_is_managed() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(

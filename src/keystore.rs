@@ -456,7 +456,7 @@ fn restrict(path: &Path, mode: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::KeysFileEnv;
+    use crate::test_support::{EnvGuard, KeysFileEnv};
 
     #[test]
     fn recipients_belong_to_the_identity_below_them() {
@@ -504,9 +504,8 @@ mod tests {
     #[serial_test::serial]
     #[test]
     fn a_unit_test_never_gets_an_exported_keys_file() {
-        let _restore = KeysFileEnv::set(SOPS_AGE_KEY_FILE_ENV, Path::new("/unused"));
-        // SAFETY: serialized; `_restore` puts it back.
-        unsafe { std::env::set_var(KEYS_FILE_ENV, "/custom/exported/keys.txt") };
+        let _env = KeysFileEnv::set(SOPS_AGE_KEY_FILE_ENV, Path::new("/unused"));
+        let _exported = EnvGuard::new().set(KEYS_FILE_ENV, "/custom/exported/keys.txt");
         assert!(std::panic::catch_unwind(keys_file).is_err());
         assert!(std::panic::catch_unwind(keychain_index).is_err());
     }

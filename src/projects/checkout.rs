@@ -99,6 +99,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn a_subdirectory_belongs_to_its_repository() {
         let (_dir, root) = sandbox();
         let main = repository(&root, "main");
@@ -111,6 +112,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn a_linked_worktree_belongs_to_the_main_checkout() {
         let (_dir, root) = sandbox();
         let main = repository(&root, "main");
@@ -120,6 +122,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn a_worktree_of_a_bare_repository_has_no_main_checkout() {
         let (_dir, root) = sandbox();
         repository(&root, "main");
@@ -132,6 +135,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn a_submodule_is_its_own_project() {
         let (_dir, root) = sandbox();
         repository(&root, "library");
@@ -143,6 +147,7 @@ mod tests {
     /// Reading one of these as a file would wait forever, or never end.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn a_pipe_or_device_in_place_of_a_git_file_is_not_waited_for() {
         use regular_file::tests::{in_time, make_fifo};
         let (_dir, root) = sandbox();

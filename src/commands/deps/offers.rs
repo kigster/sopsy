@@ -139,7 +139,7 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn declining_the_sops_upgrade_leaves_sops_alone() {
-        use crate::test_support::write_sh_script;
+        use crate::test_support::{EnvGuard, write_sh_script};
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         std::fs::create_dir_all(root.join("homebrew/bin")).unwrap();
@@ -159,11 +159,10 @@ mod tests {
                 root.join("homebrew").display()
             ),
         );
-        // SAFETY: serialized via `#[serial]`.
-        unsafe {
-            std::env::set_var(sops::SOPS_BIN_ENV, &sops);
-            std::env::set_var(BREW_BIN_ENV, &brew);
-        }
+        let _env = EnvGuard::new()
+            .set(sops::SOPS_BIN_ENV, &sops)
+            .set(BREW_BIN_ENV, &brew)
+            .remove(crate::ui::ASSUME_YES_ENV);
 
         // The upgrade asks first at a terminal, and the answer is no.
         let ui = Ui::scripted(vec![Answer::Yes(false)]);
@@ -176,12 +175,6 @@ mod tests {
             }],
             &mut failures,
         );
-
-        // SAFETY: serialized via `#[serial]`.
-        unsafe {
-            std::env::remove_var(sops::SOPS_BIN_ENV);
-            std::env::remove_var(BREW_BIN_ENV);
-        }
         assert!(result.is_ok() && failures.is_empty(), "{failures:?}");
         let calls = std::fs::read_to_string(&log).unwrap_or_default();
         assert!(!calls.contains("upgrade"), "{calls}");

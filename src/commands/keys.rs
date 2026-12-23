@@ -898,41 +898,15 @@ mod tests {
 
     // ----- Interactive YubiKey flows, driven by a scripted Ui -------------
 
+    use crate::test_support::EnvGuard;
     use crate::ui::{Answer, Key};
     use serial_test::serial;
-    use std::ffi::OsString;
     use std::path::Path;
 
-    /// Sets environment variables for one test and restores them on drop.
-    struct Env(Vec<(&'static str, Option<OsString>)>);
-
-    impl Env {
-        fn set(vars: &[(&'static str, &str)]) -> Self {
-            let saved = vars
-                .iter()
-                .map(|(k, v)| {
-                    let old = std::env::var_os(k);
-                    // SAFETY: every test touching these is `#[serial]`.
-                    unsafe { std::env::set_var(k, v) };
-                    (*k, old)
-                })
-                .collect();
-            Env(saved)
-        }
-    }
-
-    impl Drop for Env {
-        fn drop(&mut self) {
-            for (k, old) in &self.0 {
-                // SAFETY: as above.
-                unsafe {
-                    match old {
-                        Some(v) => std::env::set_var(k, v),
-                        None => std::env::remove_var(k),
-                    }
-                }
-            }
-        }
+    /// Set every variable in `vars` until the guard drops.
+    fn set_env(vars: &[(&'static str, &str)]) -> EnvGuard {
+        vars.iter()
+            .fold(EnvGuard::new(), |env, (name, value)| env.set(name, value))
     }
 
     fn script(dir: &Path, name: &str, body: &str) -> String {
@@ -958,7 +932,7 @@ mod tests {
         serials: Option<&str>,
         existing: bool,
         ykman_exit: u8,
-    ) -> Env {
+    ) -> EnvGuard {
         let usb = script(
             dir,
             "usb",
@@ -996,7 +970,7 @@ esac"
             None => dir.join("no-ykman").to_string_lossy().into_owned(),
         };
         let keys_file = dir.join("keys.txt").to_string_lossy().into_owned();
-        Env::set(&[
+        set_env(&[
             (crate::keystore::KEYS_FILE_ENV, &keys_file),
             (yubikey::USB_LIST_BIN_ENV, &usb),
             ("SOPSY_AGE_PLUGIN_YUBIKEY_BIN", &plugin),
@@ -1190,7 +1164,7 @@ esac"
     fn with_no_other_store_sopsy_waits_for_the_yubikey() {
         let dir = tempfile::tempdir().unwrap();
         let no_usb = script(dir.path(), "usb", "exit 0");
-        let _env = Env::set(&[
+        let _env = set_env(&[
             (hardware::PRIORITY_ENV, "yubikey,keychain"),
             (yubikey::USB_LIST_BIN_ENV, &no_usb),
             ("SOPSY_KEYCHAIN_BIN", "/nonexistent/keyring"),
@@ -1205,7 +1179,7 @@ esac"
     fn the_store_is_chosen_from_a_menu_when_several_are_ready() {
         let dir = tempfile::tempdir().unwrap();
         let fake = script(dir.path(), "fake", "exit 0");
-        let _env = Env::set(&[
+        let _env = set_env(&[
             (hardware::PRIORITY_ENV, "enclave,keychain"),
             (hardware::enclave::PLUGIN_BIN_ENV, &fake),
             ("SOPSY_KEYCHAIN_BIN", &fake),

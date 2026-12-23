@@ -214,6 +214,7 @@ mod tests {
             .set("SOPSY_CONFIG_DIR", root.join("config"))
             .remove("CARGO_INSTALL_ROOT")
             .remove(crate::brew::BREW_BIN_ENV)
+            .remove(crate::ui::ASSUME_YES_ENV)
             .set(crate::cargo::CARGO_BIN_ENV, cargo)
             .set(yubikey::PLUGIN_BIN_ENV, plugin);
         (dir, env)

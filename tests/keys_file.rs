@@ -66,7 +66,8 @@ impl Home {
             .env("SOPSY_CONFIG_DIR", self.path("config"))
             .env("SOPSY_KEYS_FILE", self.keys_file())
             .env("SOPSY_AGE_PLUGIN_SE_BIN", self.path("fake-plugin"))
-            .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew");
+            .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
+            .env_remove("SOPSY_ASSUME_YES");
         command
     }
 

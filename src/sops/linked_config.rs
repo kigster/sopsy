@@ -115,6 +115,7 @@ mod tests {
     /// Issue #99: a linked config above every repository is the user's own,
     /// even from inside a repository below it.
     #[test]
+    #[serial_test::serial]
     fn a_linked_config_outside_every_repository_passes() {
         let (_dir, nested) = linked_tree();
         assert!(!refused(&nested));
@@ -125,6 +126,7 @@ mod tests {
     /// Review of #101: a linked config inside a repository is refused, also
     /// from a repository nested below it.
     #[test]
+    #[serial_test::serial]
     fn a_linked_config_inside_a_repository_is_refused() {
         let (dir, nested) = linked_tree();
         git_init(dir.path());
@@ -136,6 +138,7 @@ mod tests {
 
     /// Review of #101: a `.git` git cannot follow still marks a repository.
     #[test]
+    #[serial_test::serial]
     fn a_linked_config_beside_a_broken_git_entry_is_refused() {
         let (dir, nested) = linked_tree();
         std::fs::write(dir.path().join(".git"), "gitdir: /nonexistent\n").unwrap();
@@ -145,6 +148,7 @@ mod tests {
 
     /// A real config, or none, always passes.
     #[test]
+    #[serial_test::serial]
     fn a_real_config_or_none_passes() {
         let dir = assert_fs::TempDir::new().unwrap();
         git_init(dir.path());

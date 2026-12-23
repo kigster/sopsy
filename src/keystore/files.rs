@@ -161,6 +161,7 @@ mod tests {
 
     /// Nobody writes to the pipe, so a plain open would never return.
     #[test]
+    #[serial_test::serial]
     fn a_pipe_is_refused_without_waiting() {
         let dir = tempfile::tempdir().unwrap();
         let pipe = dir.path().join("pipe");

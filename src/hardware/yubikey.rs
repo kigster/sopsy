@@ -698,6 +698,7 @@ fn first_word_lowercase(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::EnvGuard;
 
     const IDENTITY_NEW: &str = "\
 #       Serial: 12345678, Slot: 3
@@ -1047,9 +1048,9 @@ age1tag1qsecond
         assert_eq!(TouchPolicy::parse(""), None);
     }
 
-    /// Points [`PLUGIN_BIN_ENV`] at a fake plugin, restoring it on drop.
+    /// Points [`PLUGIN_BIN_ENV`] at a fake plugin until dropped.
     struct FakePlugin {
-        saved: Option<OsString>,
+        _env: EnvGuard,
         _dir: tempfile::TempDir,
     }
 
@@ -1066,21 +1067,9 @@ age1tag1qsecond
         }
 
         fn at(path: std::path::PathBuf, dir: tempfile::TempDir) -> Self {
-            let saved = std::env::var_os(PLUGIN_BIN_ENV);
-            // SAFETY: every test using this guard is serialized.
-            unsafe { std::env::set_var(PLUGIN_BIN_ENV, path) };
-            Self { saved, _dir: dir }
-        }
-    }
-
-    impl Drop for FakePlugin {
-        fn drop(&mut self) {
-            // SAFETY: every test using this guard is serialized.
-            unsafe {
-                match self.saved.take() {
-                    Some(value) => std::env::set_var(PLUGIN_BIN_ENV, value),
-                    None => std::env::remove_var(PLUGIN_BIN_ENV),
-                }
+            Self {
+                _env: EnvGuard::new().set(PLUGIN_BIN_ENV, path),
+                _dir: dir,
             }
         }
     }
@@ -1129,29 +1118,15 @@ age1tag1qsecond
             "usb",
             "echo '  +-o YubiKey OTP+FIDO+CCID'",
         );
-        let saved: Vec<_> = [USB_LIST_BIN_ENV, PLUGIN_BIN_ENV, YKMAN_BIN_ENV]
-            .iter()
-            .map(|k| (*k, std::env::var_os(k)))
-            .collect();
-        // SAFETY: serialized.
-        unsafe {
-            std::env::set_var(USB_LIST_BIN_ENV, &usb);
-            std::env::set_var(PLUGIN_BIN_ENV, dir.path().join("no-plugin"));
-            std::env::set_var(YKMAN_BIN_ENV, dir.path().join("no-ykman"));
-        }
+        let env = EnvGuard::new()
+            .set(USB_LIST_BIN_ENV, &usb)
+            .set(PLUGIN_BIN_ENV, dir.path().join("no-plugin"))
+            .set(YKMAN_BIN_ENV, dir.path().join("no-ykman"));
         let present = probe();
         let ykman = ykman_available();
         let serials = known_serials();
-        unsafe { std::env::set_var(USB_LIST_BIN_ENV, dir.path().join("no-usb")) };
+        let _env = env.set(USB_LIST_BIN_ENV, dir.path().join("no-usb"));
         let absent = probe();
-        for (k, v) in saved {
-            unsafe {
-                match v {
-                    Some(v) => std::env::set_var(k, v),
-                    None => std::env::remove_var(k),
-                }
-            }
-        }
         assert!(
             matches!(present, Availability::MissingTool { install } if install.contains("age-plugin-yubikey"))
         );

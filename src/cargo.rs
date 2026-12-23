@@ -62,12 +62,17 @@ pub fn bin_directory() -> Option<PathBuf> {
 /// Where `cargo install` puts its `bin` directory: `CARGO_INSTALL_ROOT`, else
 /// `CARGO_HOME`, else `~/.cargo`.
 fn install_root() -> Option<PathBuf> {
+    install_root_below(crate::keystore::home_dir())
+}
+
+/// [`install_root`] for the user whose home directory is `home`.
+fn install_root_below(home: Option<PathBuf>) -> Option<PathBuf> {
     ["CARGO_INSTALL_ROOT", "CARGO_HOME"]
         .into_iter()
         .filter_map(std::env::var_os)
         .find(|value| !value.is_empty())
         .map(PathBuf::from)
-        .or_else(|| crate::keystore::home_dir().map(|home| home.join(".cargo")))
+        .or_else(|| home.map(|home| home.join(".cargo")))
 }
 
 /// The crates.io crate whose `cargo install` put `binary` (the copy on `PATH`)
@@ -320,9 +325,11 @@ ykman-cli v0.9.0:
     fn without_a_root_variable_the_home_directory_decides() {
         let _env = EnvGuard::new()
             .remove("CARGO_HOME")
-            .remove("CARGO_INSTALL_ROOT")
-            .set("HOME", "/home/someone");
-        assert_eq!(install_root(), Some(PathBuf::from("/home/someone/.cargo")));
+            .remove("CARGO_INSTALL_ROOT");
+        assert_eq!(
+            install_root_below(Some("/home/someone".into())),
+            Some(PathBuf::from("/home/someone/.cargo"))
+        );
     }
 
     #[test]

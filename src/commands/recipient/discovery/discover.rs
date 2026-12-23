@@ -143,6 +143,7 @@ mod tests {
     /// dropped; discovery warns, which `RequireYes` turns into a refusal.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn an_unreadable_candidate_draws_a_warning() {
         use std::os::unix::fs::PermissionsExt;
         let dir = TempDir::new().unwrap();

@@ -101,6 +101,7 @@ mod tests {
     /// real file in its own right.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn a_symlink_to_a_tracked_file_inside_the_repo_is_refused() {
         let (_dir, repo, _outside) = repo_and_outside();
         std::fs::create_dir(repo.join("secrets")).unwrap();

@@ -87,6 +87,7 @@ mod tests {
     /// Review of #98: a link swapped in after the destination was vetted is
     /// not followed, and the file it points at keeps its contents and mode.
     #[test]
+    #[serial_test::serial]
     fn write_never_follows_a_link_swapped_in_late() {
         let dir = tempfile::tempdir().unwrap();
         let victim = dir.path().join("victim");

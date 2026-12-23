@@ -215,6 +215,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn every_unmet_status_is_explained() {
         assert_eq!(SOPS_POST_QUANTUM.problem(&Status::Met), None);
         let explain = |status| AGE_TAG_HELPERS.problem(&status).unwrap();

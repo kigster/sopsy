@@ -289,6 +289,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn a_pipe_and_a_device_are_refused_at_once() {
         let dir = TempDir::new().unwrap();
         let fifo = dir.path().join("fifo");
