@@ -58,6 +58,10 @@ impl Machine {
             &format!("recipients:\n  - name: ada\n    public_key: {MINE}\n    store: yubikey\n"),
         );
         machine.sops("true");
+        // sopsy wants it on PATH before it encrypts to a tag key.
+        let helpers = machine.0.path().join("helpers");
+        std::fs::create_dir(&helpers).unwrap();
+        write_script(&helpers.join("age-plugin-tag"), "exit 1\n");
         machine
     }
 
@@ -103,7 +107,10 @@ impl Machine {
 
     fn sopsy(&self, arguments: &[&str]) -> Command {
         let mut command = self.0.sopsy();
+        let mut path = vec![self.0.path().join("helpers")];
+        path.extend(std::env::split_paths(&support::private_home::search_path()));
         command
+            .env("PATH", std::env::join_paths(path).unwrap())
             .env("SOPSY_SOPS_BIN", self.0.path().join("sops"))
             .env("EDITOR", "true")
             .args(arguments);
