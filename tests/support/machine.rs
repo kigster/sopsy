@@ -130,12 +130,12 @@ impl Machine {
             "age-plugin-yubikey" => {
                 "case \"$*\" in\n\
                  *--list*) cat \"$ROOT/slots\" 2>/dev/null;;\n\
-                 *--identity*) cat \"$ROOT/slots\"; echo AGE-PLUGIN-YUBIKEY-1OLD;;\n\
+                 *--identity*) cat \"$ROOT/slots\"; echo AGE-PLUGIN-YUBIKEY-1FAXYGMVPLQK;;\n\
                  *--generate*) echo '#       Serial: 1, Slot: 2'\n\
                    case \"$VERSION\" in\n\
                    0.5.*) echo '#    Recipient: age1yubikey1qnew';;\n\
                    *) echo '#    Recipient: age1tagpq1qnew';; esac\n\
-                   echo AGE-PLUGIN-YUBIKEY-1NEW;;\nesac"
+                   echo AGE-PLUGIN-YUBIKEY-1FEZ4WS6VRE6;;\nesac"
             }
             _ => "",
         };
@@ -213,7 +213,7 @@ impl Machine {
     pub fn owns_yubikey_key(&self, recipient: &str) {
         std::fs::write(
             self.path("keys.txt"),
-            format!("# sopsy: me\n# public key: {recipient}\nAGE-PLUGIN-YUBIKEY-1MINE\n"),
+            format!("# sopsy: me\n# public key: {recipient}\nAGE-PLUGIN-YUBIKEY-1F4Y5U3GMLTK7Q\n"),
         )
         .unwrap();
     }

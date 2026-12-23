@@ -99,7 +99,7 @@ use macos::read_mounts;
 fn read_mounts() -> io::Result<Vec<Mount>> {
     /// Many times what a machine with thousands of mounts needs.
     const SIZE_LIMIT: u64 = 16 * 1024 * 1024;
-    let mountinfo = super::regular_file::read(Path::new("/proc/self/mountinfo"), SIZE_LIMIT)?;
+    let mountinfo = crate::regular_file::read(Path::new("/proc/self/mountinfo"), SIZE_LIMIT)?;
     Ok(linux::parse_mountinfo(&mountinfo))
 }
 

@@ -58,7 +58,27 @@ That handle is **not** secret key material - the private key never leaves the Se
 
 > [!NOTE]
 >
-> Lose this file and you lose the *reference* to your Enclave key - re-run `sopsy join` (or `init`) to mint a fresh identity and get re-approved. The portable **break-glass** key is the repo-wide safety net.
+> Lose this file and you lose the *reference* to your Enclave key. [Restore it from a backup](#backups-of-your-keys-file); without one, re-run `sopsy join` (or `init`) to mint a fresh identity and get re-approved. The portable **break-glass** key is the repo-wide safety net.
+
+### Backups of your keys file
+
+The keys file lists every hardware key you have, and a Secure Enclave key exists only as its line there. So sopsy looks after it:
+
+- Before each change, it saves a dated copy in `keys-backups/` in sopsy's own directory (`$XDG_CONFIG_HOME/sopsy/`, or `~/.config/sopsy/`; `SOPSY_CONFIG_DIR` names another), readable only by you. It keeps the newest 20. If it cannot save a copy, it does not change the file.
+- It saves only valid identities, and replaces the file in one step.
+- If a line is malformed anyway, say after an edit by hand, `sops` rejects the whole file. sopsy warns with the line number and decrypts with the valid identities. This needs sops 3.11 or newer.
+
+```bash
+sopsy keys restore                                          # list the backups
+sopsy keys restore keys-2026-12-23T01-50-00.000Z.txt -n     # show what would change
+sopsy keys restore keys-2026-12-23T01-50-00.000Z.txt        # add what is missing, comment out malformed lines
+```
+
+The copies are not encrypted, because an Enclave or YubiKey entry is useless without the hardware. A plaintext private key (`AGE-SECRET-KEY-…`) is not, so sopsy leaves it out of the copy and tells you.
+
+> [!NOTE]
+>
+> A backup brings back the *reference* to a key, not the key. A Secure Enclave entry works only on the Mac that made it, and a YubiKey entry only with that YubiKey. On a new Mac, a restored Enclave entry is useless: get a new key with `sopsy join`. When the hardware itself is gone, that is what the break-glass key is for.
 
 ### Console session, Touch ID, and one-laptop testing
 
@@ -275,10 +295,10 @@ If the repository allows only `file`, an owner first replaces it in `key_policy.
 `rotate` leaves the old key in `keys.txt` and tells you which line it is on. Remove that line yourself once **all** of these are true:
 
 1. The rotation is merged, and every branch and clone you use has it. Until then, their files open only with the old key.
-2. `sopsy decrypt` works without the old key. Put a `#` in front of its line, or, when it is the only key in the file, move `keys.txt` aside: sops older than 3.11 refuses a keys file with no key in it.
+2. `sopsy decrypt` works without the old key. Put a `#` in front of its line, or, when it is the only key in the file, move `keys.txt` aside: sops older than 3.11 refuses a keys file with no key in it. Then put the line or the file back until all three are true.
 3. No other repository lists the old public key. `keys.txt` serves every repository on your machine: rotate in each one first.
 
-Then delete the line, or the whole file when only comments are left in it.
+Then delete the line, or the whole file when only comments are left in it. If you moved a copy of the file aside, delete that too: `sopsy doctor` looks only at `keys.txt`, so a forgotten copy stays in plaintext unnoticed. sopsy's own [backups](#backups-of-your-keys-file) never hold the old key.
 
 > [!WARNING]
 >

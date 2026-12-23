@@ -8,16 +8,19 @@
 //! has to be told where it is, or decryption fails with "identity did not match
 //! any of the recipients".
 //!
-//! This module owns two responsibilities:
+//! This module owns three responsibilities:
 //!
 //! 1. [`store_identity`] appends a freshly generated identity to the per-user
-//!    `keys.txt` that `sops` auto-discovers.
+//!    `keys.txt` that `sops` auto-discovers, and [`restore`] brings back one of
+//!    the [`backups`] made before each change.
 //! 2. [`configure_sops_env`] points `sops` at that file via
 //!    `SOPS_AGE_KEY_FILE`, so discovery is deterministic across `sops`/`age`
 //!    versions and platforms. `SOPSY_KEYS_FILE` wins over an inherited
 //!    `SOPS_AGE_KEY_FILE`. Secrets listed in the [`keychain_index`] are read
 //!    from the OS keyring and passed via `SOPS_AGE_KEY`. A user-supplied
 //!    `SOPS_AGE_KEY` turns all of this off.
+//! 3. [`health`] and [`plaintext_keys`] tell `sopsy doctor` what is wrong with
+//!    the file.
 //!
 //! No secret key is ever written here: [`store_identity`] refuses one. A keys
 //! file from sopsy 2.3.0 or older may still hold a member's secret from the
@@ -32,6 +35,24 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::error::{Error, Result};
+
+mod backups;
+mod bech32;
+mod change;
+mod contents;
+mod files;
+mod health;
+mod identity;
+mod restore;
+
+pub use backups::{Backup, Saved};
+pub use contents::Entry;
+pub use health::{Health, health};
+pub use identity::Flaw;
+pub use restore::{Malformed, Mode as RestoreMode, Plan as RestorePlan};
+
+use backups::Backups;
+use identity::holds_secret_key;
 
 /// Environment variable `sops` reads to locate an age identity file.
 pub const SOPS_AGE_KEY_FILE_ENV: &str = "SOPS_AGE_KEY_FILE";
@@ -82,20 +103,6 @@ fn resolve_keys_file() -> PathBuf {
     base.join("sops").join("age").join("keys.txt")
 }
 
-/// How every age secret key starts, classic or post-quantum.
-const SECRET_KEY_PREFIX: &str = "AGE-SECRET-KEY-";
-
-/// How an identity handle starts: it names a key that a plugin holds.
-const HANDLE_PREFIX: &str = "AGE-PLUGIN-";
-
-/// Whether `line` holds an age secret key, commented out or not.
-fn holds_secret_key(line: &str) -> bool {
-    let line = line.to_ascii_uppercase();
-    line.match_indices(SECRET_KEY_PREFIX).any(|(at, prefix)| {
-        line[at + prefix.len()..].starts_with(|c: char| c.is_ascii_alphanumeric())
-    })
-}
-
 /// A private key found in plaintext in the [`keys_file`]. It says where the key
 /// is and never what it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,11 +115,8 @@ pub struct PlaintextKey {
 
 /// The plaintext private keys in the [`keys_file`]; none without such a file.
 pub fn plaintext_keys() -> Result<Vec<PlaintextKey>> {
-    match std::fs::read(keys_file()) {
-        Ok(contents) => Ok(plaintext_keys_in(&String::from_utf8_lossy(&contents))),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(err) => Err(err.into()),
-    }
+    let contents = files::read(&keys_file())?.unwrap_or_default();
+    Ok(plaintext_keys_in(&String::from_utf8_lossy(&contents)))
 }
 
 fn plaintext_keys_in(contents: &str) -> Vec<PlaintextKey> {
@@ -125,6 +129,8 @@ fn plaintext_keys_in(contents: &str) -> Vec<PlaintextKey> {
                 line: index + 1,
                 public_key: public_key.take(),
             });
+        } else if contents::is_disabled_entry(line) {
+            public_key = None;
         } else if line.starts_with('#') {
             if let Some(noted) = line.split_whitespace().find(|w| w.starts_with("age1")) {
                 public_key = Some(noted.to_string());
@@ -141,48 +147,115 @@ fn plaintext_keys_in(contents: &str) -> Vec<PlaintextKey> {
 ///
 /// Idempotent: if the exact identity line is already present, the file is left
 /// unchanged. `label` and `public_key` are written as comments for humans. The
-/// file is restricted to `0600` and its directory to `0700`. Returns the path
-/// written so callers can show it.
+/// file gets mode `0600` and its directory `0700`. The old file is backed up
+/// first; without a backup nothing changes. Returns the path written so callers
+/// can show it.
 ///
-/// Fails, writing nothing, for anything but a handle: a secret key must never
-/// reach the disk.
+/// Fails, writing nothing, for anything but a valid handle: a secret key must
+/// never reach the disk, and one malformed line would make `sops` reject every
+/// identity in the file.
 pub fn store_identity(label: &str, public_key: &str, identity: &str) -> Result<PathBuf> {
-    let identity = identity.trim();
-    let entry = format!("# sopsy: {label}\n# public key: {public_key}\n{identity}\n");
-    if !identity.starts_with(HANDLE_PREFIX) || holds_secret_key(&entry) {
+    let entry = new_entry(label, public_key, identity.trim())?;
+    let path = keys_file();
+    prepare_directory_of(&path)?;
+    let saved = change::change(&path, &Backups::of_user, &|contents| {
+        if contents::is_encrypted(contents) {
+            return Err(Error::Validation(format!(
+                "{} is encrypted with a passphrase, so sopsy cannot add a key to it: decrypt it \
+                 first, or set {KEYS_FILE_ENV} to another file",
+                path.display()
+            )));
+        }
+        let is_stored = contents::identities(contents)
+            .iter()
+            .any(|stored| stored.entry.flaw.is_none() && stored.text() == identity.trim());
+        Ok((!is_stored).then(|| contents::append(contents, &entry)))
+    })?;
+    if let Some(saved) = saved {
+        warn_about_left_out_keys(&path, &saved);
+    }
+    Ok(path)
+}
+
+/// The lines [`store_identity`] adds, once they are known to be good.
+fn new_entry(label: &str, public_key: &str, identity: &str) -> Result<String> {
+    let entry = contents::entry_text(label, public_key, identity);
+    if !identity::is_handle(identity) || holds_secret_key(&entry) {
         return Err(Error::Validation(
             "refusing to write a private key to the keys file: only the handle of a key that \
              hardware holds may go there"
                 .into(),
         ));
     }
+    match contents::identities(entry.as_bytes()).as_slice() {
+        [only] if only.entry.flaw.is_none() && only.text() == identity => Ok(entry),
+        // A line break in the label would start a line of its own.
+        _ => Err(Error::Validation(format!(
+            "refusing to save the key `{}`: its identity, or its name, is malformed, and sops \
+             would then reject every key in the keys file",
+            label.escape_debug()
+        ))),
+    }
+}
 
+/// Say on stderr that a backup lacks the plaintext private keys of the file.
+fn warn_about_left_out_keys(path: &Path, saved: &Saved) {
+    if saved.left_out.is_empty() {
+        return;
+    }
+    crate::ui::stderr::warn(format!(
+        "the backup {} lacks the plaintext private key in {} ({}): backups are not encrypted, so \
+         sopsy never copies one there",
+        saved.path.display(),
+        path.display(),
+        line_numbers(&saved.left_out)
+    ));
+}
+
+/// `line 3`, or `lines 3, 7`.
+pub(crate) fn line_numbers(lines: &[usize]) -> String {
+    let numbers: Vec<String> = lines.iter().map(usize::to_string).collect();
+    let noun = if lines.len() == 1 { "line" } else { "lines" };
+    format!("{noun} {}", numbers.join(", "))
+}
+
+/// Every backup of a keys file sopsy made, newest first.
+pub fn backups() -> Result<Vec<Backup>> {
+    Ok(Backups::of_user()?.list()?)
+}
+
+/// What restoring `backup` would do to the [`keys_file`]. Changes nothing.
+pub fn plan_restore(backup: &Backup, mode: RestoreMode) -> Result<RestorePlan> {
+    let current = files::read(&keys_file())?.unwrap_or_default();
+    restore::plan(&current, &backup.contents, mode)
+}
+
+/// Carry out `plan`, after a backup of the current file, which is returned.
+/// Fails when the file is no longer what it was when the plan was made.
+pub fn restore(plan: &RestorePlan) -> Result<Option<Saved>> {
     let path = keys_file();
     prepare_directory_of(&path)?;
-
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    if existing.lines().any(|line| line.trim() == identity) {
-        return Ok(path);
+    let saved = change::change(&path, &Backups::of_user, &|contents| {
+        if contents != plan.before {
+            return Err(Error::Validation(format!(
+                "{} changed in the meantime, so nothing was restored; run the command again",
+                path.display()
+            )));
+        }
+        Ok(Some(plan.after.clone()))
+    })?;
+    if let Some(saved) = &saved {
+        warn_about_left_out_keys(&path, saved);
     }
-
-    let mut updated = existing;
-    if !updated.is_empty() && !updated.ends_with('\n') {
-        updated.push('\n');
-    }
-    updated.push_str(&entry);
-    std::fs::write(&path, updated)?;
-    restrict(&path, 0o600);
-    Ok(path)
+    Ok(saved)
 }
 
 /// The recipients the [`keys_file`] names in comments above an identity that
 /// starts with `identity_prefix`: `# public key: age1…`, as sopsy writes it, or
 /// a plugin's own `# Recipient: age1…`. Empty without a readable file.
 pub fn recipients_of(identity_prefix: &str) -> Vec<String> {
-    recipients_in(
-        &std::fs::read_to_string(keys_file()).unwrap_or_default(),
-        identity_prefix,
-    )
+    let contents = files::read(&keys_file()).ok().flatten().unwrap_or_default();
+    recipients_in(&String::from_utf8_lossy(&contents), identity_prefix)
 }
 
 fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
@@ -258,18 +331,29 @@ fn keychain_keys_in(contents: &str) -> Vec<String> {
 /// - Keys kept in the OS keyring are read and handed to this child process
 ///   only, via `SOPS_AGE_KEY`; `sops` merges them with the key file.
 ///
+/// - When the file has a malformed line, `sops` would reject all of it. The
+///   valid identities then go in `SOPS_AGE_KEY` too, instead of the file, and
+///   a warning names the bad lines.
+///
 /// A user-supplied `SOPS_AGE_KEY` (e.g. a restored break-glass key) is never
 /// touched.
 pub fn configure_sops_env(cmd: &mut Command) {
     if std::env::var_os(SOPS_AGE_KEY_ENV).is_some() {
         return;
     }
-    let secrets: Vec<String> =
+    let mut secrets: Vec<String> =
         keychain_keys_in(&std::fs::read_to_string(keychain_index()).unwrap_or_default())
             .iter()
             .filter_map(|pk| crate::hardware::keychain::read(pk).ok().flatten())
             .collect();
     let path = keys_file();
+    let from_file = identities_of_damaged_file(&path);
+    if !from_file.is_empty() {
+        cmd.env_remove(SOPS_AGE_KEY_FILE_ENV);
+        secrets.extend(from_file);
+        cmd.env(SOPS_AGE_KEY_ENV, secrets.join("\n"));
+        return;
+    }
     let explicit = std::env::var_os(KEYS_FILE_ENV).is_some();
     if path.exists() || (explicit && secrets.is_empty()) {
         cmd.env(SOPS_AGE_KEY_FILE_ENV, &path);
@@ -279,6 +363,47 @@ pub fn configure_sops_env(cmd: &mut Command) {
     if !secrets.is_empty() {
         cmd.env(SOPS_AGE_KEY_ENV, secrets.join("\n"));
     }
+}
+
+/// The valid identities of the keys file at `path` when it also has a malformed
+/// line, which is reported once on stderr. Empty for a good file, and for one
+/// with nothing valid in it, which `sops` then reports itself.
+///
+/// `sops` 3.11 and newer goes on when it cannot parse one of its key sources. An
+/// older one stops, if the damaged file is the one it always reads.
+fn identities_of_damaged_file(path: &Path) -> Vec<String> {
+    let Ok(Some(contents)) = files::read(path) else {
+        return Vec::new();
+    };
+    let identities = contents::identities(&contents);
+    let malformed: Vec<usize> = identities
+        .iter()
+        .filter(|identity| identity.entry.flaw.is_some())
+        .map(|identity| identity.entry.line)
+        .collect();
+    if malformed.is_empty() {
+        return Vec::new();
+    }
+    let usable: Vec<String> = identities
+        .iter()
+        .filter(|identity| identity.is_usable())
+        .map(|identity| identity.text().to_string())
+        .collect();
+    static WARNING: std::sync::Once = std::sync::Once::new();
+    WARNING.call_once(|| {
+        crate::ui::stderr::warn(format!(
+            "{} is damaged ({}), and sops rejects all of a damaged file. {} Run `sopsy doctor` \
+             for details, and `sopsy keys restore` to repair the file.",
+            path.display(),
+            line_numbers(&malformed),
+            match usable.len() {
+                0 => "It has no valid identity.".to_string(),
+                1 => "sopsy goes on with its one valid identity.".to_string(),
+                count => format!("sopsy goes on with its {count} valid identities."),
+            }
+        ));
+    });
+    usable
 }
 
 /// Make the directory of the keys file, or of a file beside it, ready to write.
@@ -405,7 +530,7 @@ mod tests {
         let keys = dir.path().join("keys.txt");
         let _env = KeysFileEnv::set(KEYS_FILE_ENV, &keys);
 
-        let id = "AGE-PLUGIN-SE-1QXAMPLE";
+        let id = "AGE-PLUGIN-SE-1VESKKEGWFK8LM";
         store_identity("admin", "age1se1abc", id).unwrap();
         store_identity("admin", "age1se1abc", id).unwrap();
 
@@ -416,5 +541,27 @@ mod tests {
             "identity written exactly once"
         );
         assert!(contents.contains("# public key: age1se1abc"));
+    }
+
+    /// The user decides on what they were shown, not on what came after.
+    #[serial_test::serial]
+    #[test]
+    fn a_plan_is_dropped_when_the_file_changed_since() {
+        let dir = assert_fs::TempDir::new().unwrap();
+        let keys = dir.path().join("keys.txt");
+        let _env = KeysFileEnv::set(KEYS_FILE_ENV, &keys);
+        let handle = identity::sample_handle("SE", 1);
+        let backup = Backup {
+            name: String::new(),
+            taken: std::time::SystemTime::now(),
+            source: String::new(),
+            path: PathBuf::new(),
+            contents: format!("{handle}\n").into_bytes(),
+        };
+        let plan = plan_restore(&backup, RestoreMode::Merge).unwrap();
+        std::fs::write(&keys, "# changed\n").unwrap();
+        let err = restore(&plan).unwrap_err().to_string();
+        assert!(err.contains("changed in the meantime"), "{err}");
+        assert_eq!(std::fs::read_to_string(&keys).unwrap(), "# changed\n");
     }
 }

@@ -25,7 +25,7 @@ const IDENTITY: &str = "\
 #   PIN policy: Once   (A PIN is required once per session, if set)
 # Touch policy: Cached (A physical touch is required for decryption, and is cached for 15 seconds)
 #    Recipient: age1tag1qfakerecipient
-AGE-PLUGIN-YUBIKEY-1QFAKESTUB
+AGE-PLUGIN-YUBIKEY-1VESKKEGQRTNPX
 ";
 
 /// Recipient output as printed by `--list`.
@@ -88,7 +88,7 @@ fn generate_passes_policies_and_parses_identity() {
 
     assert_eq!(id.store, Store::YubiKey);
     assert_eq!(id.public_key, "age1tag1qfakerecipient");
-    assert_eq!(id.identity, "AGE-PLUGIN-YUBIKEY-1QFAKESTUB");
+    assert_eq!(id.identity, "AGE-PLUGIN-YUBIKEY-1VESKKEGQRTNPX");
     assert_eq!(
         calls(dir.path()).trim(),
         "LC_ALL=C --generate --name=sopsy-kig --pin-policy=once --touch-policy=cached \
@@ -104,7 +104,7 @@ fn identity_for_rederives_an_existing_slot() {
 
     let id = with_plugin(&script, || yubikey::identity_for(12345678, 3).unwrap());
 
-    assert_eq!(id.identity, "AGE-PLUGIN-YUBIKEY-1QFAKESTUB");
+    assert_eq!(id.identity, "AGE-PLUGIN-YUBIKEY-1VESKKEGQRTNPX");
     assert_eq!(
         calls(dir.path()).trim(),
         "LC_ALL=C --identity --serial=12345678 --slot=3"

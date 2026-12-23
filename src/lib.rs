@@ -39,6 +39,7 @@ pub(crate) mod platform;
 pub(crate) mod preflight;
 pub(crate) mod projects;
 pub(crate) mod real_home_guard;
+pub(crate) mod regular_file;
 pub mod sops;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -161,6 +162,7 @@ fn dispatch(ui: &Ui, command: Command) -> Result<()> {
         Command::Set(args) => commands::env::set(ui, &args),
         Command::Unset(args) => commands::env::unset(ui, &args),
         Command::RotateDataKey(args) => commands::env::rotate_data_key(ui, &args),
+        Command::Keys(cmd) => commands::keys_file::run(ui, &cmd),
         Command::Yubikey(args) => crate::hardware::yubikey::passthrough(&args.args),
         Command::Enclave(args) => crate::hardware::enclave::passthrough(&args.args),
     }

@@ -4,24 +4,27 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::keystore::{KEYS_FILE_ENV, SOPS_AGE_KEY_FILE_ENV};
+use crate::user_files::CONFIG_DIR_ENV;
 
-/// Points the keys file somewhere harmless, and restores the environment when
+/// Points the keys file, and sopsy's own directory with the backups of it,
+/// somewhere harmless, and restores the environment when
 /// dropped. Every test that reads or writes the keys file needs one, and is
 /// `#[serial]`: without it the path is the developer's own keys file.
-pub(crate) struct KeysFileEnv([(&'static str, Option<OsString>); 2]);
+pub(crate) struct KeysFileEnv([(&'static str, Option<OsString>); 3]);
 
 impl KeysFileEnv {
     /// Set `variable` to `path` and clear the other variable that names the
-    /// keys file.
+    /// keys file. The backups go beside it.
     pub(crate) fn set(variable: &'static str, path: &Path) -> Self {
-        let saved =
-            [KEYS_FILE_ENV, SOPS_AGE_KEY_FILE_ENV].map(|name| (name, std::env::var_os(name)));
+        let saved = [KEYS_FILE_ENV, SOPS_AGE_KEY_FILE_ENV, CONFIG_DIR_ENV]
+            .map(|name| (name, std::env::var_os(name)));
         // SAFETY: every test that uses this is `#[serial]`.
         unsafe {
             for (name, _) in &saved {
                 std::env::remove_var(name);
             }
             std::env::set_var(variable, path);
+            std::env::set_var(CONFIG_DIR_ENV, path.with_file_name("sopsy"));
         }
         Self(saved)
     }
@@ -176,7 +179,7 @@ impl FakeTools {
             "age-plugin-yubikey",
             "0.6.0",
             "case \"$*\" in *--generate*) echo '#       Serial: 1, Slot: 2'\n\
-             echo '#    Recipient: age1yubikey1qnew'; echo AGE-PLUGIN-YUBIKEY-1NEW;; esac",
+             echo '#    Recipient: age1yubikey1qnew'; echo AGE-PLUGIN-YUBIKEY-1FEZ4WS6VRE6;; esac",
         );
         let usb = write_sh_script(dir.path(), "usb", "echo 'YubiKey OTP+FIDO+CCID'");
         let brew = write_sh_script(
@@ -257,7 +260,7 @@ impl FakeTools {
     pub(crate) fn owns(&self, public_key: &str) {
         std::fs::write(
             self.dir.path().join("keys.txt"),
-            format!("# sopsy: me\n# public key: {public_key}\nAGE-PLUGIN-YUBIKEY-1MINE\n"),
+            format!("# sopsy: me\n# public key: {public_key}\nAGE-PLUGIN-YUBIKEY-1F4Y5U3GMLTK7Q\n"),
         )
         .unwrap();
     }

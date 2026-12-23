@@ -13,6 +13,8 @@
 //!   Linux CI runner) a neutral "n/a (macOS only)" line is printed instead.
 //! - **Tools** — `sops`, `age`, `git` and the installed key-store plugins: where
 //!   each is on `PATH`, its version, and the version sopsy's keys need.
+//! - **Keys file** — malformed lines, duplicates, permissions and backups of
+//!   the per-user keys file.
 //! - **Repository** — whether the current directory is inside a git repo and
 //!   whether `.sops.yaml` / `.sopsy.yml` are present and parse.
 //! - **Recipients** — a break-glass emergency key reminder when `.sopsy.yml`
@@ -30,6 +32,8 @@ use crate::tools::{
 };
 use crate::ui::Ui;
 
+mod keys_file;
+
 /// External tools sopsy depends on, in the order they are probed.
 const REQUIRED_TOOLS: &[&str] = &["sops", "age", "git"];
 
@@ -43,6 +47,7 @@ pub fn run(ui: &Ui) -> Result<()> {
     system_checks(ui);
     tool_checks(ui);
     store_checks(ui);
+    keys_file::check(ui);
     repo_checks(ui);
 
     Ok(())

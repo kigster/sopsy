@@ -6,7 +6,7 @@ use std::path::PathBuf;
 /// Environment variable that names the directory of sopsy's per-user files.
 /// Only [`path`] reads it, so unlike `XDG_CONFIG_HOME` it moves neither the
 /// `sops` keys file nor another program's settings.
-const CONFIG_DIR_ENV: &str = "SOPSY_CONFIG_DIR";
+pub(crate) const CONFIG_DIR_ENV: &str = "SOPSY_CONFIG_DIR";
 
 /// The path of sopsy's per-user file `name`, whether or not it exists. `None`
 /// when no absolute directory is known. A unit test must first point it into

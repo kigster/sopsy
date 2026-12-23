@@ -172,7 +172,9 @@ fn last_byte(file: &mut File) -> io::Result<Option<u8>> {
     Ok(Some(byte[0]))
 }
 
-fn create_private_directory(directory: &Path) -> io::Result<()> {
+/// Create `directory` and its parents with mode 0700. One that exists keeps its
+/// mode.
+pub(crate) fn create_private_directory(directory: &Path) -> io::Result<()> {
     let mut builder = DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

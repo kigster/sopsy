@@ -18,7 +18,6 @@ use crate::config::CONFIG_FILE_NAME;
 mod checkout;
 mod list;
 mod mounts;
-mod regular_file;
 
 /// Environment variable that turns the list off when it is `0`.
 const REMEMBER_PROJECTS_ENV: &str = "SOPSY_REMEMBER_PROJECTS";
@@ -34,6 +33,7 @@ pub(crate) fn used_by(command: &Command) -> bool {
         Command::Completion(_)
             | Command::Deps(_)
             | Command::Enclave(_)
+            | Command::Keys(_)
             | Command::ListSupportedTypes
             | Command::Yubikey(_)
     )

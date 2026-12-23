@@ -50,11 +50,12 @@ pub fn run(ui: &Ui, command: &Command) -> Result<()> {
 }
 
 /// Whether the check runs before `command`. `doctor` and `deps` report an
-/// outdated sops themselves, and `completion` prints a script to be sourced.
+/// outdated sops themselves, `completion` prints a script to be sourced, and
+/// `keys` runs no sops.
 fn checks_before(command: &Command) -> bool {
     !matches!(
         command,
-        Command::Completion(_) | Command::Deps(_) | Command::Doctor
+        Command::Completion(_) | Command::Deps(_) | Command::Doctor | Command::Keys(_)
     )
 }
 

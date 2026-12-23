@@ -19,5 +19,6 @@ pub mod init;
 pub mod join;
 pub(crate) mod key_tools;
 pub(crate) mod keys;
+pub mod keys_file;
 pub mod recipient;
 pub mod secrets;

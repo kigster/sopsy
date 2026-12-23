@@ -1,0 +1,88 @@
+//! The doctor's report on the keys file and its backups. It names lines and
+//! files, never an identity.
+
+use crate::commands::keys_file::age;
+use crate::keystore::{self, Health, line_numbers};
+use crate::ui::Ui;
+
+/// Report on the keys file.
+pub(super) fn check(ui: &Ui) {
+    ui.header("Keys file");
+    match keystore::health() {
+        Ok(health) => report(ui, &health),
+        Err(err) => ui.failure(format!(
+            "cannot read {}: {err}",
+            keystore::keys_file().display()
+        )),
+    }
+}
+
+fn report(ui: &Ui, health: &Health) {
+    let path = health.path.display();
+    match &health.entries {
+        None => ui.info(format!("no keys file yet ({path})")),
+        Some(_) if health.is_encrypted => ui.info(format!(
+            "{path} is encrypted with a passphrase, so sopsy cannot check its entries"
+        )),
+        Some(entries) => {
+            let malformed: Vec<_> = entries
+                .iter()
+                .filter_map(|entry| Some((entry.line, entry.flaw?)))
+                .collect();
+            for (line, flaw) in &malformed {
+                ui.failure(format!("line {line} of {path} is malformed: {flaw}"));
+            }
+            if malformed.is_empty() {
+                ui.success(format!("{path}: {} valid", keys(entries.len())));
+            } else {
+                ui.warn(format!(
+                    "sops rejects a whole file for one malformed line. sopsy goes on with the {} \
+                     valid in it; repair the file with `sopsy keys restore`, or edit it",
+                    keys(entries.len() - malformed.len())
+                ));
+            }
+        }
+    }
+    for lines in &health.duplicates {
+        ui.warn(format!(
+            "{path} lists one key twice ({})",
+            line_numbers(lines)
+        ));
+    }
+    for (exposed, mode) in &health.exposed {
+        let private = if exposed.is_dir() { 700 } else { 600 };
+        ui.failure(format!(
+            "other users can get at {} (mode {mode:o}): run `chmod {private} '{}'`",
+            exposed.display(),
+            exposed.display()
+        ));
+    }
+    for leftover in &health.leftovers {
+        ui.warn(format!(
+            "{} was left behind when sopsy was killed. It may hold a copy of your keys, plaintext \
+             ones included: check that {path} has everything in it, then delete it",
+            leftover.display()
+        ));
+    }
+    match health.backup_times {
+        Some((newest, oldest)) => ui.success(format!(
+            "{} of the keys file, the newest from {}, the oldest from {}: `sopsy keys restore` \
+             lists them",
+            counted(health.backup_count, "backup"),
+            age(newest),
+            age(oldest)
+        )),
+        None => ui.info(
+            "no backups of the keys file yet: sopsy saves one before each change, for `sopsy keys \
+             restore`",
+        ),
+    }
+}
+
+fn keys(count: usize) -> String {
+    counted(count, "key")
+}
+
+fn counted(count: usize, noun: &str) -> String {
+    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
+}

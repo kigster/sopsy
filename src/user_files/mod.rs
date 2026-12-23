@@ -3,6 +3,7 @@
 //!
 //! - [`path`] names a file there.
 //! - [`append_row`] adds one row to a CSV file, creating it privately.
+//! - [`create_private_directory`] makes a directory there.
 //! - [`records`] reads a CSV file back, keeping what it cannot parse.
 //!
 //! These files are outside every repository and only the user controls them, so
@@ -11,5 +12,7 @@
 mod csv;
 mod location;
 
-pub(crate) use csv::{Record, append_row, records};
+pub(crate) use csv::{Record, append_row, create_private_directory, records};
+#[cfg(test)]
+pub(crate) use location::CONFIG_DIR_ENV;
 pub(crate) use location::path;

@@ -179,7 +179,7 @@ fn keygen_generates_and_prints_enclave_identity() {
         &plugin,
         &format!(
             "echo \"$@\" >> '{record}'\n\
-             cat <<'EOF'\n# public key: {fake_pubkey}\nAGE-PLUGIN-SE-1QFAKEIDENTITY\nEOF\n",
+             cat <<'EOF'\n# public key: {fake_pubkey}\nAGE-PLUGIN-SE-1VESKKEGWFK8LM\nEOF\n",
             record = record.display()
         ),
     );
@@ -207,7 +207,7 @@ fn keygen_generates_and_prints_enclave_identity() {
         "keygen should print the public key; got:\n{stdout}"
     );
     let stored = std::fs::read_to_string(&keys).expect("identity persisted");
-    assert!(stored.contains("AGE-PLUGIN-SE-1QFAKEIDENTITY"), "{stored}");
+    assert!(stored.contains("AGE-PLUGIN-SE-1VESKKEGWFK8LM"), "{stored}");
     // The trailing `--` args are forwarded verbatim to age-plugin-se keygen.
     let logged = std::fs::read_to_string(&record).unwrap();
     assert!(
@@ -741,7 +741,7 @@ fn join_generates_enclave_identity_with_fake_plugin() {
     let plugin = dir.path().join("age-plugin-se");
     write_script(
         &plugin,
-        &format!("cat <<'EOF'\n# public key: {fake_pub}\nAGE-PLUGIN-SE-1QFAKE\nEOF\n"),
+        &format!("cat <<'EOF'\n# public key: {fake_pub}\nAGE-PLUGIN-SE-1VESKKEGWFK8LM\nEOF\n"),
     );
     guard.set_current_dir(dir.path());
 
@@ -846,7 +846,7 @@ fn join_without_touch_id_passes_access_control_none() {
         &plugin,
         &format!(
             "echo \"$@\" >> '{record}'\n\
-             cat <<'EOF'\n# public key: {fake_pub}\nAGE-PLUGIN-SE-1QFAKE\nEOF\n",
+             cat <<'EOF'\n# public key: {fake_pub}\nAGE-PLUGIN-SE-1VESKKEGWFK8LM\nEOF\n",
             record = record.display()
         ),
     );
@@ -881,7 +881,7 @@ fn join_without_touch_id_passes_access_control_none() {
     // The identity handle landed in the redirected keystore, not the real one.
     let keys = std::fs::read_to_string(dir.path().join("age-keys.txt")).unwrap();
     assert!(
-        keys.contains("AGE-PLUGIN-SE-1QFAKE"),
+        keys.contains("AGE-PLUGIN-SE-1VESKKEGWFK8LM"),
         "identity should be stored in SOPSY_KEYS_FILE; got:\n{keys}"
     );
 }

@@ -6,8 +6,8 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use super::regular_file;
 use crate::git::path_from_bytes;
+use crate::regular_file;
 
 /// Far more than the one path a `.git` file or `commondir` holds.
 const SIZE_LIMIT: u64 = 64 * 1024;

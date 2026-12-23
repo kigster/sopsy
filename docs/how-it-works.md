@@ -102,7 +102,7 @@ flowchart TD
 | `commands/`   | One module per subcommand (`init`, `join`, `approve`, `recipient`, `secrets`, `check`, `deps`, …).               |
 | `sops/`       | Wraps `sops` (`encrypt`, `decrypt`, `edit`, `updatekeys`).                                                       |
 | `hardware/`   | Private-key stores: `enclave.rs` wraps `age-plugin-se`, `yubikey.rs` wraps `age-plugin-yubikey` (and `ykman`), `keychain.rs` wraps `security` / `secret-tool`. |
-| `keystore.rs` | The per-user `keys.txt` that holds identity handles, and the `SOPS_AGE_KEY_FILE` it points `sops` at.            |
+| `keystore.rs` | The per-user `keys.txt` that holds identity handles, the `SOPS_AGE_KEY_FILE` it points `sops` at, and the [backups](key-stores.md#backups-of-your-keys-file) of it. |
 | `age.rs`      | Wraps `age-keygen` for portable keys (break-glass and CI).                                                       |
 | `projects/`   | The [list of your projects](#the-list-of-your-projects), checked after a command succeeds.                       |
 | `user_files/` | Finds sopsy's own per-user directory, and reads and appends to CSV files there.                                  |

@@ -184,8 +184,8 @@ impl Ui {
 
     /// Whether the user consented in advance to replacing an existing file:
     /// the global `--yes`/`-y` flag or the [`ASSUME_YES_ENV`] opt-in. Used
-    /// only by `encrypt`/`decrypt`, where a replaced plaintext file is backed
-    /// up first.
+    /// only where the old file is backed up first: by `encrypt`/`decrypt` for a
+    /// plaintext file, and by `keys restore`.
     pub fn consents_to_overwrite(&self) -> bool {
         self.yes_flag || self.assumes_yes()
     }
