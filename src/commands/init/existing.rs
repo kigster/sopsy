@@ -24,13 +24,15 @@ pub(super) enum Existing {
 /// outside sopsy to `sopsy doctor`.
 pub(super) fn find(root: &Path, overwrite: bool) -> Result<Existing> {
     let path = root.join(CONFIG_FILE_NAME);
-    if !path.exists() {
-        return Ok(Existing::Nothing);
-    }
     match Config::load_unverified(&path) {
         Ok((config, _)) if overwrite => Ok(Existing::Config(Box::new(config))),
         Ok(_) => Ok(Existing::Config(Box::new(Config::load(&path)?))),
-        Err(error) if overwrite => Ok(Existing::Unreadable(error)),
+        Err(Error::FileNotFound(_)) => Ok(Existing::Nothing),
+        Err(error) if overwrite => match std::fs::read(&path) {
+            Ok(_) => Ok(Existing::Unreadable(error)),
+            // Missing permissions: there would be no copy, and no way to write.
+            Err(_) => Err(error),
+        },
         Err(error) => Err(Error::Validation(format!(
             "{error}\nNothing was changed. Correct the file, or upgrade sopsy if a newer version \
              wrote it. `sopsy init --overwrite` replaces it, and everything in it is lost"

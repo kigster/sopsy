@@ -82,6 +82,8 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 > - **Ctrl-C or Esc at an upgrade prompt now ends the command** with a non-zero exit. Until 2.3.0 it counted as a no. Answer no to carry on with the older tool.
 > - **`sopsy deps` and `init` may install `age-plugin-yubikey` with Cargo,** when Cargo's `bin` comes before Homebrew's on `PATH`, so the new copy is the one that runs. It compiles from source and can take minutes.
 > - **`.sopsy.yml` must be a file sopsy can keep whole.** A setting given twice in one section, or a whole number beyond 64 bits, is now an error even where sopsy does not know the setting. Before, sopsy dropped such settings when it saved the file. `recipient list`, `join` and `check` stop until the file is corrected; `decrypt` and `run` still work.
+> - **`sopsy recipient keygen` stops when `.sopsy.yml` is there but cannot be loaded,** or when git cannot read the repository. It used to go on as if every key store were allowed.
+> - **A `.sopsy.sha` that cannot be read is an error.** It used to count as missing, so the edit it would have shown went unnoticed.
 > - **`sopsy init` stops at a `.sopsy.yml` it cannot read,** or one that fails its checksum, instead of replacing it without a word. Correct the file, or run `sopsy doctor` to accept an edit made by hand.
 > - **`sopsy init` in a repository that has members makes no key and admits nobody.** It used to replace the member list with a new admin, whose key could not open the existing files. Use `sopsy join` or `sopsy recipient rotate`. Existing members and settings now stay; a flag changes only its own setting.
 > - **`sopsy init --overwrite` lists what will be lost and asks.** Without a terminal it now needs `-y`.

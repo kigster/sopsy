@@ -128,7 +128,8 @@ See `docs/guide-owner.md` and `docs/guide-member.md`. The secrets workflow sopsy
   The recipient `init` creates is named `admin` by default and is the first entry.
 - **`.sopsy.sha`** is a committed sidecar holding the SHA-256 of `.sopsy.yml`'s raw bytes, a `\n`, then the admin (first recipient) public key.
   - `Config::save` refreshes it on every write.
-  - `Config::load` verifies it; a missing sidecar counts as legacy and is accepted.
+  - `Config::load` verifies it; a missing sidecar counts as legacy and is accepted, one that cannot be read is an error.
+  - A `.sopsy.yml` that is there but does not load never counts as absent (`recipient::find_config`): a command that needs its policy or globs stops. `decrypt`, `run`, `edit`, `set` and `doctor` go on, since they need neither; `encrypt` and `dotenv` go on with a warning.
   - `sopsy doctor` repairs it through `Config::load_unverified`; this is doctor's only mutation.
   - It is tamper *evidence* only: anyone can recompute it, and Enclave age keys cannot sign.
 - **Onboarding is self-service.**

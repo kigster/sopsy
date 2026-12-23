@@ -483,9 +483,14 @@ impl Config {
         let (config, raw) = Self::load_unverified(path)?;
         let checksum_path = Self::checksum_path(path);
         crate::fs_guard::require_real_repo_file(&checksum_path)?;
-        if let Ok(stored) = std::fs::read_to_string(checksum_path)
-            && stored.trim() != config.compute_checksum(&raw)
-        {
+        // Only a missing sidecar is accepted: one that cannot be read may hold
+        // the checksum that gives an edit away.
+        let stored = match std::fs::read_to_string(&checksum_path) {
+            Ok(stored) => Some(stored),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => return Err(unreadable(&checksum_path, &err)),
+        };
+        if stored.is_some_and(|stored| stored.trim() != config.compute_checksum(&raw)) {
             return Err(Error::Validation(format!(
                 "{} failed its integrity check against {CHECKSUM_FILE_NAME} — \
                  it was edited outside sopsy. If the changes are intentional, \
@@ -508,10 +513,10 @@ impl Config {
     pub fn load_unverified(path: impl AsRef<Path>) -> Result<(Self, String)> {
         let path = path.as_ref();
         crate::fs_guard::require_real_repo_file(path)?;
-        if !path.exists() {
-            return Err(Error::FileNotFound(path.to_path_buf()));
-        }
-        let raw = std::fs::read_to_string(path)?;
+        let raw = std::fs::read_to_string(path).map_err(|err| match err.kind() {
+            std::io::ErrorKind::NotFound => Error::FileNotFound(path.to_path_buf()),
+            _ => unreadable(path, &err),
+        })?;
         let config = Self::from_yaml(&raw).map_err(|source| Error::Parse {
             path: path.to_path_buf(),
             source,
@@ -554,6 +559,11 @@ impl Config {
         self.save(&path)?;
         Ok(path)
     }
+}
+
+/// The error for a file that is there but cannot be read.
+fn unreadable(path: &Path, err: &std::io::Error) -> Error {
+    Error::Validation(format!("cannot read {}: {err}", path.display()))
 }
 
 #[cfg(test)]

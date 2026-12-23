@@ -91,16 +91,33 @@ pub(crate) fn load_config(repo: &Path) -> Result<Config> {
     }
 }
 
-/// The `encrypted_globs` of `repo`'s `.sopsy.yml`, or the built-in defaults
-/// when it is absent or unreadable (mid-`init`, before it is written). A
-/// symlinked `.sopsy.yml` or `.sopsy.sha` is an error, never a fallback:
-/// sopsy works on real files only.
-pub(crate) fn configured_globs(repo: &Path) -> Result<Vec<String>> {
-    match load_config(repo) {
-        Ok(config) => Ok(config.encrypted_globs),
-        Err(err @ (Error::Symlink(_) | Error::Symlinks(_))) => Err(err),
-        Err(_) => Ok(Config::default().encrypted_globs),
+/// The `.sopsy.yml` in `repo`, or `None` when there is none. One that is there
+/// but cannot be loaded is an error: its rules exist and nobody knows them, so
+/// it never counts as a repository without rules.
+fn find_config(repo: &Path) -> Result<Option<Config>> {
+    match Config::load_from_dir(repo) {
+        Ok(config) => Ok(Some(config)),
+        Err(Error::FileNotFound(_)) => Ok(None),
+        Err(other) => Err(other),
     }
+}
+
+/// [`find_config`] for the repository holding the current directory; `None`
+/// outside a repository. A repository git cannot read is an error too.
+fn current_config() -> Result<Option<Config>> {
+    match current_repo_root() {
+        Ok(repo) => find_config(&repo),
+        Err(Error::NotAGitRepo) => Ok(None),
+        Err(other) => Err(other),
+    }
+}
+
+/// The `encrypted_globs` of `repo`'s `.sopsy.yml`, or the built-in defaults
+/// when there is none. One that cannot be loaded is an error: re-keying by the
+/// defaults would miss files.
+pub(crate) fn configured_globs(repo: &Path) -> Result<Vec<String>> {
+    let config = find_config(repo)?.unwrap_or_default();
+    Ok(config.encrypted_globs)
 }
 
 /// Resolve and validate the path to `.sops.yaml` inside `repo`.
@@ -564,21 +581,13 @@ fn date_only(rfc3339: &str) -> &str {
 fn keygen(ui: &Ui, args: &RecipientKeygenArgs) -> Result<()> {
     ui.header("sopsy recipient keygen");
 
-    let allowed = current_repo_root()
-        .ok()
-        .map(|root| match Config::load_from_dir(root) {
-            Ok(config) => Ok(Some(config)),
-            Err(err @ (Error::Symlink(_) | Error::Symlinks(_))) => Err(err),
-            Err(_) => Ok(None),
-        })
-        .transpose()?
-        .flatten()
-        .map(|config| {
+    let allowed = match current_config()? {
+        Some(config) => {
             file_key::warn_before_policy_check(ui, &config);
-            config.allowed_stores()
-        })
-        .transpose()?
-        .flatten();
+            config.allowed_stores()?
+        }
+        None => None,
+    };
     let label = system_username().unwrap_or_else(|| "sopsy".to_string());
     let identity = keys::generate(
         ui,
