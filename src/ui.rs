@@ -32,6 +32,7 @@ use owo_colors::{OwoColorize, Style};
 use crate::error::{Error, Result};
 
 mod checklist;
+mod duration;
 mod fatal;
 mod printable;
 mod secret_screen;
@@ -120,6 +121,7 @@ pub(crate) enum Answer {
 
 #[cfg(test)]
 pub(crate) use checklist::Key;
+pub(crate) use duration::{duration, largest_units};
 pub(crate) use printable::printable;
 
 impl Ui {

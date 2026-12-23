@@ -1,0 +1,52 @@
+//! How sopsy writes the age of a join request and the time it has left.
+
+mod support;
+
+use std::path::Path;
+
+use assert_fs::TempDir;
+use predicates::prelude::*;
+
+const ALICE: &str = "recipients:\n  - name: alice\n    public_key: age1alice\n";
+const GRACE: &str = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kudwx8crqsv0s8a";
+
+fn repository(config: &str) -> TempDir {
+    let directory = TempDir::new().unwrap();
+    let git = std::process::Command::new("git")
+        .args(["init", "-q", "-b", "main"])
+        .current_dir(directory.path())
+        .status();
+    assert!(git.unwrap().success());
+    std::fs::write(directory.path().join(".sopsy.yml"), config).unwrap();
+    let rules = "creation_rules:\n  - path_regex: \\.encrypted$\n    age: age1alice\n";
+    std::fs::write(directory.path().join(".sops.yaml"), rules).unwrap();
+    directory
+}
+
+fn sopsy(directory: &Path, arguments: &[&str]) -> assert_cmd::assert::Assert {
+    support::sopsy()
+        .current_dir(directory)
+        .args(arguments)
+        .assert()
+}
+
+#[test]
+fn join_says_when_the_request_expires() {
+    let directory = repository(ALICE);
+    sopsy(directory.path(), &["join", "grace", "-p", GRACE])
+        .success()
+        .stdout(predicate::str::contains(
+            "this request expires after 3 days (set by",
+        ));
+}
+
+#[test]
+fn approve_says_how_old_a_request_is() {
+    let directory = repository(&format!(
+        "{ALICE}  - name: grace\n    public_key: {GRACE}\n    state: pending\n    \
+         requested_at: 2020-01-01T00:00:00Z\njoin_request_ttl: 72h\n"
+    ));
+    let run = sopsy(directory.path(), &["approve", "grace"]).failure();
+    let run = run.stderr(predicate::str::contains("the allowed window (3 days);"));
+    run.stdout(predicate::str::is_match(r"`grace` requested \d+ years ").unwrap());
+}

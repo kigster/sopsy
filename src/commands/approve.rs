@@ -264,7 +264,7 @@ fn check_freshness(
         Ok(age) => {
             ui.info(format!(
                 "`{name}` requested {} ago",
-                humantime::format_duration(Duration::from_secs(age.as_secs()))
+                crate::ui::duration(Duration::from_secs(age.as_secs()))
             ));
             if age > ttl && !allow_expired {
                 if interactive {
@@ -276,7 +276,7 @@ fn check_freshness(
                 return Err(Error::Validation(format!(
                     "`{name}`'s request is older than the allowed window ({}); ask them to re-run \
                      `sopsy join`, or pass --allow-expired to approve anyway",
-                    humantime::format_duration(ttl)
+                    crate::ui::duration(ttl)
                 )));
             }
             if age > ttl {

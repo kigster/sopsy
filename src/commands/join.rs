@@ -179,6 +179,6 @@ fn print_next_steps(ui: &Ui, name: &str, config: &Config, staged: bool) {
     ui.info("After they commit and merge, pull main and run `sopsy edit <file>` to unlock it.");
     ui.warn(format!(
         "Approve promptly: this request expires after {} (set by join_request_ttl).",
-        humantime::format_duration(config.resolved_request_ttl())
+        crate::ui::duration(config.resolved_request_ttl())
     ));
 }
