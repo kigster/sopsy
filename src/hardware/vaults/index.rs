@@ -155,7 +155,7 @@ fn update(vault: VaultKind, change: impl Fn(&mut String)) -> Result<PathBuf> {
     // The directory itself is locked, so no lock file is left beside the
     // user's keys file. Some network file systems cannot do that; the check
     // before the replacement still holds there.
-    let _lock = File::open(target.parent().unwrap_or(Path::new(".")))
+    let _lock = File::open(directory_of(&target))
         .and_then(|directory| directory.lock().map(|()| directory))
         .ok();
     for _ in 0..ATTEMPTS {
@@ -175,6 +175,14 @@ fn update(vault: VaultKind, change: impl Fn(&mut String)) -> Result<PathBuf> {
         "another program keeps changing {}, so sopsy left it alone",
         path.display()
     )))
+}
+
+/// The directory `path` is in. The parent of a bare file name is empty, which
+/// names no directory to open.
+fn directory_of(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
 }
 
 /// The keys in `contents`, the list for `vault`.
@@ -324,6 +332,31 @@ mod tests {
             }
         });
         assert_eq!(entries().unwrap().len(), 8);
+    }
+
+    /// `SOPSY_KEYS_FILE=keys.txt` puts the lists in the working directory.
+    #[test]
+    #[serial_test::serial]
+    fn a_change_waits_for_the_lock_wherever_the_list_is() {
+        let (dir, env) = home();
+        let env = env.enter(dir.path());
+        for keys_file in [dir.path().join("keys.txt"), PathBuf::from("keys.txt")] {
+            let _env = EnvGuard::new().set(KEYS_FILE_ENV, &keys_file);
+            let lock = File::open(dir.path()).unwrap();
+            lock.lock().unwrap();
+            let (sender, done) = std::sync::mpsc::channel();
+            let key = format!("age1n{}", keys_file.components().count());
+            let writer = std::thread::spawn(move || {
+                register("ada", &entry(Keychain, &key, None)).unwrap();
+                sender.send(()).unwrap();
+            });
+            let waited = done.recv_timeout(std::time::Duration::from_millis(300));
+            assert!(waited.is_err(), "{} ignores the lock", keys_file.display());
+            lock.unlock().unwrap();
+            writer.join().unwrap();
+        }
+        assert_eq!(entries().unwrap().len(), 2);
+        drop(env);
     }
 
     #[test]
