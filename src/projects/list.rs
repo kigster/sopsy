@@ -26,8 +26,8 @@ pub(super) type ReadMounts<'a> = &'a dyn Fn() -> io::Result<MountTable>;
 /// Make the list `file` hold `project` and no project that is gone.
 ///
 /// The file is read once, and written only when a row is added or removed. The
-/// mount table is read, at most once, only to add a project or when one on a
-/// mounted volume looks gone.
+/// mount table is read, at most once, only to add a project or when another one
+/// is on a mounted volume.
 pub(super) fn update(file: &Path, project: &Path, read_mounts: ReadMounts) -> io::Result<()> {
     let contents = read(file)?;
     let mounts = Mounts::new(read_mounts);
@@ -105,14 +105,15 @@ impl Row {
     /// - A network path is never touched: a dead mount could hang sopsy.
     /// - A project on a mounted volume is gone only while that volume is
     ///   mounted. Its mount point may outlast it as an ordinary folder, so
-    ///   the mount table decides, not the folder.
+    ///   the mount table decides, not the folder. It is asked first, because
+    ///   a share with a dead server may be mounted there by now.
     /// - A local path is taken to be local still. If one of its folders has
     ///   since become a symlink to a share, looking may wait for that server.
     fn is_gone(&self, mounts: &Mounts) -> bool {
         match &self.location {
             Location::Local => self.lacks_config(),
             Location::Mounted(_) => {
-                self.lacks_config() && mounts.location_of(&self.path) == self.location
+                mounts.location_of(&self.path) == self.location && self.lacks_config()
             }
             Location::Network(_) | Location::Unknown => false,
         }

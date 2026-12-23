@@ -197,6 +197,22 @@ fn a_project_on_a_volume_goes_only_while_the_volume_is_mounted() {
     assert!(sandbox.keeps_with(&present, &[(point, "apfs", true)]));
 }
 
+/// The path may lead to a share with a dead server by now.
+#[test]
+fn the_mount_table_is_read_before_a_path_on_a_volume_is_touched() {
+    let sandbox = Sandbox::new();
+    let volume = sandbox.root.join("volume");
+    let point = volume.to_str().unwrap();
+    let line = row("mounted", point, &volume.join("project"));
+    sandbox.write_list(std::slice::from_ref(&line));
+    // Looked at any earlier, the project would seem gone.
+    sandbox.update_with(|| {
+        sandbox.project("volume/project");
+        MountTable::macos(&[(point, "apfs", true)])
+    });
+    assert!(sandbox.contents().contains(&line));
+}
+
 #[test]
 fn network_and_unknown_projects_are_always_kept() {
     let sandbox = Sandbox::new();
