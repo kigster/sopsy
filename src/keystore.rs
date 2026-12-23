@@ -252,7 +252,8 @@ pub fn restore(plan: &RestorePlan) -> Result<Option<Saved>> {
 
 /// The recipients the [`keys_file`] names in comments above an identity that
 /// starts with `identity_prefix`: `# public key: age1…`, as sopsy writes it, or
-/// a plugin's own `# Recipient: age1…`. Empty without a readable file.
+/// a plugin's own `# Recipient: age1…`. What is noted above an entry that was
+/// put out of use is not about the next one. Empty without a readable file.
 pub fn recipients_of(identity_prefix: &str) -> Vec<String> {
     let contents = files::read(&keys_file()).ok().flatten().unwrap_or_default();
     recipients_in(&String::from_utf8_lossy(&contents), identity_prefix)
@@ -262,7 +263,9 @@ fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut named = Vec::new();
     for line in contents.lines().map(str::trim) {
-        if line.starts_with('#') {
+        if contents::is_disabled_entry(line) {
+            named.clear();
+        } else if line.starts_with('#') {
             named.extend(
                 line.split_whitespace()
                     .filter(|word| word.starts_with("age1"))
@@ -447,6 +450,25 @@ mod tests {
             ["age1tag1qmine", "age1tagpq1qtwo"]
         );
         assert!(recipients_in("", "AGE-PLUGIN-YUBIKEY-").is_empty());
+    }
+
+    /// `sopsy keys restore` turns a malformed line into such a comment.
+    #[test]
+    fn a_disabled_entry_keeps_its_recipient_to_itself() {
+        for disabled in [
+            "# malformed: AGE-PLUGIN-YUBIKEY-1BAD",
+            "# AGE-PLUGIN-YUBIKEY-1OFF",
+        ] {
+            let keys = format!(
+                "# public key: age1tag1qold\n{disabled}\n\
+                 # public key: age1yubikey1qmine\nAGE-PLUGIN-YUBIKEY-1A\n"
+            );
+            assert_eq!(
+                recipients_in(&keys, "AGE-PLUGIN-YUBIKEY-"),
+                ["age1yubikey1qmine"],
+                "{disabled}"
+            );
+        }
     }
 
     /// `keys_file` honors an explicit `SOPS_AGE_KEY_FILE`.
