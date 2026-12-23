@@ -37,7 +37,7 @@ The `justfile` is the task runner (`just <recipe>`); its recipes wrap `cargo`:
 
 - `just test`: `cargo test`
 - `just fmt`: `cargo fmt`
-- `just warnings`: `cargo clippy -- -D warnings`
+- `just warnings`: `cargo clippy --all-targets --all-features -- -D warnings`, as CI does. CI lints on Linux only, so run it on a Mac to check macOS-only code.
 - `just doctor`: runs `sopsy doctor`
 - `just publish`: the full release gate (fmt → warnings → test → package → publish-dry-run → `cargo publish`)
 

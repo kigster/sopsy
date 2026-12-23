@@ -17,7 +17,7 @@ sopsy is a security-conscious wrapper. It drives `sops`, `age` and the age plugi
 | 7   | Portable break-glass/CI key lifecycle on disk                                | Medium                       |
 | 8   | `Config::save` is a non-atomic two-file write                                | Low-Medium                   |
 | 9   | `init` appends `.env.*` after an existing `!*.encrypted`, ignoring secrets   | Low-Medium                   |
-| 10  | `just` release gate is weaker than CI and mutates the tree                   | Low                          |
+| 10  | `just` release gate mutates the tree                                         | Low                          |
 | 11  | Unpinned and unverified tool downloads in CI and docs                        | Low                          |
 | 12  | `SOPSY_ASSUME_YES` is a presence check (`=false`/`=0` still enable)          | Low                          |
 | 13  | `doctor` silently re-blesses a tampered config                               | Low                          |
@@ -141,11 +141,11 @@ git status --porcelain --ignored     # !! .env.encrypted
 
 **Fix:** Make sure every negation sopsy needs comes after the patterns it overrides: append the whole block as a unit when any line is missing, or move an existing `!*.encrypted` to the end. Then check the result with `git check-ignore` on `.env.encrypted`.
 
-### 10. `just` release gate is weaker than CI and mutates the tree
+### 10. `just` release gate mutates the tree
 
-`just warnings` runs `cargo clippy -- -D warnings` (`justfile`), while CI runs `cargo clippy --all-targets --all-features -- -D warnings`. So tests and feature-gated code are not linted by `build`, `publish-dry-run` or `publish`. Those recipes also depend on `fmt`, which runs `cargo fmt` and *changes* the tree right before `cargo publish`, so the published crate can differ from the committed code.
+`build`, `publish-dry-run` and `publish` depend on `fmt` (`justfile`), which runs `cargo fmt` and *changes* the tree right before `cargo publish`, so the published crate can differ from the committed code.
 
-**Fix:** `warnings: cargo clippy --all-targets --all-features -- -D warnings` to match CI, and make `build`/`publish` depend on a non-mutating `fmt-check: cargo fmt --all -- --check`.
+**Fix:** Make `build`/`publish` depend on a non-mutating `fmt-check: cargo fmt --all -- --check`.
 
 ### 11. Unpinned and unverified tool downloads in CI and docs
 

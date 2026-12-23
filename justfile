@@ -34,9 +34,9 @@ install: build
 fmt: 
     cargo fmt
 
-# Show warnings
+# Lint all code, tests included, as CI does
 warnings:
-    cargo clippy -- -D warnings
+    cargo clippy --all-targets --all-features -- -D warnings
 
 # Run tests
 test:
