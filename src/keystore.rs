@@ -345,6 +345,7 @@ mod tests {
             ("ada", "  age-secret-key-1lower"),
             ("ada", "# a header\nAGE-SECRET-KEY-1CLASSIC"),
             ("ada", "AGE-PLUGIN-SE-1Q\nAGE-SECRET-KEY-1CLASSIC"),
+            ("ada", "AGE-PLUGIN-SE-1Q\nage-secret-key-1lower"),
             ("AGE-SECRET-KEY-1LABEL", "AGE-PLUGIN-SE-1Q"),
             ("ada", ""),
         ] {
