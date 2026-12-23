@@ -1,6 +1,6 @@
 # sopsy 3.0: unlock once, work all day
 
-> **This is a plan. Nothing here is released, and details can change.** The full specification, with its open questions, is plan 003 (`sopsy-caching-agent`) in [`.plans/`](../../../.plans). Where the two differ, the plan is right.
+> **This is a plan. Nothing here is released, and details can change.** The full specification, with its open questions, is plan 003 (`sopsy-caching-agent`) in [`.plans/`](../../.plans). Where the two differ, the plan is right.
 
 ## The problem
 
