@@ -24,6 +24,7 @@ use std::process::{Command, Output, Stdio};
 
 use super::{Availability, GeneratedIdentity, Store};
 use crate::error::{Error, Result};
+use crate::tool_version::parse_version;
 
 /// The default name of the external binary this module drives.
 pub const PLUGIN_BIN: &str = "age-plugin-yubikey";
@@ -206,6 +207,22 @@ pub fn ensure_available() -> Result<()> {
         "{} (install it with `brew install age-plugin-yubikey`; on Linux also run `pcscd`)",
         bin.to_string_lossy()
     )))
+}
+
+/// The installed plugin's version, from `age-plugin-yubikey --version`.
+///
+/// Needs no YubiKey. Fails with [`Error::ToolNotFound`] when the plugin is not
+/// installed, and with [`Error::Validation`] when it prints no version.
+pub fn version() -> Result<(u32, u32, u32)> {
+    ensure_available()?;
+    let output = run(&["--version".to_string()])?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    parse_version(&text).ok_or_else(|| {
+        Error::Validation(format!(
+            "could not read the {PLUGIN_BIN} version from `{}`",
+            text.lines().next().unwrap_or("").trim()
+        ))
+    })
 }
 
 /// Environment variable naming a command whose stdout lists USB devices,
@@ -798,6 +815,79 @@ age1tag1qsecond
             Some(PinPolicy::Never)
         );
         assert_eq!(TouchPolicy::parse(""), None);
+    }
+
+    /// Points [`PLUGIN_BIN_ENV`] at a fake plugin, restoring it on drop.
+    struct FakePlugin {
+        saved: Option<OsString>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl FakePlugin {
+        fn running(body: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let script = crate::test_support::write_sh_script(dir.path(), PLUGIN_BIN, body);
+            Self::at(script, dir)
+        }
+
+        fn missing() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            Self::at(dir.path().join("no-plugin"), dir)
+        }
+
+        fn at(path: std::path::PathBuf, dir: tempfile::TempDir) -> Self {
+            let saved = std::env::var_os(PLUGIN_BIN_ENV);
+            // SAFETY: every test using this guard is serialized.
+            unsafe { std::env::set_var(PLUGIN_BIN_ENV, path) };
+            Self { saved, _dir: dir }
+        }
+    }
+
+    impl Drop for FakePlugin {
+        fn drop(&mut self) {
+            // SAFETY: every test using this guard is serialized.
+            unsafe {
+                match self.saved.take() {
+                    Some(value) => std::env::set_var(PLUGIN_BIN_ENV, value),
+                    None => std::env::remove_var(PLUGIN_BIN_ENV),
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn version_reads_what_the_plugin_prints() {
+        for (printed, expected) in [
+            ("age-plugin-yubikey 0.5.1", (0, 5, 1)),
+            ("age-plugin-yubikey 0.6.0", (0, 6, 0)),
+        ] {
+            let _plugin =
+                FakePlugin::running(&format!("[ \"$1\" = --version ] && echo '{printed}'"));
+            assert_eq!(version().unwrap(), expected);
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn version_fails_clearly_without_a_readable_one() {
+        {
+            let _plugin = FakePlugin::running("echo 'development build'");
+            let err = version().unwrap_err();
+            assert!(
+                matches!(&err, Error::Validation(msg) if msg.contains("`development build`")),
+                "{err}"
+            );
+        }
+        {
+            let _plugin = FakePlugin::running("echo broken >&2; exit 3");
+            assert!(matches!(
+                version(),
+                Err(Error::ProcessFailed { code: 3, message, .. }) if message == "broken"
+            ));
+        }
+        let _plugin = FakePlugin::missing();
+        assert!(matches!(version(), Err(Error::ToolNotFound(_))));
     }
 
     #[test]
