@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::mounts::{Location, MountTable};
-use super::regular_file;
 use crate::config::CONFIG_FILE_NAME;
 use crate::git::path_from_bytes;
+use crate::regular_file;
 use crate::user_files::{self, Record};
 
 const HEADER: &[&str] = &["first_used", "location", "mount_point", "path"];

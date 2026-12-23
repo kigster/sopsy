@@ -10,7 +10,7 @@ use std::path::Path;
 /// A pipe has no end until someone writes to it, and a device may have none at
 /// all. The file is therefore opened without blocking, and its type is checked
 /// on the open handle, where it can no longer change.
-pub(super) fn read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let file = open_without_blocking(path)?;
     if !file.metadata()?.is_file() {
         return Err(ErrorKind::InvalidInput.into());
@@ -35,15 +35,13 @@ fn open_without_blocking(path: &Path) -> io::Result<File> {
 }
 
 #[cfg(all(test, unix))]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use assert_fs::TempDir;
     use std::time::Duration;
 
     /// The result of `work`, which must not take longer than ten seconds.
-    pub(in crate::projects) fn in_time<T: Send + 'static>(
-        work: impl FnOnce() -> T + Send + 'static,
-    ) -> T {
+    pub(crate) fn in_time<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || sender.send(work()));
         receiver
@@ -51,7 +49,7 @@ pub(super) mod tests {
             .expect("it should not wait")
     }
 
-    pub(in crate::projects) fn make_fifo(path: &Path) {
+    pub(crate) fn make_fifo(path: &Path) {
         let status = std::process::Command::new("mkfifo").arg(path).status();
         assert!(status.unwrap().success());
     }
