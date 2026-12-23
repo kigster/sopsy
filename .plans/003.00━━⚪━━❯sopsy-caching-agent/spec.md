@@ -21,6 +21,8 @@ implementation_requirements:
   - "Every cache entry has a TTL, chosen by the storage type of the key that unlocked it: enclave, yubikey, keychain and 1password each have their own"
   - "A project's TTL overrides the storage type's, whether it is longer or shorter, and a TTL for one member of a project overrides the project's. The most specific setting wins"
   - "`sopsy init` asks about caching as part of its questions and writes the project's answers to `.sopsy.yml`. `sopsy init` and `sopsy join` ask each person whether to run the service on their machine and write that answer to the user's own file. Every question has a flag"
+  - "Using the service is each member's choice. A project can offer it but not require it; a member can opt out of one project or of the service altogether at any time, with one command, and everything else in sopsy keeps working"
+  - "Before asking, sopsy explains in plain words what the service helps with and what it gives up, and the default answer is no"
   - "The service is never installed or started without a yes from the person whose machine it is, or an explicit flag. A project's `.sopsy.yml`, `-y` and `SOPSY_ASSUME_YES` do not count as that yes"
   - "No setting exceeds the user's own `max_ttl` or the 24-hour session, so a committed `.sopsy.yml` cannot keep a member's keys unlocked for longer than that member accepts"
   - "The session expires after at most 24 hours; after expiry the next decrypt requires the user to log in again"
@@ -157,6 +159,7 @@ agent:
     1password: 1h
   projects:                 # this user's own exceptions
     ~/code/web-app: { cache_ttl: 30m }
+    ~/code/payments: { enabled: false }
 ```
 
 A project's committed `.sopsy.yml`, optional:
@@ -185,9 +188,9 @@ With the files above, Grace's Enclave key keeps this project unlocked for 30 min
 
 `sopsy agent status` shows, for each cached file, the storage type, the time left and the setting that decided it.
 
-### Asked during `sopsy init`
+### Opting in, and out again
 
-Two separate decisions, because the first belongs to the project and the second to a person and their machine:
+Caching is off until someone turns it on. It can be set up for the whole machine in the user's own file, and for a project in its `.sopsy.yml`. These are two separate decisions, because the first belongs to the project and the second to a person and their machine:
 
 ```text
 $ sopsy init
@@ -201,10 +204,35 @@ $ sopsy init
 ```
 
 - **The project's answers** go to the `agent:` section of the committed `.sopsy.yml`, as `enabled` and `cache_ttl`, and apply to every member. "Each member's own setting" writes no `cache_ttl`.
-- **The personal answer** goes to `~/.config/unlockd/config.yml`, as `enabled`, and a yes runs `sopsy agent install`. It is asked once per machine, not again in the next project.
-- **`sopsy join` asks the personal question too**, since most members never run `init`. It is asked only when the project allows caching.
+- **The personal answer** goes to `~/.config/unlockd/config.yml`, as `enabled`, and a yes runs `sopsy agent install`.
+- **`sopsy join` asks too**, when the project's `.sopsy.yml` sets up caching, because most members never run `init`. It explains what the service does before asking, and the default answer is no:
+
+  ```text
+  $ sopsy join "Grace Hopper"
+    …
+    This project supports unlockd, a small service that remembers a file you
+    have unlocked, so that you are not asked for Touch ID or a YubiKey touch
+    in every shell and worktree.
+      • Here, a file stays unlocked for 2 hours, in memory only.
+      • Until then, any program running as you can decrypt it without a touch.
+      • Your private key never leaves the Secure Enclave or YubiKey.
+      • Everything else in sopsy works the same without it.
+    ? Use unlockd on this Mac?   (yes / No)
+  ```
+
+- **Someone who already runs the service** is not asked to install it again. `join` says how long this project stays unlocked and asks whether to use it here.
+- **Someone who said no** is not asked again in the same project. Joining another project that sets up caching asks once there, and the answer "never on this machine" ends the questions for good.
 - With `enabled: false` in the project, nothing in it is cached, even for someone who runs the service for other projects. With no `agent:` section, as in every project made before 3.0, each member's own settings apply.
 - **Flags:** `--cache-ttl 2h` or `--no-cache` for the project, `--with-agent` or `--without-agent` for the machine. An unattended run without them changes nothing on the machine and writes no `agent:` section.
+- **Opting out is always possible, and never blocks work.** A project can offer caching but not require it, and no command fails or nags because a member does not use it.
+
+  | To stop | Command | Effect |
+  | --- | --- | --- |
+  | in one project | `sopsy agent disable` | adds `enabled: false` for this project to the user's own file, and forgets its files at once |
+  | for now | `sopsy agent lock` | forgets every file; the service keeps running |
+  | on this machine | `sopsy agent uninstall` | stops the service through `launchctl` or `systemctl`, and removes it, its socket and its data |
+
+  `sopsy agent enable` undoes the first. None of these changes a committed file.
 - `sopsy doctor` says whether the project allows caching, whether the service runs, and which command changes each.
 
 ### Lazy loading for direnv
