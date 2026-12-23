@@ -641,19 +641,59 @@ fn a_plaintext_key_age_does_not_know_leaves_a_doubt() {
 }
 
 /// Neither the keychain list nor `vaults.txt` is evidence of the same thing.
+/// sopsy does not ask 1Password, so the ✔ says what it takes for granted.
 #[test]
 fn a_key_in_one_password_is_another_way_in() {
+    const CONDITION: &str = "as long as the item is still in 1Password";
     let home = Home::new();
     let project = home.project("vault", &["APP_TOKEN"], &[HERE, "age1qmine"]);
-    for (list, line, expected) in [
-        ("sopsy-keychain.txt", "age1qmine", "✗ this project: nobody"),
-        ("vaults.txt", "1password age1qmine op://a/b/c", SAFE),
+    let keychain = home.dir.path().join("sopsy-keychain.txt");
+    std::fs::write(&keychain, "age1qmine\n").unwrap();
+    let report = home.doctor(&project, &[]);
+    assert!(report.contains("✗ this project: nobody"), "{report}");
+    assert!(!report.contains(CONDITION), "{report}");
+    std::fs::remove_file(keychain).unwrap();
+
+    let list = "# sopsy: ada\n1password age1qmine op://a/b/c\n";
+    std::fs::write(home.dir.path().join("vaults.txt"), list).unwrap();
+    let safe = "a key outside this machine opens every encrypted file sopsy manages";
+    let report = home.doctor(&project, &[]);
+    let line = format!("✔ this project: {safe}, {CONDITION}\n");
+    assert!(report.contains(&line), "{report}");
+
+    // Another way in needs no such condition.
+    let sound = home.project("sound", &["APP_TOKEN"], &[HERE, "age1qmine", YUBIKEY]);
+    let report = home.doctor(&sound, &[]);
+    let line = format!("✔ this project: {safe}\n");
+    assert!(report.contains(&line), "{report}");
+
+    let current = home.project("current", &["HELLO"], &[HERE, YUBIKEY]);
+    let opened = "can be opened with a key outside this machine";
+    for (others, expected) in [
+        (
+            &[("local", "", project.as_path())][..],
+            format!("✔ 1 other project {opened}, {CONDITION}\n"),
+        ),
+        (
+            &[("local", "", &project), ("local", "", &sound)],
+            format!("✔ 2 other projects {opened}, 1 of them only {CONDITION}\n"),
+        ),
+        (
+            &[("local", "", &sound)],
+            format!("✔ 1 other project {opened}\n"),
+        ),
     ] {
-        let list = home.dir.path().join(list);
-        std::fs::write(&list, format!("# sopsy: ada\n{line}\n")).unwrap();
-        let report = home.doctor(&project, &[]);
-        assert!(report.contains(expected), "{report}");
-        std::fs::remove_file(list).unwrap();
+        home.list_projects(others);
+        let report = home.doctor(&current, &[]);
+        assert!(report.contains(&expected), "{expected}: {report}");
+    }
+    home.list_projects(&[("local", "", &project), ("local", "", &sound)]);
+    let report = home.doctor(&current, &["--all"]);
+    for expected in [
+        format!("✔ {}: {safe}, {CONDITION}\n", project.display()),
+        format!("✔ {}: {safe}\n", sound.display()),
+    ] {
+        assert!(report.contains(&expected), "{expected}: {report}");
     }
 }
 

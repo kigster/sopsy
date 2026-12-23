@@ -1,6 +1,6 @@
 //! The projects the user is not in: counted, or with `--all` one by one.
 
-use super::{FIX, project_report};
+use super::{FIX, WHILE_THE_ITEM_IS_THERE, project_report};
 use crate::access::{Project, ThisMachine, Usage, WaysIn};
 use crate::projects::{Listed, OutOfReach};
 use crate::ui::{Ui, printable};
@@ -12,6 +12,8 @@ struct Counts {
     lost_trials: usize,
     cannot_tell: usize,
     safe: usize,
+    /// Those of `safe` that rely on an item in a password manager.
+    safe_with_an_item: usize,
     empty: usize,
     mismatched: usize,
 }
@@ -90,6 +92,9 @@ impl Counts {
             (Some(WaysIn::OnlyThisMachine), Usage::Trial) => &mut self.lost_trials,
         };
         *kind += 1;
+        if project.ways_in(machine) == Some(WaysIn::Elsewhere) {
+            self.safe_with_an_item += usize::from(project.relies_on_an_account(machine));
+        }
         self.mismatched += usize::from(!project.mismatched.is_empty());
     }
 
@@ -114,8 +119,13 @@ impl Counts {
             ));
         }
         if self.safe > 0 {
+            let condition = match self.safe_with_an_item {
+                0 => String::new(),
+                all if all == self.safe => format!(", {WHILE_THE_ITEM_IS_THERE}"),
+                some => format!(", {some} of them only {WHILE_THE_ITEM_IS_THERE}"),
+            };
             ui.success(format!(
-                "{} can be opened with a key outside this machine",
+                "{} can be opened with a key outside this machine{condition}",
                 projects(self.safe)
             ));
         }

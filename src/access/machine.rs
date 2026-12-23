@@ -73,6 +73,17 @@ impl ThisMachine {
             .unwrap_or(WaysIn::CannotTell)
     }
 
+    /// Whether the only known way into `file` is a key sopsy listed as kept in a
+    /// password manager. sopsy does not check that the item is still there.
+    pub(crate) fn relies_on_an_account(&self, file: &EncryptedFile, members: &[Recipient]) -> bool {
+        let mut without_accounts = file.clone();
+        without_accounts
+            .recipients
+            .retain(|key| !self.in_account.contains(&canonical_public_key(key)));
+        self.ways_into(file, members) == WaysIn::Elsewhere
+            && self.ways_into(&without_accounts, members) != WaysIn::Elsewhere
+    }
+
     /// Whether this machine has, or had, a key for `file`.
     pub(crate) fn has_key_for(&self, file: &EncryptedFile) -> bool {
         file.recipients.iter().any(|key| {
@@ -401,6 +412,24 @@ mod tests {
                     "{what} {doubts:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn only_a_listed_key_without_another_way_in_relies_on_an_account() {
+        let vault = member("age1qvault", (None, None, true));
+        for (keys, expected) in [
+            (&[ENCLAVE, "age1qaccount"][..], true),
+            (&["age1qcopied"], true),
+            (&[ENCLAVE, "age1qaccount", "age1yubikey1q"], false),
+            (&["age1qaccount", "age1qvault"], false),
+            (&[ENCLAVE, "age1yubikey1q"], false),
+            (&[ENCLAVE], false),
+            (&["age1qwho"], false),
+        ] {
+            let relies =
+                machine(&[]).relies_on_an_account(&file(keys), std::slice::from_ref(&vault));
+            assert_eq!(relies, expected, "{keys:?}");
         }
     }
 

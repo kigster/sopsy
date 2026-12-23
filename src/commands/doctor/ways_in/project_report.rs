@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{FIX, files};
+use super::{FIX, WHILE_THE_ITEM_IS_THERE, files};
 use crate::access::{EncryptedFile, Project, ThisMachine, Usage, WaysIn};
 use crate::ui::{Ui, printable};
 
@@ -22,9 +22,17 @@ pub(super) fn inspect(ui: &Ui, machine: &ThisMachine, root: &Path, name: &str) {
 fn report(ui: &Ui, machine: &ThisMachine, project: &Project, name: &str) {
     match project.ways_in(machine) {
         None => ui.info(format!("{name}: no encrypted files yet")),
-        Some(WaysIn::Elsewhere) => ui.success(format!(
-            "{name}: a key outside this machine opens every encrypted file sopsy manages"
-        )),
+        Some(WaysIn::Elsewhere) => {
+            let condition = if project.relies_on_an_account(machine) {
+                format!(", {WHILE_THE_ITEM_IS_THERE}")
+            } else {
+                String::new()
+            };
+            ui.success(format!(
+                "{name}: a key outside this machine opens every encrypted file sopsy \
+                 manages{condition}"
+            ));
+        }
         Some(WaysIn::OnlyThisMachine) => report_lost(ui, machine, project, name),
         Some(WaysIn::CannotTell) => {}
     }

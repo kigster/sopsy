@@ -91,6 +91,14 @@ impl Project {
             .max()
     }
 
+    /// Whether a file relies on an item in a password manager: see
+    /// [`ThisMachine::relies_on_an_account`].
+    pub(crate) fn relies_on_an_account(&self, machine: &ThisMachine) -> bool {
+        self.files
+            .iter()
+            .any(|(_, file)| machine.relies_on_an_account(file, &self.members))
+    }
+
     /// The files whose answer is `ways_in`.
     pub(crate) fn files_with(
         &self,
