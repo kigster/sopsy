@@ -22,12 +22,13 @@ implementation_requirements:
   - "No plaintext secret, sops data key, private key or session key is ever written to disk unencrypted, logged, placed in argv, or put in an environment variable of any process other than the one the user asked to run"
   - "The agent socket is reachable only by the user who started the agent: socket mode 0600 in a 0700 directory, and every connection is checked with the peer credentials (getpeereid / SO_PEERCRED); other UIDs are refused"
   - "Every cache entry has a TTL, chosen by the storage type of the key that unlocked it: enclave, yubikey, keychain and 1password each have their own"
-  - "A project's TTL overrides the storage type's, whether it is longer or shorter, and a TTL for one member of a project overrides the project's. The most specific setting wins"
+  - "A project's TTL overrides the storage type's, whether it is longer or shorter, and a TTL for one member of a project overrides the project's. The member's own project entry, device period and `max_ttl` can only shorten the result. A 'never' from the project or from the member always wins"
+  - "A project is recognised in all of its worktrees, so a shorter period or an opt-out holds in every one of them. Using a cached entry never extends its life"
   - "`sopsy init` asks about caching as part of its questions and writes the project's answers to `.sopsy.yml`. `sopsy init` and `sopsy join` ask each person whether to run the service on their machine and write that answer to the user's own file. Every question has a flag"
   - "Using the service is each member's choice. A project can offer it but not require it; a member can opt out of one project or of the service altogether at any time, with one command, and everything else in sopsy keeps working"
   - "Before asking, sopsy explains in plain words what the service helps with and what it gives up, and the default answer is no"
-  - "The service is never installed or started without a yes from the person whose machine it is, or an explicit flag. A project's `.sopsy.yml`, `-y` and `SOPSY_ASSUME_YES` do not count as that yes"
-  - "No setting exceeds the user's own `max_ttl` or the 24-hour limit, so a committed `.sopsy.yml` cannot keep a member's keys unlocked for longer than that member accepts"
+  - "The service is never installed or started without a yes from the person whose machine it is, or an explicit flag. A project's `.sopsy.yml`, `-y` and `SOPSY_ASSUME_YES` do not count as that yes, and no config file ever installs or starts it, whatever it contains"
+  - "No setting exceeds the user's own `max_ttl`, 12 hours unless they change it, or 24 hours, so a committed `.sopsy.yml` cannot keep a member's keys unlocked for longer than that member accepts"
   - "No entry outlives 24 hours, from the first release on. All deadlines use a clock that keeps running while the machine sleeps (`mach_continuous_time` on macOS, `CLOCK_BOOTTIME` on Linux)"
   - "The service is started only by the OS service manager, never as a stray background process: a launchd user agent through `launchctl` on macOS, a systemd user service through `systemctl --user` on Linux. Other platforms report that the agent is unsupported"
   - "Nothing that identifies the running service contains `sopsy` or resembles it: the executable and process name, its arguments, the launchd label and plist file name, the systemd unit name and description, the socket, config and log paths, log identifiers, and any Keychain or Secret Service item the service creates. Every name comes from one constant. The name must not imitate an Apple, system or other vendor's service"
@@ -40,11 +41,11 @@ implementation_requirements:
   - "If the status page is built, every request checks the exact Host including the port; the ticket exchange and every write require the exact expected Origin (missing or `null` is rejected) and a JSON body; no GET request mutates state; there is no CORS access; responses carry a restrictive Content-Security-Policy with `frame-ancestors 'none'`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`; tickets and credentials never appear in logs"
   - "If the status page is built, the deadline is checked on every request against a monotonic clock and is not extended by the ticket exchange. At the deadline, or on `sopsy agent lock`, the grant is invalidated first, then the listener and every open connection (including streams or WebSockets) are closed"
   - "`sopsy agent lock` (or equivalent) wipes the session key and every cache entry immediately"
-  - "TTLs are configurable for the whole machine, for the user, for a project and for a device, and every file uses the same format and the same keys"
-  - "Login supports at least these password sources: typed at a prompt, the macOS Keychain, the Linux Secret Service, a YubiKey, and 1Password via the `op` CLI"
+  - "TTLs are configurable for the whole machine, for the user, for a project and for a device, all in YAML. Each file accepts only the keys documented for it and rejects the rest. An invalid period means never cache, with a warning"
+  - "An agent password is optional. Where one is registered, login supports at least these sources: typed at a prompt, the macOS Keychain, the Linux Secret Service, a YubiKey, and 1Password via the `op` CLI"
   - "Every external tool this feature uses (`age`, `launchctl`, `systemctl`, and for logging in `op`, `security`, `secret-tool` and `ykman`) is probed the way `sopsy doctor` probes tools today, and honours a `SOPSY_*_BIN` override so tests can inject fakes"
 task-completed-when:
-  - "A new user who answers the questions of `sopsy init`, or a new member who runs `sopsy join`, has working caching without typing any `sopsy agent` command"
+  - "Someone who answers yes in `sopsy init`, or in `sopsy join` once they are approved, has working caching without typing any `sopsy agent` command"
   - "`sopsy decrypt .env.encrypted`, started at the same moment in five worktrees of one repository with an empty cache, asks for a YubiKey touch or Touch ID once"
   - "After the TTL passes, or after `sopsy agent lock`, the next decrypt asks for the hardware again. Where an agent password is registered, it asks for the login first after a lock"
   - "With the agent running, `approve`, `recipient add`, `remove` and `rotate` and `rotate-data-key` work for members with every kind of key, and a file opens with a break-glass key in SOPS_AGE_KEY"
@@ -127,11 +128,11 @@ This only makes the service less obvious to someone looking through a process li
 Stage 1 is thrown away. Each later stage is usable by itself and ships as its own pull requests. The next one starts when the one before it works.
 
 1. **Prototype.** Proves the riskiest parts with real sops, age and hardware, with unlockd started through `launchctl`: two decrypts and one gesture, for an Enclave key and for a YubiKey with a PIN; `approve` for a second member; and a command that carries on when unlockd is stopped or frozen. If sops cannot be made to work this way, the plan stops here and returns to research.
-2. **Core.** The service, `sopsy agent install`, `uninstall`, `status`, `lock`, `enable` and `disable`, memory only, with a TTL for each storage type, the project and member overrides, the 24-hour limit, and the questions in `sopsy init` and `sopsy join`. No agent password: the first touch is the login. Includes the `sopsy doctor` report, the guides with the threat model, and the `.envrc` recipe.
-3. **Login and settings.** `register` and `login` with an agent password and its sources, the machine-wide and device settings, and the lock triggers.
+2. **Core.** The service, `sopsy agent install`, `uninstall`, `status`, `lock`, `enable` and `disable`, memory only, with a TTL for each storage type, `max_ttl`, the project and member overrides, the user's own project entries, the 24-hour limit, and the questions in `sopsy init` and `sopsy join`. No agent password: the first touch is the login. Includes the `sopsy doctor` report, the guides with the threat model, and the `.envrc` recipe.
+3. **Login and settings.** `register` and `login` with an optional agent password and its sources, the machine-wide and device settings, and the lock triggers.
 4. **Status page.** Nice to have, as described below.
 
-Before 3.0, a 2.x release must keep settings it does not know when it saves `.sopsy.yml`. Released versions drop them without a word, which would remove a project's `enabled: false`.
+Before 3.0, a 2.x release must keep settings it does not know when it saves `.sopsy.yml`. Released versions drop them without a word, which would remove a project's `allow_caching: false`. Versions already released cannot be fixed, so the guides tell a project that forbids caching to have its members upgrade first.
 
 ### Opening the status page
 
@@ -163,13 +164,13 @@ An SSH-key proof of possession (decrypt a challenge, or sign a nonce) is an opti
 
 ### How long a file stays unlocked
 
-Each storage type has its own period, because each protects differently and costs a different gesture. The type is that of the key that unlocked the file, so one project can be cached for different times on two members' machines.
+Each storage type has its own period, because each protects differently and costs a different gesture. The type is that of the local key that did the unlocking, not what `.sopsy.yml` claims, so one project can be cached for different times on two members' machines. If the type is unknown, the shortest period applies.
 
 The user's file, `~/.config/unlockd/config.yml`. The periods are examples; research proposes the defaults:
 
 ```yaml
 agent:
-  enabled: true             # run the service on this machine
+  run_service: true         # a record of the answer; it never starts anything by itself
   max_ttl: 12h              # nothing below or in a repository goes past this
   cache_ttl:                # by storage type
     default: 1h
@@ -177,42 +178,54 @@ agent:
     yubikey: 8h
     keychain: 1h
     1password: 1h
-  projects:                 # this user's own exceptions
+  projects:                 # this user's own limits
     ~/code/web-app: { cache_ttl: 30m }
-    ~/code/payments: { enabled: false }
+    ~/code/payments: { allow_caching: false }
 ```
 
 A project's committed `.sopsy.yml`, optional:
 
 ```yaml
 agent:
-  enabled: true             # false: never cache this project, whoever asks
+  allow_caching: true       # false: never cache this project, whoever asks
   cache_ttl: 2h             # replaces the storage type's period in this project
-  members:
-    "Grace Hopper": { cache_ttl: 30m }
+  members:                  # matched by the member's public key, listed by name
+    "Grace Hopper": { cache_ttl: 45m }
 ```
 
-The most specific setting wins:
+The period is worked out in two steps:
 
-1. the user's own entry for the project, which may shorten the project's period but not extend it;
-2. the member's entry in `.sopsy.yml`;
-3. the project's `cache_ttl` in `.sopsy.yml`;
-4. the user's period for the device, keyed by YubiKey serial or machine identifier, such as a laptop that leaves the house;
-5. the user's period for the storage type;
-6. the machine-wide period for the storage type, in `/etc/unlockd/config.yml`;
-7. the built-in default.
+```text
+base = the first one that is set, of:
+         the member's entry in .sopsy.yml
+         the project's cache_ttl in .sopsy.yml
+         the user's period for the storage type
+         the machine-wide period for the storage type (/etc/unlockd/config.yml)
+         the built-in default
 
-sopsy works out the period, because it knows the project, and sends it with the data key. unlockd reads `max_ttl` from the user's own file and cuts every period to it, and to 24 hours. When several projects hold the same data key, the shortest period wins. A shorter setting applies to cached files at once.
+period = the shortest of:
+         base, the user's own entry for the project, the user's device period,
+         max_ttl, 24 hours
 
-These periods guard against mistakes, not against malware: a program running as the user could ask unlockd directly. A period of `0` means never cache.
+never cache, if the project or the user says allow_caching: false for it,
+or if any of the user's own periods that apply is 0
+```
 
-With the files above, Grace's Enclave key keeps this project unlocked for 30 minutes, and any other member's for 2 hours. Other projects stay unlocked for 4 hours with an Enclave key and 8 with a YubiKey.
+- So a project can be longer than a member's storage setting, but never past a limit the member set. The device period, keyed by YubiKey serial or machine identifier, is such a limit: a laptop that leaves the house stays strict everywhere.
+- A project is identified by its Git common directory, so an entry for `~/code/web-app` also holds in every worktree of it, wherever that is.
+- Worktrees on different branches can carry different settings for one shared entry. unlockd therefore stores when the file was unlocked, and each request is answered only if that is within the period worked out for it. Using an entry never extends it.
+
+With the files above on Ada's Mac, `web-app` stays unlocked for 30 minutes, by her own entry; another project with that same `.sopsy.yml` for 2 hours, by the project's setting; and a project without an `agent:` section for 4 hours with her Enclave key. On Grace's Mac, without entries of her own, `web-app` stays unlocked for 45 minutes. These cases belong in a table-driven test.
+
+sopsy works out the period, because it knows the project, and sends it with the data key and the time. unlockd reads `max_ttl` itself and cuts every period to it, and to 24 hours. It stores nothing for a request that names no project. A shorter setting applies to cached files at once.
+
+These periods guard against mistakes, not against malware. A program running as the user can present its own `.sopsy.yml`, change the user's file, or fetch a data key once and keep it. The threat model says so plainly.
 
 `sopsy agent status` shows, for each cached file, the storage type, the time left and the setting that decided it.
 
 ### Opting in, and out again
 
-Caching is off until someone turns it on. It can be set up for the whole machine in the user's own file, and for a project in its `.sopsy.yml`. `sopsy init` asks about both, as two separate decisions: the first belongs to the project, the second to a person and their machine.
+Caching is off until a person says yes to the service on their machine. From then on it applies to every project that does not forbid it, including older ones with no `agent:` section, and the question says so. It can be set up for the whole machine in the user's own file, and for a project in its `.sopsy.yml`. `sopsy init` asks about both, as two separate decisions: the first belongs to the project, the second to a person and their machine.
 
 ```text
 $ sopsy init
@@ -225,8 +238,8 @@ $ sopsy init
     you can decrypt without a touch. Stop it any time: sopsy agent uninstall
 ```
 
-- **The project's answers** go to the `agent:` section of the committed `.sopsy.yml`, as `enabled` and `cache_ttl`, and apply to every member. "Each member's own setting" writes no `cache_ttl`.
-- **The personal answer** goes to `~/.config/unlockd/config.yml`, as `enabled`, and a yes runs `sopsy agent install`.
+- **The project's answers** go to the `agent:` section of the committed `.sopsy.yml`, as `allow_caching` and `cache_ttl`, and apply to every member. "Each member's own setting" writes no `cache_ttl`.
+- **The personal answer** goes to `~/.config/unlockd/config.yml`, as `run_service`, and a yes runs `sopsy agent install`. `init` asks it only when the project allows caching. The service is installed as the last step, and a failure there is a warning, not a failed `init` or `join`.
 - **`sopsy join` asks too**, when the project's `.sopsy.yml` sets up caching, because most members never run `init`. It explains what the service does before asking, and the default answer is no:
 
   ```text
@@ -244,15 +257,17 @@ $ sopsy init
 
 - **Someone who already runs the service** is not asked to install it again. `join` says how long this project stays unlocked and asks whether to use it here.
 - **Someone who said no** is not asked again in the same project. Joining another project that sets up caching asks once there, and the answer "never on this machine" ends the questions for good.
-- With `enabled: false` in the project, nothing in it is cached, even for someone who runs the service for other projects. With no `agent:` section, as in every project made before 3.0, each member's own settings apply.
-- **Flags:** `--cache-ttl 2h` or `--no-cache` for the project, `--with-agent` or `--without-agent` for the machine. An unattended run without them changes nothing on the machine and writes no `agent:` section.
+- With `allow_caching: false` in the project, nothing in it is cached, even for someone who runs the service for other projects. With no `agent:` section, as in every project made before 3.0, each member's own settings apply.
+- **What the question says is worked out for that person:** the period from their own key store and limits, and, for a keychain or 1Password key, that the private key is used once by sopsy and not stored, instead of the line about the Secure Enclave.
+- **Running `init` again** keeps the existing `agent:` section and offers its values as the defaults, so a project's `allow_caching: false` never disappears.
+- **Flags:** `--allow-cache`, `--cache-ttl 2h` or `--no-cache` for the project; `--with-agent`, `--without-agent` or `--never-agent` for the machine; `--agent-here` or `--no-agent-here` for this project on this machine. An unattended run without them changes nothing on the machine and writes no `agent:` section.
 - **Opting out is always possible, and never blocks work.** A project can offer caching but not require it, and no command fails or nags because a member does not use it.
 
   | To stop | Command | Effect |
   | --- | --- | --- |
-  | in one project | `sopsy agent disable` | adds `enabled: false` for this project to the user's own file, and forgets its files at once |
+  | in one project | `sopsy agent disable` | adds `allow_caching: false` for this project to the user's own file, and forgets its files at once |
   | for now | `sopsy agent lock` | forgets every file; the service keeps running |
-  | on this machine | `sopsy agent uninstall` | stops the service through `launchctl` or `systemctl`, and removes it, its socket and its data |
+  | on this machine | `sopsy agent uninstall` | stops the service through `launchctl` or `systemctl`, and removes it, its socket and everything it cached. The user's answers and limits stay in their config file |
 
   `sopsy agent enable` undoes the first. None of these changes a committed file.
 - `sopsy doctor` says whether the project allows caching, whether the service runs, and which command changes each.
@@ -335,6 +350,8 @@ So every worktree without a `.env` triggers a hardware prompt on every `cd`. Two
 - just warnings && just test
 - An integration test in `tests/` decrypts from two temporary worktrees at once, locks, and decrypts again, with a fake `age-plugin-yubikey` first on `PATH` that counts its invocations; the count is 1 before the lock and 2 after
 - With unlockd started by launchd, the owner decrypts one file twice with a real Enclave key and with a real YubiKey, and confirms a single gesture each time
+- A table-driven test covers the period formula, including an opt-out made in one worktree and checked in another
+- A test shows that a fake `launchctl` or `systemctl` is never called on ENTER, `-y`, `SOPSY_ASSUME_YES`, without a terminal, or because of anything in a config file
 - An integration test installs the service with a fake `launchctl` or `systemctl`, and finds no `sopsy` in the generated plist, unit, socket path or process name
 - An integration test connects to the socket as a different peer (or with a forged peer check) and is refused
 - An integration test asserts that no file under `$HOME` or the repository contains the data key or the session key after a full decrypt → lock cycle
