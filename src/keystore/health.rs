@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use super::backups::Backups;
 use super::contents::{self, Entry};
-use super::files;
+use super::{files, folder};
 
 /// The state of the keys file. It never holds an identity, only where one is.
 #[derive(Debug)]
@@ -18,8 +18,12 @@ pub struct Health {
     pub is_encrypted: bool,
     /// The lines that hold the same identity, for each one listed twice.
     pub duplicates: Vec<Vec<usize>>,
-    /// Files and directories that other users can get at, with their mode.
+    /// Files and directories of sopsy's that other users can get at, with their
+    /// mode.
     pub exposed: Vec<(PathBuf, u32)>,
+    /// The folder of the keys file, with its mode, when other users can write
+    /// there and it is not the default one. sopsy leaves its mode alone.
+    pub open_folder: Option<(PathBuf, u32)>,
     /// Temporary files that a killed sopsy left behind. One beside the keys file
     /// may be a full copy of it.
     pub leftovers: Vec<PathBuf>,
@@ -43,9 +47,14 @@ fn examine(path: &Path, backups: Option<&Backups>) -> std::io::Result<Health> {
             .collect()
     });
     let mut exposed: Vec<(PathBuf, u32)> = Vec::new();
+    let mut open_folder = None;
     if contents.is_some() {
         // Others may look into the directory, but not put a file there.
-        exposed.extend(path.parent().and_then(|parent| exposure(parent, 0o022)));
+        let open = path.parent().and_then(|parent| exposure(parent, 0o022));
+        match open {
+            Some(open) if folder::is_own(&open.0) => exposed.push(open),
+            open => open_folder = open,
+        }
         exposed.extend(exposure(path, 0o077));
     }
     exposed.extend(backups.and_then(|backups| exposure(backups.directory(), 0o077)));
@@ -64,6 +73,7 @@ fn examine(path: &Path, backups: Option<&Backups>) -> std::io::Result<Health> {
         is_encrypted: contents::is_encrypted(&contents),
         duplicates: duplicates(&contents),
         exposed,
+        open_folder,
         leftovers,
         backup_count: saved.len(),
         backup_times: saved
@@ -153,6 +163,7 @@ mod tests {
         std::fs::write(path.with_file_name(".sopsy-new"), "").unwrap();
 
         let health = examine(&path, Some(&backups)).unwrap();
+        assert_eq!(health.open_folder.map(|(_, mode)| mode), Some(0o775));
         let flaws: Vec<_> = health.entries.unwrap().iter().map(|e| e.flaw).collect();
         assert_eq!(
             flaws,
@@ -164,10 +175,28 @@ mod tests {
         );
         assert_eq!(health.duplicates, [[1, 3]]);
         let modes: Vec<u32> = health.exposed.iter().map(|(_, mode)| *mode).collect();
-        assert_eq!(modes, [0o775, 0o640, 0o750]);
+        assert_eq!(modes, [0o640, 0o750]);
         assert_eq!(health.leftovers, old);
         assert_eq!(health.backup_count, 2);
         let (newest, oldest) = health.backup_times.unwrap();
         assert!(newest > oldest);
+    }
+
+    /// sopsy closes this one itself on the next save.
+    #[test]
+    #[serial_test::serial]
+    fn the_default_folder_is_among_the_exposed() {
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvGuard::new()
+            .remove("XDG_CONFIG_HOME")
+            .set("HOME", home.path());
+        let path = super::super::default_keys_file();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "").unwrap();
+        restrict(&path, 0o600);
+        restrict(path.parent().unwrap(), 0o775);
+        let health = examine(&path, None).unwrap();
+        assert_eq!(health.exposed, [(path.parent().unwrap().into(), 0o775)]);
+        assert!(health.open_folder.is_none());
     }
 }

@@ -45,6 +45,7 @@ mod bound;
 mod change;
 mod contents;
 mod files;
+mod folder;
 mod health;
 mod identity;
 mod named;
@@ -72,7 +73,10 @@ pub(crate) use used_first::{YubikeyUse, yubikey_used_for};
 
 pub(crate) use named::{ensure_named_keys, ensure_named_keys_open};
 
+pub(crate) use folder::{make_directory_usable, prepare_directory_of};
+
 use backups::Backups;
+use folder::restrict;
 use identity::holds_secret_key;
 
 /// Environment variable `sops` reads to locate an age identity file.
@@ -173,9 +177,10 @@ fn plaintext_keys_in(contents: &str) -> Vec<PlaintextKey> {
 /// [`keys_file`], creating it (and parents) if needed.
 ///
 /// Idempotent: if the exact identity line is already present, the file is left
-/// unchanged. `label`, `public_key` and `notes`, which are comment lines, go above it. The
-/// file gets mode `0600` and its directory `0700`. The old file is backed up
-/// first; without a backup nothing changes. Returns the path written so callers
+/// unchanged. `label`, `public_key` and `notes`, which are comment lines, go
+/// above it. The file gets mode `0600`. Its directory gets `0700` when it is the
+/// default one of `sops` or sopsy creates it. The old file is backed up first;
+/// without a backup nothing changes. Returns the path written so callers
 /// can show it.
 ///
 /// Fails, writing nothing, for anything but a valid handle: a secret key must
@@ -210,7 +215,8 @@ pub fn store_identity(
 /// For use before a key is made, which would otherwise exist with nowhere to
 /// save its handle. Takes the steps of a change and stops before the change.
 /// The directory is made usable but, unless it is new, no more private: only a
-/// save does that. [`check_label`] checks the name.
+/// save does that, and only to the default one. [`check_label`] checks the
+/// name.
 pub fn ensure_can_store() -> Result<()> {
     let path = keys_file();
     make_directory_usable(&path)?;
@@ -485,69 +491,6 @@ fn identities_of_damaged_file(path: &Path) -> Vec<String> {
     usable
 }
 
-/// Make the directory of the keys file, or of a file beside it, ready to write.
-pub(crate) fn prepare_directory_of(path: &Path) -> Result<()> {
-    if let Some(directory) = create_directory_of(path)? {
-        restrict(directory, 0o700);
-    }
-    Ok(())
-}
-
-/// Create the directory of `path` if it is missing, and give its owner access
-/// if they have none. Others keep the access they have: they may share it.
-/// For a check before a key is made; saving one uses [`prepare_directory_of`].
-pub(crate) fn make_directory_usable(path: &Path) -> Result<()> {
-    let is_new = path.parent().is_some_and(|parent| !parent.exists());
-    let Some(directory) = create_directory_of(path)? else {
-        return Ok(());
-    };
-    if is_new {
-        restrict(directory, 0o700);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        const OWNER_ACCESS: u32 = 0o700;
-        if let Ok(metadata) = std::fs::metadata(directory) {
-            let mode = metadata.permissions().mode();
-            if mode & OWNER_ACCESS != OWNER_ACCESS {
-                restrict(directory, mode | OWNER_ACCESS);
-            }
-        }
-    }
-    Ok(())
-}
-
-/// The directory of `path`, created with its parents if needed.
-fn create_directory_of(path: &Path) -> Result<Option<&Path>> {
-    crate::real_home_guard::refuse_write(path)?;
-    let Some(directory) = path.parent() else {
-        return Ok(None);
-    };
-    std::fs::create_dir_all(directory).map_err(|err| {
-        Error::Validation(format!(
-            "cannot create the folder {}: {err}",
-            directory.display()
-        ))
-    })?;
-    Ok(Some(directory))
-}
-
-/// Restrict `path` to `mode` on Unix; a no-op elsewhere.
-fn restrict(path: &Path, mode: u32) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(metadata) = std::fs::metadata(path) {
-            let mut perms = metadata.permissions();
-            perms.set_mode(mode);
-            let _ = std::fs::set_permissions(path, perms);
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = (path, mode);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -691,5 +634,58 @@ mod tests {
         let err = restore(&plan, &backup).unwrap_err().to_string();
         assert!(err.contains("changed in the meantime"), "{err}");
         assert_eq!(std::fs::read_to_string(&keys).unwrap(), "# changed\n");
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// The folder of the keys file `sops` finds by itself is sopsy's to close.
+    #[cfg(unix)]
+    #[serial_test::serial]
+    #[test]
+    fn a_save_makes_the_default_folder_private() {
+        let home = tempfile::tempdir().unwrap();
+        let _env = EnvGuard::new()
+            .remove(KEYS_FILE_ENV)
+            .remove(SOPS_AGE_KEY_FILE_ENV)
+            .remove("XDG_CONFIG_HOME")
+            .remove("SOPSY_CONFIG_DIR")
+            .set("HOME", home.path());
+        let folder = default_keys_file().parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&folder).unwrap();
+        restrict(&folder, 0o755);
+        store_identity("admin", "age1se1abc", "AGE-PLUGIN-SE-1VESKKEGWFK8LM", &[]).unwrap();
+        assert_eq!(mode_of(&folder), 0o700);
+    }
+
+    /// A folder `SOPSY_KEYS_FILE` names may be shared, and sopsy did not make it.
+    #[cfg(unix)]
+    #[serial_test::serial]
+    #[test]
+    fn a_save_leaves_the_mode_of_a_folder_sopsy_did_not_make() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        restrict(&shared, 0o775);
+        for (variable, name) in [(KEYS_FILE_ENV, "a"), (SOPS_AGE_KEY_FILE_ENV, "b")] {
+            let _env = KeysFileEnv::set(variable, &shared.join(name));
+            store_identity("admin", "age1se1abc", "AGE-PLUGIN-SE-1VESKKEGWFK8LM", &[]).unwrap();
+            assert_eq!(mode_of(&shared), 0o775, "{variable}");
+            assert_eq!(mode_of(&shared.join(name)), 0o600, "{variable}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[serial_test::serial]
+    #[test]
+    fn a_save_makes_the_folder_it_creates_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = dir.path().join("new/keys.txt");
+        let _env = KeysFileEnv::set(KEYS_FILE_ENV, &keys);
+        store_identity("admin", "age1se1abc", "AGE-PLUGIN-SE-1VESKKEGWFK8LM", &[]).unwrap();
+        assert_eq!(mode_of(keys.parent().unwrap()), 0o700);
     }
 }

@@ -9,7 +9,8 @@ The keys file (`keys.txt`) lists a member's own age identities. A Secure Enclave
 - **Two runs at once lose nothing.** sopsy takes a lock in the backups directory, not beside `keys.txt`, which belongs to `sops`. An editor or a plugin takes no lock, so sopsy also compares the file just before the rename and starts again when it changed.
 - **sopsy checks that it can add to the file before it makes a hardware key.** Otherwise a file it refuses (encrypted, too large, a pipe, one it cannot write) would cost a YubiKey slot on every try. The check takes the steps of the save: it creates the folder, and writes an empty temporary file there. When the plugin then fails, a new folder stays behind, empty. That is harmless, and the next try uses it. A name with a line break is refused before any kind of key is made.
 - **The check runs only when a new key is about to be made.** A key reused from the YubiKey may already be in a `keys.txt` that is read-only, for example a link into a dotfiles folder, and then nothing is written.
-- **The check never takes access from others.** `SOPSY_KEYS_FILE` may be in a shared folder. The check adds the owner's own access where it is missing (mode 000), and leaves the change to 0700 to the save. The same check for a list of vault keys, kept beside the keys file, follows this rule too.
+- **sopsy closes only its own folder.** A save sets mode 0700 on the folder of the default `keys.txt`, and on a folder sopsy creates. A folder that `SOPSY_KEYS_FILE` or `SOPS_AGE_KEY_FILE` names may be shared, so its mode stays. `doctor` warns when other users can write there, since they could replace the file.
+- **The check never takes access from others.** It adds the owner's own access where it is missing (mode 000), and leaves the change to 0700 to the save. A list of vault keys, kept beside the keys file, follows both rules.
 - **Only a regular file of up to 1 MiB is read.** Reading a pipe would take the keys away from `sops`.
 
 ## Backups
@@ -19,7 +20,7 @@ The keys file (`keys.txt`) lists a member's own age identities. A Secure Enclave
 - **A plaintext `AGE-SECRET-KEY-…` line is left out of the copy**, and sopsy says so. Such a line works for anyone who reads it.
 - **No backup, no change.** When the copy cannot be made, `keys.txt` stays as it is.
 - **The newest 20 are kept, for each keys file.** A restore also keeps the backup it restores, until the next change. Counting them together would let a script with its own `SOPSY_KEYS_FILE` push out the backups of the real one.
-- The directory has mode 0700 and the files 0600.
+- The backups directory has mode 0700 and the files 0600.
 
 - **A killed sopsy may leave a temporary file** named `.sopsy-…` beside `keys.txt` or in the backups directory. It may be a full copy, so `doctor` names it once it is over a minute old. sopsy never deletes one: it cannot prove that `keys.txt` has everything in it.
 

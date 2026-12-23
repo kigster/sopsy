@@ -69,6 +69,18 @@ fn report(ui: &Ui, health: &Health, is_told: bool) {
             printable(exposed.display())
         ));
     }
+    if let Some((folder, mode)) = &health.open_folder {
+        let remedy = match shell_words::path_argument(folder) {
+            Some(path) => format!("run `chmod go-w {path}`"),
+            None => "take their write access away".to_string(),
+        };
+        ui.warn(format!(
+            "other users can write in {} (mode {mode:o}), the folder of your keys file, so they \
+             can replace it. sopsy did not make that folder and leaves its mode alone: if nobody \
+             else needs to write there, {remedy}",
+            printable(folder.display())
+        ));
+    }
     for leftover in &health.leftovers {
         ui.warn(format!(
             "{} was left behind when sopsy was killed. It may hold a copy of your keys, plaintext \
