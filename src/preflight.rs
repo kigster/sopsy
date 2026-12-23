@@ -59,7 +59,7 @@ fn checks_before(command: &Command) -> bool {
         command,
         Command::Completion(_)
             | Command::Deps(_)
-            | Command::Doctor
+            | Command::Doctor(_)
             | Command::Keys(_)
             | Command::VaultKey
     )
@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn doctor_deps_and_completion_skip_the_check() {
-        assert!(!checks_before(&Command::Doctor));
+        assert!(!checks_before(&Command::Doctor(Default::default())));
         assert!(!checks_before(&Command::Deps(DepsArgs {
             check: false,
             dry_run: true,

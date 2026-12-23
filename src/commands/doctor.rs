@@ -23,6 +23,7 @@
 
 use std::path::Path;
 
+use crate::cli::DoctorArgs;
 use crate::commands::deps::{dependencies, report_installed};
 use crate::commands::file_key;
 use crate::config::{CHECKSUM_FILE_NAME, CONFIG_FILE_NAME, Config};
@@ -43,7 +44,7 @@ const REQUIRED_TOOLS: &[&str] = &["sops", "age", "git"];
 ///
 /// Always returns `Ok(())`; problems are reported as `✗`/`⚠` lines so the
 /// output is always pasteable and the command is never fatal.
-pub fn run(ui: &Ui) -> Result<()> {
+pub fn run(ui: &Ui, args: &DoctorArgs) -> Result<()> {
     ui.header("sopsy doctor");
 
     system_checks(ui);
@@ -51,7 +52,7 @@ pub fn run(ui: &Ui) -> Result<()> {
     store_checks(ui);
     keys_file::check(ui);
     repo_checks(ui);
-    ways_in::check(ui);
+    ways_in::check(ui, args.all);
 
     Ok(())
 }
@@ -427,7 +428,6 @@ fn repo_checks(ui: &Ui) {
     let root = match git::repo_root(&cwd) {
         Ok(root) => {
             ui.success("inside a git repository");
-            ui.debug(format!("    {}", printable(root.display())));
             root
         }
         Err(Error::NotAGitRepo) => {
@@ -634,7 +634,7 @@ mod tests {
         let _env = crate::test_support::EnvGuard::with_user_files_in(dir.path());
         // The doctor is informational and must never fail, regardless of the
         // surrounding environment.
-        run(&ui()).unwrap();
+        run(&ui(), &DoctorArgs::default()).unwrap();
     }
 
     #[test]

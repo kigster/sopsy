@@ -314,7 +314,7 @@ fn other_projects_are_counted_and_named_only_on_request() {
     let report = home.doctor(&current, &[]);
     for expected in [
         SAFE,
-        "✗ 1 other project can be opened in full only by this machine: run `sopsy doctor -v`",
+        "✗ 1 other project can be opened in full only by this machine: run `sopsy doctor --all`",
         "ℹ 1 other project can be opened in full only by this machine, but may be trials",
         "⚠ 2 other projects: cannot tell",
         "✔ 1 other project can be opened with a key outside this machine",
@@ -328,13 +328,25 @@ fn other_projects_are_counted_and_named_only_on_request() {
         assert!(report.contains(expected), "{expected}: {report}");
     }
     assert!(!report.contains('/'), "a path is in {report}");
-    let whole = home.sopsy(&current).arg("doctor").assert().success();
-    let whole = String::from_utf8(whole.get_output().stdout.clone()).unwrap();
-    assert!(!whole.contains(current.to_str().unwrap()), "{whole}");
+    for options in [&["doctor"][..], &["doctor", "-v"]] {
+        let run = home.sopsy(&current).args(options).assert().success();
+        let output = run.get_output();
+        for printed in [&output.stdout, &output.stderr] {
+            let printed = String::from_utf8_lossy(printed);
+            for project in [&current, &real, &trial, &safe, &empty, &unknown, &broken] {
+                let path = project.to_str().unwrap();
+                assert!(!printed.contains(path), "{options:?}: {path}: {printed}");
+            }
+            assert!(!printed.contains("/net/share"), "{options:?}: {printed}");
+        }
+    }
+    let verbose = home.doctor(&current, &["-v"]);
+    assert!(verbose.contains("✗ 1 other project"), "{verbose}");
+    assert!(!verbose.contains("APP_TOKEN"), "{verbose}");
 
-    let report = home.doctor(&current, &["-v"]);
+    let report = home.doctor(&current, &["--all"]);
     for expected in [
-        "name your other projects".to_string(),
+        "names your other projects".to_string(),
         format!("✗ {}: nobody could open it again", real.display()),
         format!("✔ {}: a key outside this machine", safe.display()),
         format!("⚠ {}: cannot tell whether 1 file", unknown.display()),
@@ -472,7 +484,7 @@ fn control_characters_from_a_project_are_escaped() {
     std::fs::write(error.join(".sopsy.yml"), config).unwrap();
     home.list_projects(&[("local", "", &folder), ("local", "", &error)]);
     for (project, options) in [
-        (&current, &["-v"][..]),
+        (&current, &["-v", "--all"][..]),
         (&folder, &["-v"]),
         (&error, &[]),
         (&error, &["-v"]),

@@ -117,7 +117,7 @@ That list holds only files with `.encrypted` in the name that git does not ignor
 
 ## `sopsy doctor`
 
-Print a colorful, grouped health report and **always exit 0** - it is purely informational. It never prints a secret, and without `-v` it only counts your other projects, so you can paste it into a bug report. It does show where your keys file, backups and tools are, which usually includes your user name, and the name of the break-glass recipient. With `-v` it **names your projects**, their files and their variables: read that report before you share it. Unlike the startup check, it never upgrades sops; it only reports.
+Print a colorful, grouped health report and **always exit 0** - it is purely informational. It never prints a secret, and it only counts your other projects, so you can paste it into a bug report. It does show where your keys file, backups and tools are, which usually includes your user name, and the name of the break-glass recipient. `-v` adds the names of files and variables in this project, never a value. Unlike the startup check, it never upgrades sops; it only reports.
 
 It reports seven groups:
 
@@ -132,10 +132,14 @@ It reports seven groups:
   - ✗ every key of a file is on this machine, with the fix. A project that looks like a trial, as one straight from `sopsy init` does, gets a mild note instead.
   - ⚠ sopsy cannot tell: it does not know where a key is, or there is a file it did not look at. It says which.
   - It also reports files encrypted for other keys than `.sops.yaml` lists. A project on a network drive is never touched, only counted as skipped.
-  - `-v` lists the other projects by path and adds the names of files and variables, never a value.
+
+| Flag | Description |
+| --- | --- |
+| `--all` | List the other projects by path, with the answer for each, instead of only counting them. **This names your projects**: keep the output out of a public bug report. With `-v` it also names their files and variables. |
 
 ```bash
 sopsy doctor
+sopsy doctor --all    # which projects can only this machine open?
 ```
 
 ## `sopsy edit`

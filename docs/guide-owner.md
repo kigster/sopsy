@@ -113,7 +113,7 @@ flowchart TD
 >
 > Without a break-glass key, losing the Enclave devices that hold the only recipient keys means **permanent, unrecoverable loss** of every secret. Both `sopsy doctor` and `sopsy check` warn/fail until a break-glass recipient exists, and sopsy refuses to remove the *sole* break-glass recipient.
 
-Do the same for your personal projects, where you are the only member: `sopsy doctor` counts the projects on this machine that [only this machine can open](key-stores.md#more-than-one-way-in), and `sopsy doctor -v` lists them.
+Do the same for your personal projects, where you are the only member: `sopsy doctor` counts the projects on this machine that [only this machine can open](key-stores.md#more-than-one-way-in), and `sopsy doctor --all` lists them.
 
 > [!IMPORTANT]
 >

@@ -148,7 +148,7 @@ fn handle_parse_error(err: clap::Error) -> Result<()> {
 fn dispatch(ui: &Ui, command: Command) -> Result<()> {
     match command {
         Command::Init(args) => commands::init::run(ui, &args),
-        Command::Doctor => commands::doctor::run(ui),
+        Command::Doctor(args) => commands::doctor::run(ui, &args),
         Command::Edit(args) => commands::edit::run(ui, &args),
         Command::Join(args) => commands::join::run(ui, &args),
         Command::Approve(args) => commands::approve::run(ui, &args),
@@ -212,7 +212,7 @@ mod tests {
     fn dispatch_doctor_is_ok() {
         let dir = tempfile::tempdir().unwrap();
         let _env = test_support::EnvGuard::with_user_files_in(dir.path());
-        assert!(dispatch(&test_ui(), Command::Doctor).is_ok());
+        assert!(dispatch(&test_ui(), Command::Doctor(Default::default())).is_ok());
     }
 
     #[test]

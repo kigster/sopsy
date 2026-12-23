@@ -178,7 +178,7 @@ It verifies, among other things, that `.env` isn't tracked, that every encrypted
 
 ## Troubleshooting with `sopsy doctor`
 
-`sopsy doctor` is your first stop for anything weird. It never fails and never prints a secret, so you can paste its report into a Slack thread or GitHub issue. The report with `-v` names your projects: read it first.
+`sopsy doctor` is your first stop for anything weird. It never fails and never prints a secret, so you can paste its report into a Slack thread or GitHub issue. Leave out `--all` for that: it names your projects.
 
 ```mermaid
 flowchart TD

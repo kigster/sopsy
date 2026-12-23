@@ -169,7 +169,7 @@ When changing membership or rotation:
 - **sopsy is the UX for every tool it wraps** (`sops`, `age`, `age-plugin-se`, `age-plugin-yubikey`, `ykman`). Messages, help and docs point to `sopsy …` commands, not the underlying binaries; where a user needs a tool directly, sopsy exposes it (`sopsy yubikey`, `sopsy enclave`).
 - **Opinionated, safe defaults.** The right thing is the easy thing: plaintext `.env` is gitignored automatically, and `sopsy check` is the CI gate.
 - **Fully scriptable.** Every interactive prompt has an equivalent flag, so one tool serves a human at a terminal and an unattended CI job.
-- **Great diagnostics.** `sopsy doctor` output should be something people paste straight into a GitHub issue, so it names other projects only under `-v`, and prints text from a project through `ui::printable`.
+- **Great diagnostics.** `sopsy doctor` output should be something people paste straight into a GitHub issue, so it names other projects only under `--all`, and prints text from a project through `ui::printable`.
 - **Top-notch interaction.** Use color freely, and keep prompts clear and consistent. Output must degrade to plain text under `--no-color`, `NO_COLOR` or a pipe.
 - **Breaking changes are declared in the README**, under `## Latest Release: Backwards Compatibility`: one `> [!WARNING]` alert holding a collapsed `<details>` toggle, never the other way round (inside a toggle GitHub shows `[!WARNING]` as plain text). The summary is `<summary><h4>Breaking changes between 2.0.0 → X.Y.Z</h4></summary>`; under it, one `**Breaking changes between A → B**` section per release, newest first. A release adds its section and moves the summary to its version. There is no separate changelog section.
 

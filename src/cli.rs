@@ -16,10 +16,12 @@ use crate::age::KeyType;
 use crate::hardware::yubikey::{PinPolicy, TouchPolicy};
 use crate::sops::FileType;
 
+mod doctor_args;
 mod keys_args;
 mod store_choice;
 mod write_args;
 
+pub use doctor_args::DoctorArgs;
 pub use keys_args::{KeysCommand, KeysRestoreArgs};
 pub use store_choice::{StoreChoice, StoreChoiceParser};
 pub use write_args::{DESTINATION_GROUP, WriteArgs};
@@ -107,7 +109,7 @@ pub enum Command {
     Init(InitArgs),
 
     /// Run health checks on the local setup and repository.
-    Doctor,
+    Doctor(DoctorArgs),
 
     /// Edit an encrypted file with your editor via `sops`.
     Edit(EditArgs),

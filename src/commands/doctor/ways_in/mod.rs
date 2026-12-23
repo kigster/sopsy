@@ -2,7 +2,7 @@
 //! current one, then every other one sopsy has seen here.
 //!
 //! People paste this report. The current project is "this project", and the
-//! others are only counted, unless `--verbose` asks for their names. Everything
+//! others are only counted, unless `--all` asks for their paths. Everything
 //! that comes from a project is printed through [`printable`].
 
 mod others;
@@ -17,8 +17,9 @@ use crate::ui::{Ui, printable};
 const FIX: &str = "run `sopsy recipient break-glass`, or add a YubiKey: `sopsy recipient \
                    keygen --store yubikey`, then `sopsy recipient add`";
 
-/// Report on the current project and the others.
-pub(super) fn check(ui: &Ui) {
+/// Report on the current project and the others, which are named only when
+/// `lists_others`.
+pub(super) fn check(ui: &Ui, lists_others: bool) {
     let current = std::env::current_dir()
         .ok()
         .and_then(|directory| crate::git::repo_root(&directory).ok())
@@ -37,7 +38,7 @@ pub(super) fn check(ui: &Ui) {
     }
     match others {
         Ok(others) if others.is_empty() => {}
-        Ok(others) => others::check(ui, &machine, &others),
+        Ok(others) => others::check(ui, &machine, &others, lists_others),
         Err(err) => ui.warn(format!("cannot read the list of your projects: {err}")),
     }
 }

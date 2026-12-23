@@ -1,4 +1,4 @@
-//! The projects the user is not in: counted, or with `--verbose` one by one.
+//! The projects the user is not in: counted, or with `--all` one by one.
 
 use super::{FIX, project_report};
 use crate::access::{Project, ThisMachine, Usage, WaysIn};
@@ -16,9 +16,9 @@ struct Counts {
     mismatched: usize,
 }
 
-/// Report on `others`.
-pub(super) fn check(ui: &Ui, machine: &ThisMachine, others: &[Listed]) {
-    if ui.is_verbose() {
+/// Report on `others`, by path if `lists_them`.
+pub(super) fn check(ui: &Ui, machine: &ThisMachine, others: &[Listed], lists_them: bool) {
+    if lists_them {
         name_each(ui, machine, others);
     } else {
         // On stderr, and only at a terminal, so it is never in a pasted report.
@@ -35,7 +35,7 @@ pub(super) fn check(ui: &Ui, machine: &ThisMachine, others: &[Listed]) {
 }
 
 fn name_each(ui: &Ui, machine: &ThisMachine, others: &[Listed]) {
-    ui.info("The lines below name your other projects: read them before you paste them anywhere.");
+    ui.info("This names your other projects: keep it out of a public bug report.");
     for other in others {
         let shown = printable(other.path.display());
         match other.out_of_reach {
@@ -94,7 +94,7 @@ impl Counts {
     }
 
     fn report(&self, ui: &Ui) {
-        const LIST: &str = "run `sopsy doctor -v` to list them";
+        const LIST: &str = "run `sopsy doctor --all` to list them";
         if self.lost > 0 {
             ui.failure(format!(
                 "{} can be opened in full only by this machine: {LIST}. In each, {FIX}",
