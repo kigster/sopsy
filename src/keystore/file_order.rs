@@ -19,6 +19,7 @@ use super::contents::{self, Identity};
 use super::identity::holds_secret_key;
 use super::{canonical_public_key, public_key};
 use crate::access::EncryptedFile;
+use crate::hardware::{enclave, yubikey};
 
 /// How likely an identity is to open a file, best first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -68,49 +69,111 @@ pub(super) fn sort(identities: &mut [Identity], recipients: &BTreeSet<String>) -
     true
 }
 
-/// The identities of the keys file `contents` in the order to give them to
-/// `sops` instead of the file. `None` when the file's own order will do, or
-/// when it holds a private key, which must not go into the environment.
-pub(super) fn reordered(contents: &[u8], recipients: &BTreeSet<String>) -> Option<Vec<Identity>> {
+/// Whether every identity is a handle of a key that hardware holds. Any other
+/// may be the key itself: an `AGE-PLUGIN-PQ-1…` identity is one, so only known
+/// handles count.
+fn are_hardware_handles(identities: &[Identity]) -> bool {
+    identities.iter().all(|one| {
+        [enclave::IDENTITY_PREFIX, yubikey::IDENTITY_PREFIX]
+            .iter()
+            .any(|prefix| one.text().starts_with(prefix))
+    })
+}
+
+fn usable_identities(contents: &[u8]) -> Vec<Identity> {
     let mut identities = contents::identities(contents);
     identities.retain(Identity::is_usable);
-    let has_secret = identities.iter().any(|one| holds_secret_key(one.text()));
-    (!has_secret && sort(&mut identities, recipients)).then_some(identities)
+    identities
+}
+
+/// Whether the identities of `contents` may go into the environment.
+pub(super) fn holds_hardware_keys_only(contents: &[u8]) -> bool {
+    are_hardware_handles(&usable_identities(contents))
+}
+
+/// The identities of the keys file `contents` in the order to give them to
+/// `sops` instead of the file. `None` when the file's own order will do, or
+/// when it holds anything that must not go into the environment.
+pub(super) fn reordered(contents: &[u8], recipients: &BTreeSet<String>) -> Option<Vec<Identity>> {
+    let mut identities = usable_identities(contents);
+    (are_hardware_handles(&identities) && sort(&mut identities, recipients)).then_some(identities)
+}
+
+/// The first line of the comments above an identity, and its own.
+fn block(one: &Identity) -> (usize, usize) {
+    (one.entry.line - one.comments.len(), one.entry.line)
+}
+
+/// `lines 4-6`, or `line 3`, or `lines 4-6, 9`.
+fn ranges(blocks: &[(usize, usize)]) -> String {
+    let each: Vec<String> = blocks
+        .iter()
+        .map(|&(first, last)| match first == last {
+            true => first.to_string(),
+            false => format!("{first}-{last}"),
+        })
+        .collect();
+    let is_one_line = matches!(blocks, [(first, last)] if first == last);
+    let noun = if is_one_line { "line" } else { "lines" };
+    format!("{noun} {}", each.join(", "))
 }
 
 /// What to move in the keys file at `path`, when an identity for `recipients`
-/// is listed below one that is not for them. Names lines, never identities.
+/// is listed below one that is not for them, and `why` sopsy leaves it there.
+/// Names lines, never identities. `None` for a damaged file.
 pub(super) fn advice(
     path: &Path,
     contents: &[u8],
     recipients: &BTreeSet<String>,
+    why: &str,
 ) -> Option<String> {
     let identities = contents::identities(contents);
-    let is_mine = |one: &Identity| rank(one, recipients) == Rank::ForThisFile;
+    if identities.iter().any(|one| one.entry.flaw.is_some()) {
+        return None;
+    }
     // A private key loads wherever it is, and `sops` tries it before a plugin.
-    let in_the_way = identities
-        .iter()
-        .position(|one| !is_mine(one) && !holds_secret_key(one.text()))?;
-    let below: Vec<usize> = identities[in_the_way..]
-        .iter()
-        .filter(|one| is_mine(one))
-        .map(|one| one.entry.line)
-        .collect();
+    let is_plugin = |one: &&Identity| !holds_secret_key(one.text());
+    let is_mine = |one: &Identity| rank(one, recipients) == Rank::ForThisFile;
+    let mut plugins = identities.iter().filter(is_plugin);
+    plugins.find(|one| !is_mine(one))?;
+    let below: Vec<(usize, usize)> = plugins.filter(|one| is_mine(one)).map(block).collect();
     if below.is_empty() {
         return None;
     }
     Some(format!(
-        "sops stops at the first identity its plugin cannot load, and sopsy cannot change the \
-         order in {}, which sops always reads. If that is what failed: move the key for this file \
-         ({}), with the comments above it, above line {}, or remove the keys that no longer work.",
+        "sops stops at the first identity its plugin cannot load, and sopsy does not change the \
+         order in {}, {why}. If that is what failed, move the key for this file ({}) to the top \
+         of that file.",
         path.display(),
-        super::line_numbers(&below),
-        identities[in_the_way].entry.line
+        ranges(&below)
     ))
+}
+
+/// Say that `sops` also reads the default keys file at `path`, when that holds
+/// a plugin identity for another key.
+pub(super) fn warning_of_other_keys(
+    path: &Path,
+    contents: &[u8],
+    recipients: &BTreeSet<String>,
+) -> Option<String> {
+    let is_in_the_way = |one: &Identity| {
+        !holds_secret_key(one.text()) && rank(one, recipients) != Rank::ForThisFile
+    };
+    usable_identities(contents)
+        .iter()
+        .any(is_in_the_way)
+        .then(|| {
+            format!(
+                "sops also reads {}, in no fixed order: a key there that its plugin cannot load \
+                 makes decrypting fail at times.",
+                path.display()
+            )
+        })
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::identity::sample_secret_key;
     use super::super::samples::{named, point, sample_handle, yubikey_handles};
     use super::*;
 
@@ -173,35 +236,61 @@ mod tests {
         }
     }
 
+    /// A private key, and a plugin identity that holds one, such as
+    /// `AGE-PLUGIN-PQ-1…`, stay in the file.
     #[test]
-    fn a_private_key_never_goes_into_the_environment() {
-        let keys = format!(
-            "AGE-SECRET-KEY-1QQQ\n{}",
-            entry("age1se1qmine", &sample_handle("SE", 1))
-        );
-        assert!(reordered(keys.as_bytes(), &recipients(&["age1se1qmine"])).is_none());
+    fn only_hardware_handles_go_into_the_environment() {
+        let wrong_order = [
+            entry("age1se1qother", &sample_handle("SE", 1)),
+            entry("age1se1qmine", &sample_handle("YUBIKEY", 2)),
+        ]
+        .concat();
+        let mine = recipients(&["age1se1qmine"]);
+        assert!(holds_hardware_keys_only(wrong_order.as_bytes()));
+        for secret in [sample_secret_key(1), sample_handle("PQ", 3)] {
+            let keys = format!("{wrong_order}{secret}\n");
+            assert_eq!(usable_identities(keys.as_bytes()).len(), 3);
+            assert!(!holds_hardware_keys_only(keys.as_bytes()));
+            assert!(reordered(keys.as_bytes(), &mine).is_none());
+        }
     }
 
     #[test]
-    fn advice_names_lines_only() {
-        let keys = [
-            entry("age1se1qother", &sample_handle("SE", 1)),
-            entry("age1se1qmine", &sample_handle("SE", 2)),
-        ]
-        .concat();
+    fn advice_names_whole_entries_by_their_lines() {
+        let other = entry("age1se1qother", &sample_handle("SE", 1));
+        let mine = entry("age1se1qmine", &sample_handle("SE", 2));
+        let keys = format!("{other}# a note\n{mine}\n{}\n", sample_handle("SE", 3));
         let path = Path::new("keys.txt");
-        let mine = recipients(&["age1se1qmine"]);
-        let said = advice(path, keys.as_bytes(), &mine).unwrap();
-        assert!(
-            said.contains("line 4") && said.contains("above line 2"),
-            "{said}"
-        );
+        let for_mine = recipients(&["age1se1qmine"]);
+        let advised = |contents: &str, for_file: &BTreeSet<String>| {
+            advice(path, contents.as_bytes(), for_file, "why")
+        };
+        let said = advised(&keys, &for_mine).unwrap();
+        assert!(said.contains("(lines 3-5) to the top"), "{said}");
         assert!(!said.contains("AGE-PLUGIN"), "{said}");
-        let good = entry("age1se1qmine", &sample_handle("SE", 2));
-        assert_eq!(advice(path, good.as_bytes(), &mine), None);
-        assert_eq!(
-            advice(path, keys.as_bytes(), &recipients(&["age1qnone"])),
-            None
-        );
+        let bare = format!("{}\n{}\n", sample_handle("SE", 1), mine);
+        let said = advised(&bare, &for_mine).unwrap();
+        assert!(said.contains("(lines 2-3)"), "{said}");
+        for silent in [
+            mine.clone(),
+            format!("{}\n{mine}", sample_secret_key(1)),
+            format!("not an identity\n{other}{mine}"),
+            "nothing\nvalid\n".into(),
+        ] {
+            assert_eq!(advised(&silent, &for_mine), None, "{silent}");
+        }
+        assert_eq!(advised(&keys, &recipients(&["age1qnone"])), None);
+    }
+
+    #[test]
+    fn the_default_file_is_mentioned_only_for_another_plugin_key() {
+        let other = entry("age1se1qother", &sample_handle("SE", 1));
+        let mine = entry("age1se1qmine", &sample_handle("SE", 2));
+        let for_mine = recipients(&["age1se1qmine"]);
+        let warned = |keys: &str| {
+            warning_of_other_keys(Path::new("keys.txt"), keys.as_bytes(), &for_mine).is_some()
+        };
+        assert!(warned(&other));
+        assert!(!warned(&mine) && !warned(&sample_secret_key(1)));
     }
 }

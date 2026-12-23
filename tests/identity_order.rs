@@ -18,32 +18,32 @@ use predicates::str::contains;
 /// Recipients and the identity of each, of one made-up plugin.
 const KEYS: [(&str, &str); 7] = [
     (
-        "age1fake1v9skzctpv9skz0s0mtu",
-        "AGE-PLUGIN-FAKE-1V9SKZCTPV9SKZK4V7D8",
+        "age1se1v9skzctpv9skzl3kcl8",
+        "AGE-PLUGIN-SE-1V9SKZCTPV9SKZ4SYFXE",
     ),
     (
-        "age1fake1vf3xycnzvf3xydqhw6s",
-        "AGE-PLUGIN-FAKE-1VF3XYCNZVF3XY595TUT",
+        "age1se1vf3xycnzvf3xyapwdwt",
+        "AGE-PLUGIN-SE-1VF3XYCNZVF3XYHQUUH4",
     ),
     (
-        "age1fake1vd3kxcmrvd3kxcuw47e",
-        "AGE-PLUGIN-FAKE-1VD3KXCMRVD3KXPEDSCZ",
+        "age1se1vd3kxcmrvd3kxgahk2z",
+        "AGE-PLUGIN-SE-1VD3KXCMRVD3KXZU98NU",
     ),
     (
-        "age1fake1v3jxgeryv3jxg96emra",
-        "AGE-PLUGIN-FAKE-1V3JXGERYV3JXGUL679X",
+        "age1se1v3jxgeryv3jxg4mqchx",
+        "AGE-PLUGIN-SE-1V3JXGERYV3JXGL6JFWC",
     ),
     (
-        "age1fake1v4jk2et9v4jk2sxqq85",
-        "AGE-PLUGIN-FAKE-1V4JK2ET9V4JK2FRR9P0",
+        "age1se1v4jk2et9v4jk2q8ern0",
+        "AGE-PLUGIN-SE-1V4JK2ET9V4JK22XTJ23",
     ),
     (
-        "age1fake1venxvenxvenxvjkc4kc",
-        "AGE-PLUGIN-FAKE-1VENXVENXVENXVTNMSSR",
+        "age1se1venxvenxvenxvzhpkzr",
+        "AGE-PLUGIN-SE-1VENXVENXVENXVGKN8MA",
     ),
     (
-        "age1fake1vankwem8vankw82pwj3",
-        "AGE-PLUGIN-FAKE-1VANKWEM8VANKW70ZT52",
+        "age1se1vankwem8vankwhtcdx2",
+        "AGE-PLUGIN-SE-1VANKWEM8VANKWA22UL5",
     ),
 ];
 
@@ -65,6 +65,12 @@ fn unnamed(key: usize) -> String {
     format!("{}\n", KEYS[key].1)
 }
 
+/// The recipients of the file: five members.
+fn members() -> String {
+    let members: Vec<&str> = KEYS[..=MINE].iter().map(|key| key.0).collect();
+    members.join(",")
+}
+
 /// A home with an empty `HOME`, the stand-in plugin, and a file encrypted for
 /// five members.
 struct Home {
@@ -80,7 +86,7 @@ impl Home {
             std::fs::create_dir_all(home.path(directory)).unwrap();
         }
         support::write_executable(
-            home.path("bin/age-plugin-fake"),
+            home.path("bin/age-plugin-se"),
             include_str!("support/fake-age-plugin.sh"),
         );
         for (recipient, identity) in KEYS {
@@ -88,19 +94,57 @@ impl Home {
         }
         std::fs::write(home.path("bin/broken").join(KEYS[GONE].1), "").unwrap();
         std::fs::write(home.path(".env"), "TOKEN=not-a-real-secret\n").unwrap();
-        let recipients: Vec<&str> = KEYS[..=MINE].iter().map(|key| key.0).collect();
+        home.encrypt(&members());
+        home
+    }
+
+    fn encrypt(&self, recipients: &str) {
         let output = StdCommand::new("sops")
-            .current_dir(home.dir.path())
-            .env("HOME", home.path("home"))
+            .current_dir(self.dir.path())
+            .env("HOME", self.path("home"))
             .env_remove("XDG_CONFIG_HOME")
-            .env("PATH", home.search_path())
-            .args(["--encrypt", "--age", &recipients.join(",")])
+            .env("PATH", self.search_path())
+            .args(["--encrypt", "--age", recipients])
             .args(["--input-type", "dotenv", "--output-type", "dotenv", ".env"])
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
-        std::fs::write(home.path(".env.encrypted"), output.stdout).unwrap();
-        home
+        std::fs::write(self.path(".env.encrypted"), output.stdout).unwrap();
+    }
+
+    fn make_repository(&self) {
+        let git = StdCommand::new("git")
+            .current_dir(self.dir.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        assert!(git.success());
+        let rules = format!(
+            "creation_rules:\n  - path_regex: \\.encrypted$\n    age: {}\n",
+            members()
+        );
+        std::fs::write(self.path(".sops.yaml"), rules).unwrap();
+        let recipients: String = KEYS[..=MINE]
+            .iter()
+            .enumerate()
+            .map(|(at, key)| format!("  - name: m{at}\n    public_key: {}\n", key.0))
+            .collect();
+        let config = format!("encrypted_globs:\n  - \"*.encrypted\"\nrecipients:\n{recipients}");
+        std::fs::write(self.path(".sopsy.yml"), config).unwrap();
+    }
+
+    /// `sopsy` with `arguments` and an editor that adds a line.
+    fn editing(&self, arguments: &[&str]) -> Command {
+        support::write_executable(
+            self.path("bin/editor"),
+            "#!/bin/sh\necho ADDED=1 >>\"$1\"\n",
+        );
+        let mut command = self.sopsy();
+        command
+            .env("EDITOR", self.path("bin/editor"))
+            .env("SOPSY_ASSUME_YES", "1")
+            .args(arguments);
+        command
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -258,7 +302,91 @@ fn in_the_default_keys_file_it_says_what_to_move() {
         .assert()
         .failure()
         .stderr(contains("cannot load this identity"))
-        .stderr(contains("line 6"))
-        .stderr(contains("above line 3"))
+        .stderr(contains("(lines 4-6) to the top"))
         .stderr(contains("AGE-PLUGIN").not());
+}
+
+/// Every command that opens a file with the user's key, each given the keys
+/// with the gone one first.
+#[test]
+fn every_command_that_decrypts_tries_the_right_key_first() {
+    let commands: [&[&str]; 5] = [
+        &["edit", ".env.encrypted"],
+        &["set", "OTHER", "value"],
+        &["unset", "TOKEN"],
+        &["rotate-data-key", ".env.encrypted"],
+        // Re-wraps the data key with `sops updatekeys`.
+        &[
+            "recipient",
+            "add",
+            "spare",
+            "--age-public-key",
+            KEYS[SPARE].0,
+        ],
+    ];
+    for arguments in commands {
+        let home = Home::new();
+        home.make_repository();
+        let named = home.write(home.path("named.txt"), &[entry(GONE), entry(MINE)]);
+        home.editing(arguments)
+            .env("SOPSY_KEYS_FILE", named)
+            .assert()
+            .success();
+
+        let home = Home::new();
+        home.make_repository();
+        home.keys(&[entry(GONE), entry(MINE)]);
+        let failed = home.editing(arguments).assert().failure();
+        // It shows only the first line of what went wrong with each file.
+        if arguments[0] != "rotate-data-key" {
+            failed.stderr(contains("(lines 4-6) to the top"));
+        }
+    }
+}
+
+/// `sopsy vault-key` finds the keychain list beside the keys file, also when
+/// sopsy keeps that file from `sops`.
+#[test]
+fn a_keychain_key_still_works_when_the_keys_file_is_reordered() {
+    let home = Home::new();
+    let generated = StdCommand::new("age-keygen")
+        .arg("-o")
+        .arg(home.path("keychain.key"))
+        .output()
+        .unwrap();
+    assert!(generated.status.success(), "{generated:?}");
+    let secrets = std::fs::read_to_string(home.path("keychain.key")).unwrap();
+    let public_key = secrets
+        .lines()
+        .find_map(|line| line.strip_prefix("# public key: "))
+        .unwrap();
+    home.encrypt(public_key);
+    support::write_executable(
+        home.path("bin/keyring"),
+        "#!/bin/sh\ncase \"$1\" in find-generic-password|lookup) \
+         grep AGE-SECRET \"$(dirname \"$0\")/../keychain.key\";; esac\n",
+    );
+    let own = home.write(home.path("own/keys.txt"), &[entry(GONE), unnamed(SPARE)]);
+    home.write(
+        home.path("own/sopsy-keychain.txt"),
+        &[format!("# sopsy: me\n{public_key}\n")],
+    );
+    home.decrypt()
+        .env("SOPS_AGE_KEY_FILE", own)
+        .env("SOPSY_KEYCHAIN_BIN", home.path("bin/keyring"))
+        .assert()
+        .success()
+        .stdout(contains(PLAINTEXT));
+}
+
+/// A key `sops` reads from its default file may end the run whatever sopsy
+/// does, so it says so.
+#[test]
+fn a_gone_key_in_the_default_file_is_mentioned() {
+    let home = Home::new();
+    home.keys(&[entry(GONE)]);
+    home.decrypt_named(&[entry(SPARE)])
+        .assert()
+        .failure()
+        .stderr(contains("sops also reads"));
 }

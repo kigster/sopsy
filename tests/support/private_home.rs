@@ -9,7 +9,8 @@ use assert_cmd::Command;
 
 /// Variables that would point sopsy or sops at the developer's keys, or at
 /// sopsy's own files. The latter wins over [`variables`].
-pub const KEY_VARIABLES: [&str; 6] = [
+pub const KEY_VARIABLES: [&str; 7] = [
+    "SOPSY_WITHHELD_KEYS_FILE",
     "SOPSY_CONFIG_DIR",
     "SOPSY_KEYS_FILE",
     "SOPS_AGE_KEY_FILE",

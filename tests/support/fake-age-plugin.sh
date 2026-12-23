@@ -1,5 +1,5 @@
 #!/bin/sh
-# A stand-in age plugin, `age-plugin-fake`, for tests with the real sops. It
+# A stand-in age plugin, installed as `age-plugin-se`, for tests with the real sops. It
 # encrypts nothing: a stanza holds the file key as it is.
 #
 # Beside it, `opens/<identity>` names the recipient an identity decrypts for,

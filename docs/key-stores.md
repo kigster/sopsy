@@ -81,8 +81,8 @@ That handle is **not** secret key material - the private key never leaves the Se
 
 An identity made on another Mac, or before the Secure Enclave was reset, cannot be loaded. `sops` stops at the first such identity, so a good key listed below it is not tried.
 
-- In a keys file of your own (`SOPSY_KEYS_FILE` or `SOPS_AGE_KEY_FILE`), sopsy hands `sops` the key for the file first.
-- In the default keys file it cannot, since `sops` reads that file by itself. sopsy then names the line to move up. Move that key, with the comments above it, or remove the keys that no longer work.
+- In a keys file of your own (`SOPSY_KEYS_FILE` or `SOPS_AGE_KEY_FILE`) that holds only Secure Enclave and YubiKey handles, sopsy hands `sops` the key for the file first.
+- It cannot do that for the default keys file, which `sops` reads by itself, or for a file that holds anything else. sopsy then names the lines of the entry to move to the top.
 
 ### A keys file of your own
 
