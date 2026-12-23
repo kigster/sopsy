@@ -60,7 +60,7 @@ Each developer owns an individual key pair. On macOS Apple Silicon the private k
 - **Existing `age1se1…` keys keep working** and are never replaced by themselves. A classic key cannot be turned into a post-quantum one; `sopsy recipient rotate -s enclave` swaps in a new key when you choose to.
 - **One key can have several names.** `age1se1…` and `age1tag1…` are the same P-256 key written two ways, and a post-quantum key also has an `age1se1…` name for its P-256 half. sopsy registers a post-quantum key only as `age1tagpq1…`: encrypting to the other name leaves out the ML-KEM half.
 - **Teammates and CI:** everyone who encrypts or re-keys needs `age-plugin-tagpq` for an `age1tagpq1…` key, on Linux too, and `age-plugin-se` for an `age1se1…` one. Decrypting with their own key needs neither.
-- Arguments after `--` go to the plugin and win: `-- --recipient-type=tag` makes a classic key named `age1tag1…`.
+- Arguments after `--` go to the plugin and win: `-- --recipient-type=tag` makes a classic key named `age1tag1…`. That too needs `age-plugin-se` 0.3.0: an older one could not decrypt with it, so sopsy makes no such key.
 
 ### Where your identity lives
 
@@ -244,7 +244,7 @@ To have every member's `auto` prefer a plugged-in YubiKey over the Secure Enclav
 - `--pq` and `--no-pq` also limit which existing keys sopsy offers to reuse. With neither, any key with the same PIN and touch policies is reused, so an `age1yubikey1…` key made by 0.5.x keeps working under its own public key.
 - **Everyone who encrypts or re-keys needs age's tag plugins** once a repository lists an `age1tag1…` or `age1tagpq1…` key: sops 3.13.3 runs `age-plugin-tag` or `age-plugin-tagpq` from `PATH`. Homebrew's `age` 1.4.0 installs both. Decrypting does not need them.
 - **What a post-quantum key protects.** The P-256 half is a PIV key that never leaves the YubiKey. No YubiKey does ML-KEM yet, so the plugin keeps that half's seed on the YubiKey as data that can be read off it: encrypted behind the PIN, or in plain form with the PIN policy `never`. A touch does not protect it. Whoever copies the seed still needs the YubiKey, or a quantum computer that breaks P-256. See the plugin's [hybrid key storage](https://github.com/str4d/age-plugin-yubikey/blob/v0.6.0/README.md#hybrid-key-storage).
-- **The prefix does not name the store.** `age-plugin-se` makes `age1tag1…` and `age1tagpq1…` keys too, so sopsy goes by the `store:` in `.sopsy.yml`, which `join` records. For a key added by hand without `--store`, sopsy records `yubikey` where that is the only hardware store the repository allows, `enclave` where only that is, and no store where both are.
+- **The prefix does not name the store.** `age-plugin-se` makes `age1tag1…` and `age1tagpq1…` keys too, so sopsy goes by the `store:` in `.sopsy.yml`, which `join` records. A key made elsewhere (`join -p`, `recipient add`) needs `--store enclave` or `--store yubikey` where the repository allows only one of the two, or neither: sopsy never fills in the store itself. Where it allows both, or has no restriction, the key is accepted and recorded without a store. Pass `--store` there too if you want `.sopsy.yml` to say where the key lives.
 - **Decrypting needs a recent plugin:** see [which plugin version decrypts a tag key](#which-plugin-version-decrypts-a-tag-key).
 
 ### Several keys on one YubiKey

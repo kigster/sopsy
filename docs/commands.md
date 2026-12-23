@@ -217,7 +217,7 @@ Manage the repository's recipients. `add`/`remove` keep `.sopsy.yml` and `.sops.
 | `[name]`                           | Positional recipient name (equivalent to `--name`).                         |
 | `--name <NAME>`                    | Recipient name (prompted if omitted in interactive mode).                   |
 | `-p`, `--age-public-key <age1...>` | The recipient's `age` public key (prompted if omitted in interactive mode). |
-| `--store <STORE>`                  | Where the private half lives. Needed when the repository restricts key stores and the key does not tell: plain `age1…`. An `age1tag1…` / `age1tagpq1…` key is recorded in the one hardware store allowed, or without a store where both are. |
+| `--store <STORE>`                  | Where the private half lives. Needed when the repository restricts key stores and the key does not tell: plain `age1…`, and `age1tag1…` / `age1tagpq1…` unless both `enclave` and `yubikey` are allowed, since both make such keys. |
 | `--break-glass`                    | Mark this recipient as the offline emergency break-glass key.               |
 | `--no-updatekeys`                  | Skip the `sops updatekeys` re-encryption step after editing `.sops.yaml`.   |
 

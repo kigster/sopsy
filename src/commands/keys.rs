@@ -717,15 +717,17 @@ fn unused_reasons(
 /// member's own `.sopsy.yml` entry): both are self-reported, so a declaration
 /// that contradicts the key is rejected rather than trusted.
 ///
-/// A tag key may come from either hardware store. Without a declaration, it is
-/// in the one the repository allows; where it allows both, the key is accepted
-/// and recorded without a store.
+/// Both hardware stores make tag keys. Where the repository allows both, such a
+/// key needs no declaration and is recorded without a store, with a hint. Where
+/// it allows only one of them, or neither, the answer decides, so sopsy asks.
 pub(crate) fn check_allowed(
     allowed: Option<&[Store]>,
     public_key: &str,
     declared: Option<Store>,
 ) -> Result<Option<Store>> {
-    check_store(allowed, public_key, declared, "pass --store to declare it")
+    check_store(allowed, public_key, declared, |flag| {
+        format!("pass {flag} to declare it")
+    })
 }
 
 /// [`check_allowed`] for an entry already in `.sopsy.yml`, where a missing
@@ -738,17 +740,26 @@ pub(crate) fn check_member(
         allowed,
         &member.public_key,
         member.store.and_then(RecordedStore::usable),
-        "they can run `sopsy join` again with --store, or set `store:` on their .sopsy.yml entry",
+        |flag| {
+            format!(
+                "they can run `sopsy join` again with {flag}, or set `store:` on their \
+                 .sopsy.yml entry"
+            )
+        },
     )
 }
 
+/// The stores a tag key may come from, and how to say which.
+const HARDWARE: [Store; 2] = [Store::Enclave, Store::YubiKey];
+const TAG_KEY_FLAGS: &str = "--store enclave or --store yubikey";
+
 /// The checks behind [`check_allowed`]; `how_to_declare` ends the error for a
-/// key whose store is unknown.
+/// key whose store is unknown, given the flag to pass.
 fn check_store(
     allowed: Option<&[Store]>,
     public_key: &str,
     declared: Option<Store>,
-    how_to_declare: &str,
+    how_to_declare: impl Fn(&str) -> String,
 ) -> Result<Option<Store>> {
     if let Some(declared) = declared
         && !Store::admits(public_key, declared)
@@ -768,28 +779,40 @@ fn check_store(
         }));
     }
     let store = Store::from_recipient(public_key).or(declared);
+    let is_tag = tag::is_recipient(public_key);
     let Some(allowed) = allowed else {
         return Ok(store);
     };
-    let hardware: Vec<Store> = [Store::Enclave, Store::YubiKey]
-        .into_iter()
-        .filter(|store| allowed.contains(store))
-        .collect();
     match store {
         Some(s) if allowed.contains(&s) => Ok(Some(s)),
         Some(s) => Err(Error::Validation(format!(
             "key store `{s}` is not allowed; this repository allows only: {}",
             hardware::names(allowed)
         ))),
-        None if tag::is_recipient(public_key) && !hardware.is_empty() => Ok(match hardware[..] {
-            [only] => Some(only),
-            _ => None,
-        }),
-        None => Err(Error::Validation(format!(
-            "cannot tell where this key is stored; this repository allows only: {} \
-             ({how_to_declare})",
-            hardware::names(allowed)
-        ))),
+        // Either store satisfies the policy, so the answer would decide nothing.
+        None if is_tag && HARDWARE.iter().all(|store| allowed.contains(store)) => {
+            crate::ui::stderr::info(format!(
+                "this key is recorded without a store. To record where it lives, {}",
+                how_to_declare(TAG_KEY_FLAGS)
+            ));
+            Ok(None)
+        }
+        None => {
+            let (reason, flag) = if is_tag {
+                (
+                    " (the Secure Enclave and a YubiKey both make age1tag1… and age1tagpq1… keys)",
+                    TAG_KEY_FLAGS,
+                )
+            } else {
+                ("", "--store")
+            };
+            Err(Error::Validation(format!(
+                "cannot tell where this key is stored{reason}; this repository allows only: {} \
+                 ({})",
+                hardware::names(allowed),
+                how_to_declare(flag)
+            )))
+        }
     }
 }
 
@@ -1002,21 +1025,24 @@ mod tests {
             }
             let err = check_allowed(None, key, Some(Store::KEYCHAIN)).unwrap_err();
             assert!(err.to_string().contains("is a hardware key"), "{err}");
-            // Undeclared: in the only hardware store allowed.
-            for allowed in [&[Store::YubiKey][..], &[Store::YubiKey, Store::KEYCHAIN]] {
-                assert_eq!(
-                    check_allowed(Some(allowed), key, None).unwrap(),
-                    Some(Store::YubiKey)
-                );
+            // Undeclared: refused where the answer decides.
+            for allowed in [
+                &[Store::Enclave][..],
+                &[Store::YubiKey],
+                &[Store::KEYCHAIN],
+                &[Store::YubiKey, Store::KEYCHAIN],
+            ] {
+                let err = check_allowed(Some(allowed), key, None).unwrap_err();
+                let how = "--store enclave or --store yubikey";
+                assert!(err.to_string().contains(how), "{err}");
             }
-            assert_eq!(
-                check_allowed(Some(&[Store::Enclave]), key, None).unwrap(),
-                Some(Store::Enclave)
-            );
-            assert!(check_allowed(Some(&[Store::KEYCHAIN]), key, None).is_err());
-            let hardware = [Store::YubiKey, Store::Enclave];
-            assert_eq!(check_allowed(Some(&hardware), key, None).unwrap(), None);
-            assert_eq!(check_allowed(None, key, None).unwrap(), None);
+            for allowed in [
+                None,
+                Some(&[Store::YubiKey, Store::Enclave][..]),
+                Some(&Store::ALL),
+            ] {
+                assert_eq!(check_allowed(allowed, key, None).unwrap(), None);
+            }
             // Allowing only one of the two still refuses the other.
             assert!(check_allowed(Some(&[Store::YubiKey]), key, Some(Store::Enclave)).is_err());
         }

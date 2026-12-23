@@ -26,7 +26,8 @@ Decided 2026-12-20, for release 2.3.0.
 - Post-quantum is the default here too. Both types need the same thing of a team (age's `age-plugin-tag` or `age-plugin-tagpq` on `PATH`), so classic buys no compatibility.
 - The trade-off is accepted and documented: no YubiKey does ML-KEM, so that half's seed can be read off the device. The P-256 half cannot, so the key is never weaker than a classic one.
 - `--pq` and `--no-pq` never reuse a key of the other type. Without a flag any existing key is reused.
-- `age1tag1…` and `age1tagpq1…` do not say which store holds the key, since `age-plugin-se` makes them too. The declared `store:` decides, and it must be a hardware store. Without a declaration, such a key is in the one hardware store allowed, and is accepted with no store recorded where both are.
+- `age1tag1…` and `age1tagpq1…` do not say which store holds the key, since `age-plugin-se` makes them too. The declared `store:` decides, and it must be a hardware store. Without a declaration, such a key is refused where the repository allows only one of the two stores, or neither, since then the answer decides. Where it allows both, or has no restriction, the key is accepted with no store recorded. With both allowed, a hint says that `--store` records where the key lives.
+- Rejected: recording the only hardware store the policy allows. That writes down the answer that passes the check, which nobody gave. The policy relies on honest declarations, so sopsy asks.
 - Rejected: reading `age1tag1…` as a YubiKey key and `age1tagpq1…` as a Secure Enclave one. Each plugin makes both.
 
 ## Secure Enclave keys follow the same flags
@@ -36,6 +37,7 @@ Decided 2026-12-20, for release 2.3.0.
 - 0.3.0 is the minimum although 0.2.0 has `--pq`: a 0.2.x key stops decrypting once a teammate re-keys with age 1.4.0.
 - `keygen --pq` prints two public keys, the classic name first. sopsy registers the post-quantum one: the other would leave out the ML-KEM half without a word.
 - The first `age1tagpq1…` Enclave key in a repository comes with a warning that everyone who encrypts needs the helper. An `age1se1…` key needs `age-plugin-se` there instead.
+- `-- --recipient-type=tag` is refused on a plugin older than 0.3.0: `rotate` would swap a working key for one that plugin cannot decrypt with.
 - An existing key is never replaced: `recipient rotate` is the only way to a new type.
 - Rejected: waiting for a sops release that reads tag recipients itself (getsops/sops#2266). sops 3.13.3 already runs age's helpers.
 

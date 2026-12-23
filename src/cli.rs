@@ -913,9 +913,8 @@ pub struct RecipientAddArgs {
 
     /// Where this key's private half lives, recorded in `.sopsy.yml`. Needed
     /// when the repo restricts key stores and the key does not tell: a plain
-    /// `age1…` key, or an `age1tag1…` / `age1tagpq1…` one, which is accepted
-    /// without it but recorded with no store where both hardware stores are
-    /// allowed.
+    /// `age1…` key, or an `age1tag1…` / `age1tagpq1…` one, which the
+    /// Secure Enclave and a YubiKey both make, unless both are allowed.
     #[arg(long, value_parser = StoreChoiceParser)]
     pub store: Option<StoreChoice>,
 
