@@ -18,6 +18,7 @@ implementation_suggestions:
 implementation_requirements:
   - "The agent is opt-in. With no agent running, or with `SOPSY_AGENT=off`, every command behaves exactly as it does today"
   - "unlockd is only a cache: it stores, returns and forgets data keys. It never receives a private key, an identity, a PIN or a decrypted value, and it starts no other program"
+  - "sopsy 3.0 is not released until the macOS builds of unlockd are signed with a Developer ID certificate and notarized by Apple. A local or development build may be unsigned"
   - "unlockd keeps every cached data key encrypted in its memory, with software encryption that has nothing to do with the Secure Enclave, the YubiKey or age. A copy of its memory alone must not be enough to recover a data key: decrypting an entry also needs the wrapped data key, which the caller sends with each request and unlockd never stores"
   - "A data key exists unencrypted in unlockd only while it answers a request, and is wiped right after, together with the wrapped data key, the derived key and the request buffers. Core dumps are disabled and other processes may not attach to it, as far as the system allows"
   - "The per-run socket between sops and sopsy has the same protection as unlockd's: mode 0600 in a 0700 directory, a peer check, and removal on exit. It answers only for the wrapped data keys of the file being opened, because during `sopsy edit` the editor and any shell inside it inherit its address"
@@ -57,6 +58,7 @@ task-completed-when:
   - "A process running as another UID cannot obtain anything from the agent socket"
   - "`sopsy agent status` shows whether a session exists, when it expires, how many entries are cached, and the effective TTL with the layer each value came from"
   - "`sopsy agent install` on macOS leaves a loaded launchd job, and on Linux an enabled systemd user unit, that starts again at the next login; the cache does not survive a logout. `sopsy agent uninstall` removes it and its socket"
+  - "`codesign --verify --strict` accepts the released macOS unlockd and shows the expected team, and Apple's notary service has accepted that build"
   - "While the service runs, `ps`, `launchctl list`, `systemctl --user list-units`, the files it opens and its logs show no name containing `sopsy`"
   - "`sopsy doctor` reports the agent's state and the config files it read"
   - "The guides in `docs/` describe the agent, its threat model, the config layers and the direnv recipe"
@@ -148,7 +150,7 @@ This only makes the service less obvious to someone looking through a process li
 Stage 1 is thrown away. Each later stage is usable by itself and ships as its own pull requests. The next one starts when the one before it works.
 
 1. **Prototype.** Proves the riskiest parts with real sops, age and hardware, with unlockd started through `launchctl`: two decrypts and one gesture, for an Enclave key and for a YubiKey with a PIN; `approve` for a second member; and a command that carries on when unlockd is stopped or frozen. If sops cannot be made to work this way, the plan stops here and returns to research.
-2. **Core.** The service, `sopsy agent install`, `uninstall`, `status`, `lock`, `enable` and `disable`, memory only, with a TTL for each storage type, `max_ttl`, the project and member overrides, the user's own project entries, the 24-hour limit, and the questions in `sopsy init` and `sopsy join`. No agent password: the first touch is the login. Includes the `sopsy doctor` report, the guides with the threat model, and the `.envrc` recipe.
+2. **Core.** The service, `sopsy agent install`, `uninstall`, `status`, `lock`, `enable` and `disable`, memory only, with a TTL for each storage type, `max_ttl`, the project and member overrides, the user's own project entries, the 24-hour limit, and the questions in `sopsy init` and `sopsy join`. No agent password: the first touch is the login. Includes the `sopsy doctor` report, the guides with the threat model, and the `.envrc` recipe. The release build signs and notarizes the macOS service.
 3. **Login and settings.** `register` and `login` with an optional agent password and its sources, the machine-wide and device settings, and the lock triggers.
 4. **Status page.** Nice to have, as described below.
 
