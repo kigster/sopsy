@@ -337,6 +337,8 @@ sopsy recipient break-glass -o break-glass
 >
 > This step is interactive by design: it waits for you to type `stored` before it deletes the only local copy. A bare ENTER, or anything typed before the question, does not count, and input must be a terminal. sopsy deletes the files only if they still hold the key it made. Otherwise it leaves the changed file there and registers nothing.
 >
+> If re-keying fails after that, sopsy puts the repository files back and says so. The key you stored then opens nothing: do not keep it, and run the command again for a new one.
+>
 > For automation set `SOPSY_ASSUME_YES`, which assumes the confirmation - use it only when something else handles secure storage.
 
 ### `recipient ci`

@@ -100,7 +100,7 @@ fn file_ceremony(
     let repo = registration.repo().to_path_buf();
     registration
         .complete(ui, &keypair.public_key)
-        .map_err(|failure| failure.error)?;
+        .map_err(|failure| failure.explain(kind, &keypair.public_key))?;
     maybe_stage(ui, &repo, "Add sopsy break-glass recipient")
 }
 

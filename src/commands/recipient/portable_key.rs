@@ -83,6 +83,42 @@ pub(super) struct NotRegistered {
     pub(super) unchanged: bool,
 }
 
+impl NotRegistered {
+    /// The error to report, now that the new private key is already stored: what
+    /// that key is worth, and what to do about it.
+    pub(super) fn explain(self, kind: PortableKeyKind, public_key: &str) -> Error {
+        let Self { error, unchanged } = self;
+        // A post-quantum key is about 2,000 characters long.
+        let public_key = truncate(public_key, KEY_COL_MAX);
+        let (store, worth, command) = match kind {
+            PortableKeyKind::BreakGlass => (
+                "in the store you put it in",
+                "Do not keep it: it would not help in an emergency.",
+                "sopsy recipient break-glass",
+            ),
+            PortableKeyKind::Ci => (
+                "in your CI secret store",
+                "If it replaced a key that worked, CI cannot decrypt until this is done.",
+                "sopsy recipient ci",
+            ),
+        };
+        let state = if unchanged {
+            format!(
+                "Every file in the repository is as it was, and the key is not a recipient, so it \
+                 decrypts nothing. {worth}"
+            )
+        } else {
+            "First restore the files as described above; the key may be listed in some of them."
+                .into()
+        };
+        Error::Validation(format!(
+            "{error}\n\nThe new private key is already {store} (its public key is {public_key}). \
+             {state} Then fix the cause and run `{command}` again: it makes a new key, which must \
+             replace the stored one."
+        ))
+    }
+}
+
 impl Registration {
     /// Check that a recipient called `name` can be added to this repository.
     pub(super) fn prepare(
@@ -185,5 +221,58 @@ impl Registration {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::test_support::FakeTools;
+
+    #[test]
+    fn a_stored_key_that_was_not_registered_is_explained() {
+        for (kind, store, command) in [
+            (PortableKeyKind::Ci, "your CI secret store", "recipient ci`"),
+            (
+                PortableKeyKind::BreakGlass,
+                "the store you put it in",
+                "recipient break-glass`",
+            ),
+        ] {
+            let told = |unchanged| {
+                let error = Error::Validation("no space left".into());
+                let failure = NotRegistered { error, unchanged };
+                failure.explain(kind, "age1qnew").to_string()
+            };
+            for told in [told(true), told(false)] {
+                for part in ["no space left", store, command, "age1qnew"] {
+                    assert!(told.contains(part), "{part}: {told}");
+                }
+            }
+            assert!(told(true).contains("it decrypts nothing"));
+            assert!(told(false).contains("First restore the files"));
+            assert!(!told(false).contains("as it was"));
+        }
+    }
+
+    /// A `.sops.yaml` that cannot be edited fails after `.sopsy.yml` is saved.
+    #[test]
+    #[serial_test::serial]
+    fn a_failure_between_the_two_files_puts_both_back() {
+        let tools = FakeTools::new();
+        tools.repository_of("age1qmine");
+        let ui = Ui::new(false, false, false);
+        let kind = PortableKeyKind::Ci;
+        let registration = Registration::prepare(&ui, kind, None, true).unwrap();
+        std::fs::write(tools.repo().join(".sops.yaml"), "creation_rules: [").unwrap();
+        let members = std::fs::read(tools.repo().join(".sopsy.yml")).unwrap();
+
+        let failure = registration.complete(&ui, "age1qnew").unwrap_err();
+
+        assert!(failure.unchanged, "{}", failure.error);
+        assert_eq!(
+            std::fs::read(tools.repo().join(".sopsy.yml")).unwrap(),
+            members
+        );
     }
 }

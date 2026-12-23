@@ -179,3 +179,24 @@ fn sopsy_assume_yes_still_stands_in_for_the_answer() {
     assert!(is_registered(&machine));
     assert!(!machine.path("repo/bg.private").exists());
 }
+
+/// The key is in the vault by then, and its files are gone.
+#[test]
+fn a_failed_rekey_says_that_the_stored_key_opens_nothing() {
+    let machine = repository();
+    write_executable(
+        machine.path("cargo/bin/sops"),
+        "#!/bin/sh\ncase \"$*\" in --version*) echo 'sops 3.13.3';;\n\
+         *filestatus*) echo '{\"encrypted\":true}';;\n\
+         *updatekeys*) echo 'no identity matched' >&2; exit 1;; esac\n",
+    );
+    let before = machine.repository_files();
+    machine
+        .with_consent(&CEREMONY)
+        .failure()
+        .stderr(contains("no identity matched"))
+        .stderr(contains("already in the store you put it in"))
+        .stderr(contains("decrypts nothing. Do not keep it"))
+        .stderr(contains("run `sopsy recipient break-glass` again"));
+    assert_eq!(machine.repository_files(), before);
+}
