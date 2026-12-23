@@ -40,6 +40,15 @@ fn join_says_when_the_request_expires() {
         ));
 }
 
+/// A name with a space must reach `approve` as one name.
+#[test]
+fn join_prints_a_command_that_can_be_pasted() {
+    let directory = repository(ALICE);
+    sopsy(directory.path(), &["join", "grace h", "-p", GRACE])
+        .success()
+        .stdout(predicate::str::contains("sopsy approve \"grace h\"\n"));
+}
+
 #[test]
 fn approve_says_how_old_a_request_is() {
     let directory = repository(&format!(
@@ -66,5 +75,17 @@ fn rotate_says_how_a_pending_member_gets_another_key() {
         .stderr(predicate::str::contains(
             "drop the request with `sopsy recipient remove \"grace h\"` and ask them to run \
              `sopsy join` again",
+        ));
+}
+
+#[test]
+fn rotate_quotes_the_name_of_a_break_glass_key() {
+    let directory = repository(&format!(
+        "{ALICE}  - name: break glass\n    public_key: {GRACE}\n    break_glass: true\n"
+    ));
+    sopsy(directory.path(), &["recipient", "rotate", "break glass"])
+        .failure()
+        .stderr(predicate::str::contains(
+            "`sopsy recipient remove \"break glass\"`",
         ));
 }

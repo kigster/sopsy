@@ -175,7 +175,7 @@ fn print_next_steps(ui: &Ui, name: &str, config: &Config, staged: bool) {
     ui.info("  2. Push the branch and open a pull request.");
     ui.info("  3. Ask any current member to approve you.");
     ui.info("An approver (any active member) then runs, on your PR branch:");
-    ui.info(format!("     sopsy approve {name}"));
+    ui.info(format!("     sopsy approve {name:?}"));
     ui.info("After they commit and merge, pull main and run `sopsy edit <file>` to unlock it.");
     ui.warn(format!(
         "Approve promptly: this request expires after {} (set by join_request_ttl).",

@@ -28,7 +28,7 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
     if old.break_glass {
         return Err(Error::Validation(format!(
             "`{name}` is the break-glass key; make a new one with `sopsy recipient break-glass`, \
-             then remove this one with `sopsy recipient remove {name}`"
+             then remove this one with `sopsy recipient remove {name:?}`"
         )));
     }
     if old.state != MemberState::Active {
