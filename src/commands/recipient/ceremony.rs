@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::cli::{RecipientBreakGlassArgs, RecipientCiArgs};
+use crate::commands::key_tools::portable_key_type;
 
 /// The two portable-key ceremonies. Both generate an *exportable* age keypair
 /// (not a Secure Enclave identity), hand it to the operator for out-of-band
@@ -37,6 +38,29 @@ impl PortableKeyKind {
     }
 }
 
+/// The type of key a ceremony makes.
+#[derive(Debug, Clone, Copy)]
+enum PortableKeyType {
+    /// What the user asked for; the installed tools are still to be checked.
+    Wanted(age::KeyType),
+    /// Checked already: `init` asks about an old age before it writes a file.
+    Settled(age::KeyType),
+}
+
+/// [`break_glass`] as a step of `init`, for a `key_type` that
+/// [`portable_key_type`] already settled.
+pub(crate) fn break_glass_in_init(ui: &Ui, output: &Path, key_type: age::KeyType) -> Result<()> {
+    portable_key_ceremony(
+        ui,
+        PortableKeyKind::BreakGlass,
+        output,
+        None,
+        false,
+        false,
+        PortableKeyType::Settled(key_type),
+    )
+}
+
 /// Generate a portable break-glass emergency key, hand it to the operator for
 /// offline storage, then delete it locally and register it as a recipient.
 ///
@@ -51,7 +75,7 @@ pub(super) fn break_glass(ui: &Ui, args: &RecipientBreakGlassArgs) -> Result<()>
         args.name.as_deref(),
         args.overwrite,
         args.no_updatekeys,
-        args.post_quantum.key_type(),
+        PortableKeyType::Wanted(args.post_quantum.key_type()),
     )
 }
 
@@ -70,7 +94,7 @@ pub(super) fn ci(ui: &Ui, args: &RecipientCiArgs) -> Result<()> {
         args.name.as_deref(),
         args.overwrite,
         args.no_updatekeys,
-        args.post_quantum.key_type(),
+        PortableKeyType::Wanted(args.post_quantum.key_type()),
     )
 }
 
@@ -148,7 +172,7 @@ fn portable_key_ceremony(
     name: Option<&str>,
     overwrite: bool,
     no_updatekeys: bool,
-    key_type: age::KeyType,
+    key_type: PortableKeyType,
 ) -> Result<()> {
     let label = kind.label();
     ui.header(format!("sopsy recipient {}", kind.default_name()));
@@ -201,7 +225,10 @@ fn portable_key_ceremony(
 
     // Generate a portable age key pair.
     age::ensure_available()?;
-    let key_type = crate::commands::key_tools::portable_key_type(ui, key_type);
+    let key_type = match key_type {
+        PortableKeyType::Wanted(wanted) => portable_key_type(ui, wanted)?,
+        PortableKeyType::Settled(settled) => settled,
+    };
     let spinner = ui.spinner(format!("Generating a portable age key pair for {label}…"));
     let keypair =
         age::generate_keypair_for(key_type, crate::sops::installed_supports_post_quantum());
@@ -422,5 +449,35 @@ mod tests {
             with_suffix(Path::new("bg.key"), "private"),
             PathBuf::from("bg.key.private")
         );
+    }
+
+    /// A no makes a classic key instead; Ctrl-C makes none.
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial]
+    fn a_canceled_upgrade_prompt_makes_no_key() {
+        use crate::test_support::FakeTools;
+        use crate::ui::Answer;
+        let tools = FakeTools::new();
+        tools.version("age", "1.2.1");
+        tools.repository_of("age1qmine");
+        let before = tools.state();
+        let make = |answers| {
+            portable_key_ceremony(
+                &Ui::scripted(answers),
+                PortableKeyKind::Ci,
+                Path::new("ci"),
+                None,
+                false,
+                true,
+                PortableKeyType::Wanted(age::KeyType::PreferPostQuantum),
+            )
+        };
+        let err = make(vec![Answer::Cancel]).unwrap_err();
+        assert!(matches!(err, Error::Canceled), "{err}");
+        assert_eq!(tools.state(), before);
+
+        make(vec![Answer::Yes(false), Answer::Enter]).unwrap();
+        assert!(tools.runs_of("age-keygen").contains("-pq=false"));
     }
 }

@@ -31,6 +31,7 @@ mod ceremony;
 mod discovery;
 mod rotate;
 
+pub(crate) use ceremony::break_glass_in_init;
 pub(crate) use discovery::{
     Fallback, collect_encrypted_files, discover_and_warn, discover_encrypted_files, globs_select,
     is_hard_linked, preflight_rekey, verify_before_rewrite,

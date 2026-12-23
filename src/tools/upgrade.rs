@@ -65,23 +65,30 @@ fn prompt(requirement: &Requirement, found: Version, installer: &Installer) -> S
 
 /// Upgrade the tool `requirement` names, now at `found`, when sopsy knows how
 /// it was installed and the user consents (see [`confirm`]). Notices go to
-/// stderr. Every failure, the prompt's included, is an [`Upgrade::Failed`]
-/// outcome for the caller to report.
-pub fn upgrade_outdated(ui: &Ui, requirement: &Requirement, found: Version) -> Upgrade {
+/// stderr. A failure is an [`Upgrade::Failed`] outcome for the caller to
+/// report. The only error is [`Error::Canceled`]: Ctrl-C or Esc at the prompt
+/// ends the command, where a no lets it carry on without the upgrade.
+pub fn upgrade_outdated(ui: &Ui, requirement: &Requirement, found: Version) -> Result<Upgrade> {
     let tool = requirement.tool;
     let installer = match tool.path().map(|path| Installer::of(tool, &path)) {
         Some(Ok(Some(installer))) => installer,
-        Some(Ok(None)) | None => return Upgrade::NotManaged,
-        Some(Err(err)) => return Upgrade::Failed(err),
+        Some(Ok(None)) | None => return Ok(Upgrade::NotManaged),
+        Some(Err(err)) => return Ok(Upgrade::Failed(err)),
     };
-    let command = installer.upgrade_command(tool);
     // A prompt that cannot be shown (no controlling terminal) is a failed
     // upgrade, not a failed command: `sopsy decrypt` must still run.
     match confirm(ui, requirement, found, &installer) {
-        Ok(true) => {}
-        Ok(false) => return Upgrade::Declined(command),
-        Err(err) => return Upgrade::Failed(err),
+        Ok(true) => Ok(run_upgrade(requirement, found, &installer)),
+        Ok(false) => Ok(Upgrade::Declined(installer.upgrade_command(tool))),
+        Err(Error::Canceled) => Err(Error::Canceled),
+        Err(err) => Ok(Upgrade::Failed(err)),
     }
+}
+
+/// Run `installer`'s upgrade and check `requirement` again.
+fn run_upgrade(requirement: &Requirement, found: Version, installer: &Installer) -> Upgrade {
+    let tool = requirement.tool;
+    let command = installer.upgrade_command(tool);
     stderr::info(format!(
         "{}; running `{command}`",
         requirement.outdated_message(found)
@@ -221,5 +228,29 @@ mod tests {
             assert!(problem.contains(expected), "{problem}");
             assert!(problem.contains("0.5.1 is older than 0.6.0"), "{problem}");
         }
+    }
+
+    /// Without a terminal to ask on, `sopsy decrypt` must still run.
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial]
+    fn only_a_canceled_prompt_is_an_error() {
+        let tools = crate::test_support::FakeTools::new();
+        tools.version("sops", "3.11.0");
+        let attempt =
+            |answer| upgrade_outdated(&Ui::scripted(vec![answer]), &SOPS_POST_QUANTUM, (3, 11, 0));
+        assert!(matches!(attempt(Answer::Cancel), Err(Error::Canceled)));
+        assert!(matches!(
+            attempt(Answer::NotShown),
+            Ok(Upgrade::Failed(Error::Other(_)))
+        ));
+        assert!(matches!(
+            attempt(Answer::Yes(false)),
+            Ok(Upgrade::Declined(_))
+        ));
+        assert!(matches!(
+            attempt(Answer::Yes(true)),
+            Ok(Upgrade::Upgraded((9, 0, 0)))
+        ));
     }
 }

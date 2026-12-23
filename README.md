@@ -75,7 +75,8 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 >   - **A key already in your `keys.txt` still decrypts.** `sopsy doctor` points it out. Move off it with `sopsy recipient rotate`, then remove the old line yourself: see [Moving off the `file` store](docs/key-stores.md#moving-off-the-file-store).
 >   - **A `.sopsy.yml` that names `file` still loads, with a warning.** In a list with other stores, `file` is ignored and the others keep their meaning. A list of only `file` admits no new member key until you replace it with other stores in `key_policy.allowed`. Do not leave the list empty: that allows every store. A pending request with a `file` key cannot be approved: the member joins again.
 >   - **A machine with no Secure Enclave, YubiKey or keyring** (headless Linux) has no store for a member key, and sopsy says so before making one.
-> - **`-y`/`--yes` and `SOPSY_ASSUME_YES` now also upgrade `age` and `age-plugin-yubikey`,** not only `sops`, and with Cargo as well as Homebrew. This happens only when the tool is too old for the key at hand, or in `sopsy deps`. `cargo install` compiles from source and can take minutes. Without them, a run with no terminal still only warns. See [Outdated tools](docs/key-stores.md#outdated-tools).
+> - **`-y`/`--yes` and `SOPSY_ASSUME_YES` now also upgrade `age` and `age-plugin-yubikey`,** not only `sops`, and with Cargo as well as Homebrew. This happens only when the tool is too old for the key at hand, or in `sopsy deps`. `cargo install` compiles from source and can take minutes. Any value of the variable counts, `SOPSY_ASSUME_YES=0` included. Without them, a run with no terminal still only warns. See [Outdated tools](docs/key-stores.md#outdated-tools).
+> - **Ctrl-C or Esc at an upgrade prompt now ends the command** with a non-zero exit. Until 2.3.0 it counted as a no. Answer no to carry on with the older tool.
 >
 > **Breaking changes between 2.2.0 → 2.3.0**
 >

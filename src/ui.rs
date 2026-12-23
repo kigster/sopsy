@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use indicatif::{ProgressBar, ProgressStyle};
 use inquire::ui::{Color, RenderConfig, StyleSheet};
-use inquire::{Confirm, Password, PasswordDisplayMode, Text};
+use inquire::{Confirm, InquireError, Password, PasswordDisplayMode, Text};
 use owo_colors::{OwoColorize, Style};
 
 use crate::error::{Error, Result};
@@ -107,6 +107,10 @@ pub(crate) enum Answer {
     Text(String),
     /// ENTER for [`Ui::press_enter`].
     Enter,
+    /// Ctrl-C or Esc, at any prompt.
+    Cancel,
+    /// The prompt cannot be shown (no controlling terminal).
+    NotShown,
 }
 
 #[cfg(test)]
@@ -169,7 +173,7 @@ impl Ui {
 
     /// Whether automation has opted in, with [`ASSUME_YES_ENV`], to have
     /// trust gates (vouching for a key, confirming a portable key is stored)
-    /// taken as granted.
+    /// taken as granted. Any value counts, `0` and an empty one included.
     ///
     /// The `--yes` / `--non-interactive` flag deliberately does not count: it
     /// means "fail instead of asking", so a CI job passing it must never vouch
@@ -188,8 +192,8 @@ impl Ui {
 
     /// Whether the user consented in advance, with `-y/--yes` or
     /// [`ASSUME_YES_ENV`], to sopsy upgrading an outdated tool it depends on
-    /// (`brew upgrade`, `cargo install`). A missing terminal alone never counts: a piped
-    /// `sopsy decrypt` must not change the system.
+    /// (`brew upgrade`, `cargo install`). A missing terminal alone never
+    /// counts: a piped `sopsy decrypt` must not change the system.
     pub fn consents_to_tool_upgrade(&self) -> bool {
         self.yes_flag || self.assumes_yes()
     }
@@ -228,10 +232,16 @@ impl Ui {
 
     /// The next canned answer, when this handle is scripted.
     #[cfg(test)]
-    fn scripted_answer(&self, prompt: &str) -> Option<Answer> {
+    fn scripted_answer(&self, prompt: &str) -> Option<Result<Answer>> {
         let script = self.script.as_ref()?;
         let answer = script.borrow_mut().pop_front();
-        Some(answer.unwrap_or_else(|| panic!("no scripted answer left for `{prompt}`")))
+        Some(
+            match answer.unwrap_or_else(|| panic!("no scripted answer left for `{prompt}`")) {
+                Answer::Cancel => Err(prompt_error(InquireError::OperationInterrupted)),
+                Answer::NotShown => Err(prompt_error(InquireError::NotTTY)),
+                answer => Ok(answer),
+            },
+        )
     }
 
     /// Whether the user requested `git add` + commit/PR advice (`--git`).
@@ -501,6 +511,7 @@ impl Ui {
         let _ = std::io::stdout().flush();
         #[cfg(test)]
         if let Some(answer) = self.scripted_answer(prompt) {
+            let answer = answer?;
             assert!(
                 matches!(answer, Answer::Enter),
                 "`{prompt}` expects Enter, got {answer:?}"
@@ -531,6 +542,7 @@ impl Ui {
         let _ = std::io::stdout().flush();
         #[cfg(test)]
         if let Some(answer) = self.scripted_answer(prompt) {
+            let answer = answer?;
             let Answer::Text(text) = answer else {
                 panic!("`{prompt}` expects a key (Text), got {answer:?}");
             };
@@ -550,8 +562,8 @@ impl Ui {
                 let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
                 match key.code {
                     KeyCode::Enter => break None,
-                    KeyCode::Esc => return Err(canceled()),
-                    KeyCode::Char('c' | 'd') if ctrl => return Err(canceled()),
+                    KeyCode::Esc => return Err(Error::Canceled),
+                    KeyCode::Char('c' | 'd') if ctrl => return Err(Error::Canceled),
                     KeyCode::Char(c) if keys.contains(&c.to_ascii_lowercase()) => {
                         break Some(c.to_ascii_lowercase());
                     }
@@ -648,6 +660,7 @@ impl Ui {
         self.spaced(|| {
             #[cfg(test)]
             if let Some(answer) = self.scripted_answer(prompt) {
+                let answer = answer?;
                 let Answer::Keys(keys) = answer else {
                     panic!("`{prompt}` expects keys, got {answer:?}");
                 };
@@ -660,14 +673,13 @@ impl Ui {
                     || 100,
                     || Ok(keys.next().unwrap_or(checklist::Key::Cancel)),
                 )?;
-                return picked.ok_or_else(canceled);
+                return picked.ok_or(Error::Canceled);
             }
-            checklist::run(prompt, list, self.color)?.ok_or_else(canceled)
+            checklist::run(prompt, list, self.color)?.ok_or(Error::Canceled)
         })
     }
 
     /// Run a prompt with a blank line before the question and after the answer.
-    /// (See [`canceled`] for the error a canceled checklist turns into.)
     /// Consecutive prompts share one blank line.
     fn spaced<T>(&self, prompt: impl FnOnce() -> Result<T>) -> Result<T> {
         if !AT_BLANK_LINE.load(Ordering::Relaxed) {
@@ -697,6 +709,7 @@ impl Ui {
         self.spaced(|| {
             #[cfg(test)]
             if let Some(answer) = self.scripted_answer(prompt) {
+                let answer = answer?;
                 let Answer::Yes(yes) = answer else {
                     panic!("`{prompt}` expects yes/no, got {answer:?}");
                 };
@@ -706,7 +719,7 @@ impl Ui {
                 .with_default(default)
                 .with_render_config(self.render_config())
                 .prompt()
-                .map_err(into_other)
+                .map_err(prompt_error)
         })
     }
 
@@ -718,12 +731,13 @@ impl Ui {
         self.spaced(|| {
             #[cfg(test)]
             if let Some(answer) = self.scripted_answer(prompt) {
+                let answer = answer?;
                 return Ok(scripted_text(prompt, answer, ""));
             }
             Text::new(prompt)
                 .with_render_config(self.render_config())
                 .prompt()
-                .map_err(into_other)
+                .map_err(prompt_error)
         })
     }
 
@@ -735,6 +749,7 @@ impl Ui {
         self.spaced(|| {
             #[cfg(test)]
             if let Some(answer) = self.scripted_answer(prompt) {
+                let answer = answer?;
                 return Ok(scripted_text(prompt, answer, ""));
             }
             Password::new(prompt)
@@ -742,7 +757,7 @@ impl Ui {
                 .with_display_mode(PasswordDisplayMode::Hidden)
                 .with_render_config(self.render_config())
                 .prompt()
-                .map_err(into_other)
+                .map_err(prompt_error)
         })
     }
 
@@ -755,13 +770,14 @@ impl Ui {
         self.spaced(|| {
             #[cfg(test)]
             if let Some(answer) = self.scripted_answer(prompt) {
+                let answer = answer?;
                 return Ok(scripted_text(prompt, answer, default));
             }
             Text::new(prompt)
                 .with_default(default)
                 .with_render_config(self.render_config())
                 .prompt()
-                .map_err(into_other)
+                .map_err(prompt_error)
         })
     }
 
@@ -820,17 +836,14 @@ fn wrap_text(text: &str, max: usize) -> Vec<String> {
     lines
 }
 
-/// Convert an `inquire` (or any standard) error into our catch-all
-/// [`Error::Other`] variant.
-///
-/// Extracted from the prompt wrappers so the error-mapping is a named, directly
-/// testable function rather than an inline closure buried behind the
-/// TTY-requiring `inquire` call.
-fn into_other<E>(error: E) -> Error
-where
-    E: std::error::Error + Send + Sync + 'static,
-{
-    Error::Other(error.into())
+/// The error an `inquire` prompt ends with. Esc and Ctrl-C are the user's
+/// decision to stop ([`Error::Canceled`]); anything else means the prompt could
+/// not be shown or read.
+fn prompt_error(error: InquireError) -> Error {
+    match error {
+        InquireError::OperationCanceled | InquireError::OperationInterrupted => Error::Canceled,
+        other => Error::Other(other.into()),
+    }
 }
 
 /// Read the line that answers a [`Ui::press_enter`] prompt from `input`.
@@ -842,17 +855,9 @@ where
 fn confirm_enter(input: &mut impl std::io::BufRead) -> Result<()> {
     let mut line = String::new();
     if input.read_line(&mut line)? == 0 {
-        return Err(canceled());
+        return Err(Error::Canceled);
     }
     Ok(())
-}
-
-/// The error a canceled prompt (Esc, Ctrl-C, end of input) turns into.
-fn canceled() -> Error {
-    into_other(std::io::Error::new(
-        std::io::ErrorKind::Interrupted,
-        "prompt canceled",
-    ))
 }
 
 /// A scripted text answer, with an empty one taking `default`.
@@ -1137,10 +1142,19 @@ mod tests {
     }
 
     #[test]
-    fn into_other_wraps_standard_errors() {
-        let err = into_other(std::io::Error::other("boom"));
-        assert!(matches!(err, Error::Other(_)));
-        assert!(err.to_string().contains("boom"));
+    fn only_esc_and_ctrl_c_cancel_a_prompt() {
+        for canceled in [
+            InquireError::OperationCanceled,
+            InquireError::OperationInterrupted,
+        ] {
+            assert!(matches!(prompt_error(canceled), Error::Canceled));
+        }
+        for not_shown in [
+            InquireError::NotTTY,
+            InquireError::IO(std::io::Error::other("boom")),
+        ] {
+            assert!(matches!(prompt_error(not_shown), Error::Other(_)));
+        }
     }
 
     // ----- Scripted prompts ----------------------------------------------

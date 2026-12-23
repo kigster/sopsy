@@ -59,7 +59,7 @@ pub(crate) fn generate(
 ) -> Result<GeneratedIdentity> {
     let store = choose_store(ui, key, allowed)?;
     if store == Store::YubiKey && key.post_quantum.key_type() == age::KeyType::PostQuantum {
-        key_tools::offer_post_quantum_plugin(ui);
+        key_tools::offer_post_quantum_plugin(ui)?;
     }
     let key_type = key_type_for_store(ui, key, store)?;
     if without_touch && store.kind() != StoreKind::Hardware {
@@ -107,7 +107,7 @@ pub(crate) fn generate(
         }
     }
     let key_type = match store {
-        Store::Keychain | Store::File => key_tools::portable_key_type(ui, key_type),
+        Store::Keychain | Store::File => key_tools::portable_key_type(ui, key_type)?,
         Store::Enclave | Store::YubiKey => key_type,
     };
     let options = KeyOptions {

@@ -335,5 +335,6 @@ sopsy keeps working with older tools. It checks a version only when the key at h
 | `age-plugin-yubikey` | making and using `age1tag1…` and `age1tagpq1…` keys | 0.6.0 | 0.5.x makes an `age1yubikey1…` key |
 
 - **It upgrades the copy on `PATH` the way it was installed:** `brew upgrade` for Homebrew's, `cargo install --locked` for one Cargo built, which compiles from source and can take minutes. For any other copy it names the path and the version you need.
-- **It asks first.** `-y`/`--yes` or `SOPSY_ASSUME_YES=1` upgrades without asking. In a pipe, direnv or CI without them, sopsy only warns.
+- **It asks first.** `-y`/`--yes` or `SOPSY_ASSUME_YES=1` upgrades without asking; the variable counts whatever its value, so `SOPSY_ASSUME_YES=0` is a yes too. In a pipe, direnv or CI without them, sopsy only warns.
+- **No and Ctrl-C differ.** A no carries on with the older tool where that is possible. Ctrl-C or Esc stops the command before it makes a key or changes a file.
 - **One copy can hide another.** `~/.cargo/bin` often comes before Homebrew on `PATH`. `sopsy deps` and `sopsy doctor` warn when the first copy is older, and name both paths. Upgrade the first one, or remove it (`cargo uninstall …`) to use Homebrew's.

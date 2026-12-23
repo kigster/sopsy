@@ -7,7 +7,8 @@
 //! `-y/--yes` (or `SOPSY_ASSUME_YES`). A run with no terminal and no `--yes` (a
 //! pipe, direnv, a git hook) never upgrades anything. Otherwise it warns and
 //! carries on: new keys fall back to classic X25519, and a repository that
-//! already lists a post-quantum recipient is told what will fail.
+//! already lists a post-quantum recipient is told what will fail. Only Ctrl-C
+//! or Esc at the prompt ends the command.
 //!
 //! **age and `age-plugin-yubikey`, when the repository needs them.** A command
 //! that encrypts to a tag recipient (`age1tag1…`, `age1tagpq1…`) needs age's
@@ -30,19 +31,20 @@ use crate::tools::{self, AGE_TAG_HELPERS, Outcome, Requirement, SOPS_POST_QUANTU
 use crate::ui::{Ui, stderr};
 
 /// Check the tools `command` depends on, upgrading one that is too old when
-/// the user consents.
+/// the user consents. Fails only when the user cancels an upgrade prompt; every
+/// problem with a tool is a warning, and the command runs.
 pub fn run(ui: &Ui, command: &Command) -> Result<()> {
     if !checks_before(command) {
         return Ok(());
     }
     if sops::resolved_path().is_some() {
-        check_sops(ui);
+        check_sops(ui)?;
     }
     if encrypts_to_recipients(command) && !AGE_TAG_HELPERS.helpers_on_path() {
-        check_encrypting(ui);
+        check_encrypting(ui)?;
     }
     if uses_private_key(command) && !tools::own_yubikey_tag_keys().is_empty() {
-        check_own_yubikey(ui);
+        check_own_yubikey(ui)?;
     }
     Ok(())
 }
@@ -104,14 +106,15 @@ fn rekeys(command: &RecipientCommand) -> bool {
 }
 
 /// Upgrade an outdated sops, or explain what still works.
-fn check_sops(ui: &Ui) {
-    match tools::ensure(ui, &SOPS_POST_QUANTUM) {
+fn check_sops(ui: &Ui) -> Result<()> {
+    match tools::ensure(ui, &SOPS_POST_QUANTUM)? {
         Outcome::Met => {}
         Outcome::Unmet(problem) => warn_about_fallback(&problem),
         Outcome::Unknown(problem) => stderr::warn(format!(
             "{problem}; new keys are classic X25519, not post-quantum, until it reports one"
         )),
     }
+    Ok(())
 }
 
 /// Explain what an outdated sops means for this run.
@@ -137,22 +140,22 @@ fn warn_about_fallback(problem: &str) {
 }
 
 /// Check the helpers for the tag recipients in `.sops.yaml`.
-fn check_encrypting(ui: &Ui) {
+fn check_encrypting(ui: &Ui) -> Result<()> {
     warn_unless_met(
         ui,
         tools::encrypting_needs,
         "until then, encrypting and re-keying fail for the `age1tag1…` and `age1tagpq1…` \
          recipients",
-    );
+    )
 }
 
 /// Check the plugin when the user's own key here is a YubiKey tag key.
-fn check_own_yubikey(ui: &Ui) {
+fn check_own_yubikey(ui: &Ui) -> Result<()> {
     warn_unless_met(
         ui,
         tools::own_yubikey_needs,
         "until then, decrypting with your YubiKey may fail",
-    );
+    )
 }
 
 /// Find what the current repository needs, try to meet it, and warn with the
@@ -161,23 +164,24 @@ fn warn_unless_met(
     ui: &Ui,
     needs: impl FnOnce(&Path) -> Result<Option<Requirement>>,
     consequence: &str,
-) {
+) -> Result<()> {
     let Ok(root) = current_repo_root() else {
-        return;
+        return Ok(());
     };
     let requirement = match needs(&root) {
         Ok(Some(requirement)) => requirement,
-        Ok(None) => return,
+        Ok(None) => return Ok(()),
         Err(err) => {
             stderr::warn(format!(
                 "could not check which tools the recipients need: {err}"
             ));
-            return;
+            return Ok(());
         }
     };
-    if let Outcome::Unmet(problem) | Outcome::Unknown(problem) = tools::ensure(ui, &requirement) {
+    if let Outcome::Unmet(problem) | Outcome::Unknown(problem) = tools::ensure(ui, &requirement)? {
         stderr::warn(format!("{problem}; {consequence}"));
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -235,9 +239,9 @@ mod tests {
             std::env::set_var(crate::brew::BREW_BIN_ENV, &brew);
         }
 
-        check_sops(&Ui::scripted(vec![Answer::Yes(false)]));
+        check_sops(&Ui::scripted(vec![Answer::Yes(false)])).unwrap();
         let calls_after_no = std::fs::read_to_string(&log).unwrap_or_default();
-        check_sops(&Ui::scripted(vec![Answer::Yes(true)]));
+        check_sops(&Ui::scripted(vec![Answer::Yes(true)])).unwrap();
 
         // SAFETY: serialized via `#[serial]`.
         unsafe {
@@ -251,5 +255,41 @@ mod tests {
                 .contains("upgrade sops")
         );
         assert_eq!(std::fs::read_to_string(&version).unwrap().trim(), "3.13.3");
+    }
+
+    /// Ctrl-C at any of the startup prompts ends the command, whatever tool it
+    /// asks about; a no lets the command run.
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial]
+    fn canceling_a_startup_prompt_ends_the_command() {
+        use crate::cli::Cli;
+        use crate::test_support::FakeTools;
+        use crate::ui::Answer;
+        use clap::Parser;
+        let check = |arguments: &[&str], answer: Answer| {
+            let cli = Cli::try_parse_from([&["sopsy"], arguments].concat()).unwrap();
+            run(&Ui::scripted(vec![answer]), &cli.command)
+        };
+        let decrypt = ["decrypt", ".env.encrypted"];
+        let cases: [(&str, &str, &[&str]); 3] = [
+            ("sops", "3.11.0", &decrypt),
+            ("age", "1.3.1", &["encrypt", ".env"]),
+            ("age-plugin-yubikey", "0.5.1", &decrypt),
+        ];
+        for (formula, version, command) in cases {
+            let tools = FakeTools::new();
+            tools.version(formula, version);
+            tools.repository_of("age1tag1qmine");
+            tools.owns("age1tag1qmine");
+            if formula == "age" {
+                tools.without_helpers();
+            }
+            let before = tools.state();
+            let err = check(command, Answer::Cancel).unwrap_err();
+            assert!(matches!(err, crate::error::Error::Canceled), "{err}");
+            check(command, Answer::Yes(false)).unwrap();
+            assert_eq!(tools.state(), before, "{formula}");
+        }
     }
 }

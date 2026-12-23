@@ -1,5 +1,6 @@
 //! The tool checks before a key is generated: upgrade what is too old, or
-//! settle for a key type the installed tools can use, before anything is made.
+//! settle for a key type the installed tools can use, before anything is made. Each check
+//! fails with [`Error::Canceled`] when the user cancels its upgrade prompt.
 
 use std::path::Path;
 
@@ -16,14 +17,14 @@ use crate::ui::{Ui, stderr};
 /// The key type to ask `age-keygen` for. Offers to upgrade an age that makes
 /// no post-quantum keys; without the upgrade, a key that need not be
 /// post-quantum is classic. `--pq` stays as asked, and generation refuses it.
-pub(crate) fn portable_key_type(ui: &Ui, wanted: KeyType) -> KeyType {
+pub(crate) fn portable_key_type(ui: &Ui, wanted: KeyType) -> Result<KeyType> {
     if wanted == KeyType::Classic
         || crate::age::resolved_path().is_none()
         || !sops::installed_supports_post_quantum()
     {
-        return wanted;
+        return Ok(wanted);
     }
-    match tools::ensure(ui, &AGE_POST_QUANTUM) {
+    Ok(match tools::ensure(ui, &AGE_POST_QUANTUM)? {
         Outcome::Met => wanted,
         Outcome::Unmet(problem) if wanted == KeyType::PostQuantum => {
             stderr::warn(problem);
@@ -40,7 +41,7 @@ pub(crate) fn portable_key_type(ui: &Ui, wanted: KeyType) -> KeyType {
             stderr::warn(problem);
             wanted
         }
-    }
+    })
 }
 
 /// Before a YubiKey key is made or reused with `options`, check that sops will
@@ -48,9 +49,9 @@ pub(crate) fn portable_key_type(ui: &Ui, wanted: KeyType) -> KeyType {
 ///
 /// Plugin 0.6.0 and newer make only tag keys, which need a helper plugin from
 /// age. Without it there is no other key type, so a key this machine encrypts
-/// to `next` is refused before the PIN, the PUK or a slot is touched. An older plugin makes an `age1yubikey1…` key,
-/// which needs no helper: it is offered an upgrade only once the helper is
-/// there, and is used as it is otherwise.
+/// to `next` is refused before the PIN, the PUK or a slot is touched. An older
+/// plugin makes an `age1yubikey1…` key, which needs no helper: it is offered an
+/// upgrade only once the helper is there, and is used as it is otherwise.
 pub(crate) fn check_yubikey_key(
     ui: &Ui,
     options: &yubikey::GenerateOptions,
@@ -72,7 +73,7 @@ pub(crate) fn check_yubikey_key(
     match plugin {
         Status::Met => require_helper(ui, &needed, next),
         Status::Outdated(_) => {
-            if let Some(problem) = offer_newer_plugin(ui, &needed) {
+            if let Some(problem) = offer_newer_plugin(ui, &needed)? {
                 stderr::warn(format!(
                     "{problem}; until then, new YubiKey keys are `age1yubikey1…` keys, which \
                      work with the installed tools"
@@ -88,13 +89,14 @@ pub(crate) fn check_yubikey_key(
 
 /// `--pq` with a plugin too old for it: offer the upgrade before the key type
 /// is settled, which refuses `--pq` when it is still too old.
-pub(crate) fn offer_post_quantum_plugin(ui: &Ui) {
+pub(crate) fn offer_post_quantum_plugin(ui: &Ui) -> Result<()> {
     if matches!(YUBIKEY_TAG.status(), Status::Outdated(_))
         && let Some(problem) =
-            offer_newer_plugin(ui, &helper_for_new_key(KeyType::PostQuantum, &[]))
+            offer_newer_plugin(ui, &helper_for_new_key(KeyType::PostQuantum, &[]))?
     {
         stderr::warn(problem);
     }
+    Ok(())
 }
 
 /// The helper a new YubiKey key needs: the one for the type `extra_args` name
@@ -116,7 +118,7 @@ fn helper_for_new_key(key_type: KeyType, extra_args: &[String]) -> Requirement {
 /// encrypts to next is refused. For any other key it is a warning: the member
 /// who approves it does the encrypting, on their own machine.
 fn require_helper(ui: &Ui, needed: &Requirement, next: NextStep) -> Result<()> {
-    let (Outcome::Unmet(problem) | Outcome::Unknown(problem)) = tools::ensure(ui, needed) else {
+    let (Outcome::Unmet(problem) | Outcome::Unknown(problem)) = tools::ensure(ui, needed)? else {
         return Ok(());
     };
     if next == NextStep::EncryptHere {
@@ -153,7 +155,7 @@ fn require(ui: &Ui, needed: Option<Requirement>) -> Result<()> {
     let Some(needed) = needed else {
         return Ok(());
     };
-    match tools::ensure(ui, &needed) {
+    match tools::ensure(ui, &needed)? {
         Outcome::Met => Ok(()),
         Outcome::Unmet(problem) | Outcome::Unknown(problem) => {
             Err(Error::Validation(format!("{problem}. No file was changed")))
@@ -163,14 +165,14 @@ fn require(ui: &Ui, needed: Option<Requirement>) -> Result<()> {
 
 /// Offer the plugin that makes tag keys, after the helper those keys need.
 /// Returns why the plugin is still the old one, or `None` when it is not.
-fn offer_newer_plugin(ui: &Ui, helper: &Requirement) -> Option<String> {
+fn offer_newer_plugin(ui: &Ui, helper: &Requirement) -> Result<Option<String>> {
     for requirement in [helper, &YUBIKEY_TAG] {
-        if let Outcome::Unmet(problem) | Outcome::Unknown(problem) = tools::ensure(ui, requirement)
+        if let Outcome::Unmet(problem) | Outcome::Unknown(problem) = tools::ensure(ui, requirement)?
         {
-            return Some(problem);
+            return Ok(Some(problem));
         }
     }
-    None
+    Ok(None)
 }
 
 #[cfg(all(test, unix))]
@@ -252,5 +254,41 @@ mod tests {
             needs(KeyType::PreferPostQuantum, "--name=tag"),
             post_quantum
         );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn canceling_ends_every_check() {
+        let canceled = || Ui::scripted(vec![Answer::Cancel]);
+        let ended = |result: Result<()>| {
+            let err = result.unwrap_err();
+            assert!(matches!(err, Error::Canceled), "{err}");
+        };
+        let tools = crate::test_support::FakeTools::new();
+        tools.repository_of("age1tag1qmine");
+        tools.version("age-plugin-yubikey", "0.5.1");
+        ended(offer_post_quantum_plugin(&canceled()));
+
+        tools.version("age", "1.2.1");
+        tools.without_helpers();
+        ended(portable_key_type(&canceled(), KeyType::PreferPostQuantum).map(|_| ()));
+        ended(portable_key_type(&canceled(), KeyType::PostQuantum).map(|_| ()));
+        ended(require_encrypting_tools(&canceled(), "age1tag1qmine"));
+        ended(require_rekeying_tools(
+            &canceled(),
+            &tools.repo(),
+            &[],
+            None,
+        ));
+        // The member who only prints or requests a key is not asked to go on.
+        for next in [
+            NextStep::EncryptHere,
+            NextStep::AwaitApproval,
+            NextStep::Print,
+        ] {
+            tools.version("age-plugin-yubikey", "0.6.0");
+            let options = yubikey::GenerateOptions::new("me");
+            ended(check_yubikey_key(&canceled(), &options, true, &[], next));
+        }
     }
 }

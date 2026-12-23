@@ -49,6 +49,7 @@ sops on this machine would fail half way, so these stop first, and name the miss
 | in Cargo's `bin`, and listed by `cargo install --list` as a crates.io crate | `cargo install --locked <crate>` |
 | anything else | none: sopsy names the path, the version needed and the download page |
 
+- For "anything else" the message says that sopsy cannot tell how the copy was installed. That covers a distribution package, a downloaded release, and a Cargo copy when `cargo` is not on `PATH`.
 - A crate built from a local path or a git repository counts as "anything else": a crates.io build must not replace someone's own.
 - A Cargo copy that hides a newer Homebrew one is still upgraded with Cargo. sopsy warns and names both paths, so the user can remove the first copy instead. sopsy never uninstalls anything.
 - Cargo runs in its own directory, so a repository's `rust-toolchain.toml` does not pick the compiler.
@@ -58,6 +59,9 @@ sops on this machine would fail half way, so these stop first, and name the miss
 ## Consent
 
 - `-y`/`--yes` or `SOPSY_ASSUME_YES`, or a yes at a terminal (`tools::confirm`). With neither, sopsy never upgrades: a missing terminal is not consent to change the system.
+- A no at the prompt carries on without the upgrade, as a run without a terminal does. Ctrl-C or Esc (`Error::Canceled`) ends the command with a non-zero exit, before it makes a key or changes a file. `init` therefore settles the type of its emergency key before it writes anything.
+- A prompt that cannot be shown is a failed upgrade, not a cancel: it is a warning, so `sopsy decrypt` still runs.
+- `SOPSY_ASSUME_YES` counts as a yes whenever it is set, whatever its value: `SOPSY_ASSUME_YES=0` consents too. Unset it to be asked.
 - The prompt names the tool, its version, the version needed, why, and the exact command. For Cargo it adds that compiling can take minutes.
 - Notices and the package manager's output go to stderr, so the stdout of `sopsy decrypt` stays clean.
 - A version that cannot be read is a warning and never leads to an upgrade.
@@ -77,6 +81,7 @@ flowchart TD
   who -- neither --> warn[explain: path, version needed, download page]
   who -- "Homebrew or Cargo" --> consent{-y, or yes at a terminal?}
   consent -- no --> warn
+  consent -- "Ctrl-C or Esc" --> cancel([stop, nothing changed])
   consent -- yes --> up[brew upgrade / cargo install --locked<br/>output to stderr]
   up -- works now --> run
   up -- failed --> warn

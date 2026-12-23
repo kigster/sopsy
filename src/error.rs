@@ -46,6 +46,11 @@ pub enum Error {
         flag: String,
     },
 
+    /// The user canceled a prompt (Esc, Ctrl-C, or end of input). The command
+    /// stops there: this is never an answer to fall back from.
+    #[error("prompt canceled")]
+    Canceled,
+
     /// A configuration or data file could not be found.
     #[error("file not found: {0}")]
     FileNotFound(PathBuf),

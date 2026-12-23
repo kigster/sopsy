@@ -177,9 +177,10 @@ fn preview_upgrade(ui: &Ui, Outdated { requirement, found }: &Outdated) -> Resul
 }
 
 /// Offer every upgrade, then fail with the ones that went wrong. Declining, or
-/// a tool neither Homebrew nor Cargo installed, only warns.
+/// a tool sopsy cannot tell how to upgrade, only warns. Canceling ends the
+/// command.
 fn upgrade_all(ui: &Ui, outdated: &[Outdated]) -> Result<()> {
-    let mut failures = Vec::new();
+    let mut failures: Vec<Error> = Vec::new();
     for tool in outdated {
         if keeps_older_plugin(&tool.requirement)? {
             ui.warn(format!(
@@ -191,8 +192,16 @@ fn upgrade_all(ui: &Ui, outdated: &[Outdated]) -> Result<()> {
             ));
             continue;
         }
-        if let Err(err) = upgrade(ui, tool) {
-            failures.push(err);
+        match upgrade(ui, tool) {
+            Ok(()) => {}
+            Err(Error::Canceled) => {
+                // The upgrades already tried are not undone, so report them.
+                for failure in failures {
+                    ui.warn(failure.to_string());
+                }
+                return Err(Error::Canceled);
+            }
+            Err(err) => failures.push(err),
         }
     }
     match failures.len() {
@@ -220,7 +229,7 @@ fn keeps_older_plugin(requirement: &Requirement) -> Result<bool> {
 /// Offer to upgrade one tool.
 fn upgrade(ui: &Ui, Outdated { requirement, found }: &Outdated) -> Result<()> {
     let name = requirement.tool.name();
-    let outcome = tools::upgrade_outdated(ui, requirement, *found);
+    let outcome = tools::upgrade_outdated(ui, requirement, *found)?;
     match &outcome {
         Upgrade::Upgraded(now) => {
             ui.success(format!("upgraded {name} to {}", display_version(*now)));
@@ -445,5 +454,28 @@ mod tests {
         assert_eq!(on("macos", "aarch64", Some(15)), without_plugin);
         assert_eq!(on("macos", "x86_64", Some(26)), without_plugin);
         assert_eq!(on("linux", "riscv64", None), without_plugin);
+    }
+
+    /// Canceling stops at once: the next tool is not asked about.
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial]
+    fn canceling_an_upgrade_ends_deps() {
+        let tools = crate::test_support::FakeTools::new();
+        tools.version("sops", "3.11.0");
+        tools.version("age-plugin-yubikey", "0.5.1");
+        let outdated: Vec<Outdated> = [(SOPS_POST_QUANTUM, (3, 11, 0)), (YUBIKEY_TAG, (0, 5, 1))]
+            .into_iter()
+            .map(|(requirement, found)| Outdated { requirement, found })
+            .collect();
+        let before = tools.state();
+        let err = upgrade_all(&Ui::scripted(vec![Answer::Cancel]), &outdated).unwrap_err();
+        assert!(matches!(err, Error::Canceled), "{err}");
+        assert_eq!(tools.state(), before);
+
+        // What failed before the cancel is still reported.
+        let answers = vec![Answer::NotShown, Answer::Cancel];
+        let err = upgrade_all(&Ui::scripted(answers), &outdated).unwrap_err();
+        assert!(matches!(err, Error::Canceled), "{err}");
     }
 }

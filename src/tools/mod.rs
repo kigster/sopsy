@@ -26,6 +26,7 @@ pub use requirement::{
 pub use tool::{Tool, Version, parse_output, version_of};
 pub use upgrade::{Upgrade, confirm, upgrade_outdated};
 
+use crate::error::Result;
 use crate::sops::display_version;
 use crate::ui::{Ui, stderr};
 
@@ -42,21 +43,27 @@ pub enum Outcome {
 
 /// Check `requirement`, and offer to upgrade an outdated tool. Notices go to
 /// stderr, so a command whose stdout is data stays clean; the reason in the
-/// outcome is for the caller to print, with what follows from it.
-pub fn ensure(ui: &Ui, requirement: &Requirement) -> Outcome {
+/// outcome is for the caller to print, with what follows from it. Fails only
+/// when the user cancels the prompt (see [`upgrade_outdated`]), which ends the
+/// command.
+pub fn ensure(ui: &Ui, requirement: &Requirement) -> Result<Outcome> {
     let status = requirement.status();
     let found = match status {
-        Status::Met => return Outcome::Met,
+        Status::Met => return Ok(Outcome::Met),
         Status::Outdated(found) => found,
         Status::Unreadable(_) => {
-            return Outcome::Unknown(requirement.problem(&status).unwrap_or_default());
+            return Ok(Outcome::Unknown(
+                requirement.problem(&status).unwrap_or_default(),
+            ));
         }
         Status::Missing | Status::HelperMissing(..) => {
-            return Outcome::Unmet(requirement.problem(&status).unwrap_or_default());
+            return Ok(Outcome::Unmet(
+                requirement.problem(&status).unwrap_or_default(),
+            ));
         }
     };
     warn_about_hidden_copy(requirement.tool, found);
-    let upgrade = upgrade_outdated(ui, requirement, found);
+    let upgrade = upgrade_outdated(ui, requirement, found)?;
     if let Upgrade::Upgraded(now) = upgrade {
         stderr::success(format!(
             "upgraded {} to {}",
@@ -64,10 +71,10 @@ pub fn ensure(ui: &Ui, requirement: &Requirement) -> Outcome {
             display_version(now)
         ));
     }
-    match upgrade.problem(requirement, found) {
+    Ok(match upgrade.problem(requirement, found) {
         None => Outcome::Met,
         Some(problem) => Outcome::Unmet(problem),
-    }
+    })
 }
 
 /// Warn when the outdated copy of `tool` hides a newer Homebrew one. A `brew`

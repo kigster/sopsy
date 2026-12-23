@@ -54,8 +54,8 @@ pub struct GlobalArgs {
     /// `recipient remove`/`rotate` and `rotate-data-key` re-key only the
     /// `encrypted_globs` matches when the `.sops.yaml` rules cannot be
     /// followed, and upgrades a sops, age or age-plugin-yubikey that is too old
-    /// for the key at hand (with Homebrew or Cargo) without asking. It never approves
-    /// a key or confirms a portable key is stored; automation sets
+    /// for the key at hand (with Homebrew or Cargo) without asking. It never
+    /// approves a key or confirms a portable key is stored; automation sets
     /// `SOPSY_ASSUME_YES=1` for those.
     #[arg(
         long,
