@@ -237,6 +237,18 @@ mod tests {
         }
     }
 
+    /// A label can be a name from `.sopsy.yml`, which `rotate` noted.
+    #[test]
+    fn a_label_is_shown_with_its_control_characters_escaped() {
+        let entry = Entry {
+            line: 3,
+            label: Some("a\u{1b}[2J".into()),
+            public_key: None,
+            flaw: None,
+        };
+        assert_eq!(describe(&entry), r"a\u{1b}[2J (public key not noted)");
+    }
+
     #[serial_test::serial]
     #[test]
     fn a_change_is_asked_about_unless_yes_was_given() {

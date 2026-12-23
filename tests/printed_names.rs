@@ -135,6 +135,24 @@ fn join_approve_and_new_portable_keys_escape_a_name_that_is_taken() {
     Repository::new(&[]).names(&["approve", BAD]);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_new_ci_key_escapes_its_name() {
+    let added = Repository::new(&[]).names(&[
+        "recipient",
+        "ci",
+        "--name",
+        BAD,
+        "--pipe-to",
+        "cat >/dev/null",
+        "--no-updatekeys",
+    ]);
+    assert!(
+        added.contains(&format!("recipient `{SHOWN}` added")),
+        "{added}"
+    );
+}
+
 #[test]
 fn rotate_escapes_the_name_and_its_owner() {
     let rotate = ["recipient", "rotate", BAD];
