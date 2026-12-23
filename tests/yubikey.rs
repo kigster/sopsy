@@ -40,7 +40,7 @@ age1tag1qtagform
 
 ";
 
-/// Write an executable fake plugin to `dir`. It logs `LC_ALL` and its
+/// Write an executable fake plugin 0.6.0 to `dir`. It logs `LC_ALL` and its
 /// arguments to `calls.log`, then runs `body`.
 fn write_fake_plugin(dir: &Path, body: &str) -> PathBuf {
     let script = dir.join("age-plugin-yubikey");
@@ -48,7 +48,8 @@ fn write_fake_plugin(dir: &Path, body: &str) -> PathBuf {
     support::write_executable(
         &script,
         format!(
-            "#!/bin/sh\necho \"LC_ALL=$LC_ALL $*\" >> '{}'\n{body}",
+            "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 'age-plugin-yubikey 0.6.0'; exit 0; }}\n\
+             echo \"LC_ALL=$LC_ALL $*\" >> '{}'\n{body}",
             log.display()
         ),
     );
@@ -91,7 +92,7 @@ fn generate_passes_policies_and_parses_identity() {
     assert_eq!(
         calls(dir.path()).trim(),
         "LC_ALL=C --generate --name=sopsy-kig --pin-policy=once --touch-policy=cached \
-         --serial=12345678 --slot=3 --force"
+         --serial=12345678 --slot=3 --type=tagpq --force"
     );
 }
 

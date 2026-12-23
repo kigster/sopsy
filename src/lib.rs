@@ -36,6 +36,7 @@ pub(crate) mod preflight;
 pub mod sops;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub(crate) mod tool_version;
 pub mod ui;
 
 use std::io::IsTerminal;

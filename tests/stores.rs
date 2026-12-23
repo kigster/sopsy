@@ -220,7 +220,7 @@ fn yubikey_store_records_stub_and_recipient() {
         &p.join("age-plugin-yubikey"),
         &format!(
             "echo \"$@\" >> '{log}'\n\
-             case \"$*\" in *--list*) exit 0;; esac\n\
+             case \"$*\" in --version) echo 'age-plugin-yubikey 0.5.1'; exit 0;; *--list*) exit 0;; esac\n\
              cat <<'EOF'\n\
              #       Serial: 12345678, Slot: 1\n\
              #   PIN policy: Once   (x)\n\
@@ -275,7 +275,7 @@ fn init_without_allow_stores_defaults_to_hardware_only() {
     write_script(&p.join("usb"), "echo '+-o YubiKey OTP+FIDO+CCID@1'\n");
     write_script(
         &p.join("age-plugin-yubikey"),
-        "case \"$*\" in *--list*) exit 0;; esac\n\
+        "case \"$*\" in --version) echo 'age-plugin-yubikey 0.5.1'; exit 0;; *--list*) exit 0;; esac\n\
          printf '%s\\n' '#       Serial: 12345678, Slot: 1' \
          '#    Recipient: age1tag1qfake' \
          '# Legacy recipient: age1yubikey1qfakelegacy' \
@@ -661,7 +661,7 @@ fn allow_stores_order_is_the_default_auto_order() {
     write_script(&p.join("age-plugin-se"), "exit 0\n");
     write_script(
         &p.join("age-plugin-yubikey"),
-        "case \"$*\" in *--list*) exit 0;; esac\n\
+        "case \"$*\" in --version) echo 'age-plugin-yubikey 0.5.1'; exit 0;; *--list*) exit 0;; esac\n\
          cat <<'EOF'\n\
          #       Serial: 12345678, Slot: 1\n\
          #    Recipient: age1tag1qfake\n\

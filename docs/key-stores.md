@@ -76,7 +76,7 @@ This matters when simulating a **team on a single Mac** - e.g. exercising the ow
 
 ## YubiKey keys
 
-A YubiKey keeps your private key in one of its PIV slots, so it never touches the disk. That suits machines without a Secure Enclave: Intel Macs and Linux. sopsy drives [`age-plugin-yubikey`](https://github.com/str4d/age-plugin-yubikey) to make the key, and `sops` calls the same plugin to decrypt with it. Only the public recipient (`age1yubikey1…`) is committed.
+A YubiKey keeps your private key on the device, so it never touches the disk. That suits machines without a Secure Enclave: Intel Macs and Linux. sopsy drives [`age-plugin-yubikey`](https://github.com/str4d/age-plugin-yubikey) to make the key, and `sops` calls the same plugin to decrypt with it. Only the public recipient (`age1tagpq1…`, `age1tag1…` or `age1yubikey1…`) is committed.
 
 ```bash
 brew install age-plugin-yubikey ykman   # ykman is only needed to set a separate PUK
@@ -103,9 +103,9 @@ sequenceDiagram
     U->>S: sopsy init -s yubikey
     S->>U: which YubiKey? reuse a slot or make a new one? separate PUK?
     S->>P: generate (slot, PIN policy, touch policy)
-    P->>Y: create the key in a PIV slot (PIN, touch)
+    P->>Y: create the key in a PIV slot (PIN; a touch for a classic key)
     Y-->>P: public key
-    P-->>S: age1yubikey1… + identity handle
+    P-->>S: age1tagpq1… + identity handle
     S->>S: handle → keys.txt, recipient → .sops.yaml
     Note over U,Y: later: sopsy decrypt → sops → plugin → YubiKey (PIN once per session, touch)
 ```
@@ -142,7 +142,7 @@ $ sopsy init -A exthardware,software -s yubikey
 
 $ sopsy recipient list
 NAME   USERNAME  PUBLIC KEY            STORE                BREAK-GLASS  APPROVED BY
-admin  alex      age1yubikey1qg8v…     yubikey (hardware)
+admin  alex      age1tagpq1qg8v…       yubikey (hardware)
 ```
 
 Everything has a flag, so the same setup runs without prompts:
@@ -177,6 +177,20 @@ API_KEY=…
 ```
 
 To have every member's `auto` prefer a plugged-in YubiKey over the Secure Enclave, list it first when you create the repository: `sopsy init --allow-stores yubikey,enclave`. For just yourself, set your own order: `export SOPSY_PRIVATE_KEY_STORE_PRIORITY=yubikey,enclave`.
+
+### Which YubiKey key types sopsy makes
+
+| Plugin | Flags | Public key | Key |
+| --- | --- | --- | --- |
+| `age-plugin-yubikey` 0.6.0+ | none, or `--pq` | `age1tagpq1…` | Post-quantum hybrid: ML-KEM-768 + P-256 |
+| `age-plugin-yubikey` 0.6.0+ | `--no-pq` | `age1tag1…` | Classic P-256 |
+| `age-plugin-yubikey` 0.5.x | none, or `--no-pq` | `age1yubikey1…` | Classic P-256. `--pq` fails and says what to upgrade |
+
+- sopsy names the type to the plugin (`--type`), so a change of the plugin's default changes nothing. A `--type` of your own after `--` wins, for a new key.
+- `--pq` and `--no-pq` also limit which existing keys sopsy offers to reuse. With neither, any key with the same PIN and touch policies is reused, so an `age1yubikey1…` key made by 0.5.x keeps working under its own public key.
+- **Everyone who encrypts or re-keys needs age's tag plugins** once a repository lists an `age1tag1…` or `age1tagpq1…` key: sops 3.13.3 runs `age-plugin-tag` or `age-plugin-tagpq` from `PATH`. Homebrew's `age` 1.4.0 installs both. Decrypting does not need them.
+- **What a post-quantum key protects.** The P-256 half is a PIV key that never leaves the YubiKey. No YubiKey does ML-KEM yet, so the plugin keeps that half's seed on the YubiKey as data that can be read off it: encrypted behind the PIN, or in plain form with the PIN policy `never`. A touch does not protect it. Whoever copies the seed still needs the YubiKey, or a quantum computer that breaks P-256. See the plugin's [hybrid key storage](https://github.com/str4d/age-plugin-yubikey/blob/v0.6.0/README.md#hybrid-key-storage).
+- **The prefix does not name the store.** `age-plugin-se` makes `age1tag1…` and `age1tagpq1…` keys too, so sopsy goes by the `store:` in `.sopsy.yml`, which `join` records. For a key added by hand without `--store`, sopsy records `yubikey` where that is the only hardware store the repository allows, records no store where both are, and asks for `--store` where only `enclave` is.
 
 ### Several keys on one YubiKey
 
@@ -264,7 +278,7 @@ sopsy checks the installed sops before every command except `doctor` and `deps`,
 - **Homebrew installed sops:** sopsy offers `brew upgrade sops`. It asks at a terminal, and upgrades without asking only under `-y`/`--yes` (or `SOPSY_ASSUME_YES=1`). Without a terminal and without `-y` (a pipe, direnv, a git hook) it never upgrades. Homebrew's output goes to stderr, so the output of `sopsy decrypt` stays clean for whatever reads it.
 - **sops came from elsewhere, you decline, or there is no terminal and no `-y`:** sopsy warns on stderr and carries on. New `keychain`, `file`, break-glass and CI keys are then **classic X25519** (`age-keygen -pq=false`), which every sops reads. If the repository's `.sops.yaml` already lists a post-quantum recipient, the warning says what will fail.
 
-Every command that generates a `keychain`, `file`, break-glass or CI key takes `--pq` / `--no-pq`:
+Every command that generates a `keychain`, `file`, break-glass or CI key takes `--pq` / `--no-pq` (a YubiKey key too, with [its own rules](#which-yubikey-key-types-sopsy-makes)):
 
 | Flags | Key |
 | --- | --- |
@@ -274,4 +288,4 @@ Every command that generates a `keychain`, `file`, break-glass or CI key takes `
 
 **Existing repositories keep working.** Classic and post-quantum recipients mix freely in one `.sops.yaml`: sops wraps the data key for each, so a classic key still decrypts after a post-quantum member is approved. Nothing is migrated; rotate a key to post-quantum with `sopsy recipient rotate` when you choose to.
 
-`sopsy doctor` reports whether your sops reads post-quantum keys, and `sopsy deps` offers to upgrade it. `sopsy deps --check` fails on an old sops only in a repository whose `.sops.yaml` already lists a post-quantum recipient; elsewhere it warns, because an old sops still reads classic keys. Hardware keys (`enclave`, `yubikey`) are unaffected: their plugins make their own key types. `--pq` together with `--store enclave` or `--store yubikey` is refused; when sopsy picks a hardware store itself, `--pq` only applies to the portable keys (`init`'s break-glass key).
+`sopsy doctor` reports whether your sops reads post-quantum keys, and `sopsy deps` offers to upgrade it. `sopsy deps --check` fails on an old sops only in a repository whose `.sops.yaml` already lists a post-quantum recipient; elsewhere it warns, because an old sops still reads classic keys. The Secure Enclave makes its own key type, so `--pq` together with `--store enclave` is refused; when sopsy picks the Enclave itself, `--pq` only applies to the portable keys (`init`'s break-glass key). The same goes for a YubiKey whose `age-plugin-yubikey` is older than 0.6.0.

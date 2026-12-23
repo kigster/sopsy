@@ -1,17 +1,19 @@
 //! YubiKey-backed age identities via `age-plugin-yubikey`.
 //!
 //! The plugin generates a P-256 key inside one of the YubiKey's 20 retired PIV
-//! slots. The private key never leaves the device; what sopsy stores locally is
+//! slots. That private key never leaves the device; what sopsy stores locally is
 //! an `AGE-PLUGIN-YUBIKEY-1…` *stub* (serial + slot + tag), which is not secret.
+//! A post-quantum key adds an ML-KEM-768 seed, kept in a PIV data object, which
+//! unlike the P-256 key can be read off the device.
 //!
 //! Recipient formats:
 //!
 //! - `age1yubikey1…` — printed by `age-plugin-yubikey` 0.5.x and earlier.
-//! - `age1tag1…` — printed by newer releases. Encrypting to it needs a client
-//!   with built-in support, or the plugin reachable on `PATH` as
-//!   `age-plugin-tag`. Identities created by 0.5.x still carry the legacy
-//!   `age1yubikey1…` recipient in a `# Legacy recipient:` comment, which sopsy
-//!   prefers because every `sops` release understands it.
+//! - `age1tagpq1…` (post-quantum, the default) and `age1tag1…` (P-256) —
+//!   printed by 0.6.0 and later; see [`tag`]. For identities created by 0.5.x
+//!   it prints `age1tag1…` plus the legacy `age1yubikey1…` recipient in a
+//!   `# Legacy recipient:` comment, which sopsy prefers: encrypting to it needs
+//!   only this plugin.
 //!
 //! The plugin's output is localized, so every invocation runs with `LC_ALL=C`
 //! to get the English (parseable) strings.
@@ -22,8 +24,10 @@
 use std::ffi::OsString;
 use std::process::{Command, Output, Stdio};
 
-use super::{Availability, GeneratedIdentity, Store};
+use super::{Availability, GeneratedIdentity, Store, tag};
+use crate::age::KeyType;
 use crate::error::{Error, Result};
+use crate::tool_version::parse_version;
 
 /// The default name of the external binary this module drives.
 pub const PLUGIN_BIN: &str = "age-plugin-yubikey";
@@ -37,15 +41,16 @@ pub const IDENTITY_PREFIX: &str = "AGE-PLUGIN-YUBIKEY-";
 /// Recipient prefix used by `age-plugin-yubikey` 0.5.x and earlier.
 pub const LEGACY_RECIPIENT_PREFIX: &str = "age1yubikey1";
 
-/// Recipient prefix used by newer `age-plugin-yubikey` releases.
-pub const TAG_RECIPIENT_PREFIX: &str = "age1tag1";
+/// The first plugin release that makes tag recipients and takes `--type`.
+pub const TAG_RECIPIENTS_SINCE: (u32, u32, u32) = (0, 6, 0);
 
 /// Highest usable retired PIV slot (the plugin numbers them 1–20).
 pub const MAX_SLOT: u8 = 20;
 
-/// Whether `public_key` is a YubiKey recipient in either format.
+/// Whether `public_key` has a format this plugin prints. A [`tag`] recipient
+/// may be a Secure Enclave key too, so this does not prove a YubiKey.
 pub fn is_recipient(public_key: &str) -> bool {
-    public_key.starts_with(LEGACY_RECIPIENT_PREFIX) || public_key.starts_with(TAG_RECIPIENT_PREFIX)
+    public_key.starts_with(LEGACY_RECIPIENT_PREFIX) || tag::is_recipient(public_key)
 }
 
 /// When the YubiKey asks for its PIN. Fixed at generation time.
@@ -126,7 +131,8 @@ pub struct SlotIdentity {
     pub pin_policy: Option<PinPolicy>,
     /// Touch policy, if the plugin could read it.
     pub touch_policy: Option<TouchPolicy>,
-    /// The recipient the plugin printed (`age1tag1…` or `age1yubikey1…`).
+    /// The recipient the plugin printed (`age1tagpq1…`, `age1tag1…` or
+    /// `age1yubikey1…`).
     pub recipient: String,
     /// The `age1yubikey1…` recipient, for identities created by plugin ≤ 0.5.
     pub legacy_recipient: Option<String>,
@@ -136,7 +142,8 @@ pub struct SlotIdentity {
 
 impl SlotIdentity {
     /// The recipient sopsy should commit: the legacy `age1yubikey1…` form when
-    /// available (universally supported by `sops`), else the printed one.
+    /// available, so a key made by 0.5.x keeps the recipient it is registered
+    /// under, else the printed one.
     pub fn preferred_recipient(&self) -> &str {
         self.legacy_recipient.as_deref().unwrap_or(&self.recipient)
     }
@@ -144,6 +151,32 @@ impl SlotIdentity {
     /// Whether this identity was generated with exactly these policies.
     pub fn matches_policies(&self, pin: PinPolicy, touch: TouchPolicy) -> bool {
         self.pin_policy == Some(pin) && self.touch_policy == Some(touch)
+    }
+
+    /// Whether this key is what `key_type` asks for. Without `--pq` or
+    /// `--no-pq`, any existing key is.
+    pub fn matches_key_type(&self, key_type: KeyType) -> bool {
+        match key_type {
+            KeyType::PreferPostQuantum => true,
+            KeyType::PostQuantum => tag::is_post_quantum(&self.recipient),
+            KeyType::Classic => !tag::is_post_quantum(&self.recipient),
+        }
+    }
+
+    /// Fail unless [`SlotIdentity::matches_key_type`].
+    pub fn require_key_type(&self, key_type: KeyType) -> Result<()> {
+        if self.matches_key_type(key_type) {
+            return Ok(());
+        }
+        let (held, asked) = match key_type {
+            KeyType::Classic => ("post-quantum", "--no-pq"),
+            _ => ("classic", "--pq"),
+        };
+        Err(Error::Validation(format!(
+            "YubiKey slot {} holds a {held} key, which is not what {asked} asks for; \
+             pick another slot, or drop {asked}",
+            self.slot
+        )))
     }
 }
 
@@ -160,6 +193,9 @@ pub struct GenerateOptions {
     pub pin_policy: PinPolicy,
     /// Touch policy for the new key.
     pub touch_policy: TouchPolicy,
+    /// Post-quantum (`tagpq`, the default) or classic (`tag`). A plugin older
+    /// than [`TAG_RECIPIENTS_SINCE`] makes classic keys only.
+    pub key_type: KeyType,
 }
 
 impl GenerateOptions {
@@ -171,6 +207,15 @@ impl GenerateOptions {
             slot: None,
             pin_policy: PinPolicy::Once,
             touch_policy: TouchPolicy::Cached,
+            key_type: KeyType::default(),
+        }
+    }
+
+    /// The `--type` argument for a plugin that knows it.
+    fn type_arg(&self) -> &'static str {
+        match self.key_type {
+            KeyType::Classic => "--type=tag",
+            KeyType::PreferPostQuantum | KeyType::PostQuantum => "--type=tagpq",
         }
     }
 
@@ -206,6 +251,75 @@ pub fn ensure_available() -> Result<()> {
         "{} (install it with `brew install age-plugin-yubikey`; on Linux also run `pcscd`)",
         bin.to_string_lossy()
     )))
+}
+
+/// The installed plugin's version, from `age-plugin-yubikey --version`.
+///
+/// Needs no YubiKey. Fails with [`Error::ToolNotFound`] when the plugin is not
+/// installed, and with [`Error::Validation`] when it prints no version.
+pub fn version() -> Result<(u32, u32, u32)> {
+    ensure_available()?;
+    let output = run(&["--version".to_string()])?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    parse_version(&text).ok_or_else(|| {
+        Error::Validation(format!(
+            "could not read the {PLUGIN_BIN} version from `{}`",
+            text.lines().next().unwrap_or("").trim()
+        ))
+    })
+}
+
+/// Whether the installed plugin makes tag recipients, post-quantum ones
+/// included ([`TAG_RECIPIENTS_SINCE`]).
+pub fn makes_tag_recipients() -> Result<bool> {
+    Ok(version()? >= TAG_RECIPIENTS_SINCE)
+}
+
+/// The key type `args` name for the plugin: `--type tag`, `--type=tag`, or the
+/// short `-t` (alone or ending a cluster of short flags). Empty when the flag
+/// comes without a value, which the plugin rejects.
+fn forwarded_key_type(args: &[String]) -> Option<&str> {
+    args.iter().enumerate().find_map(|(at, arg)| {
+        let attached = match arg.strip_prefix("--") {
+            Some("type") => "",
+            Some(long) => return long.strip_prefix("type="),
+            None => arg.strip_prefix('-')?.split_once('t')?.1,
+        };
+        Some(match attached {
+            "" => args.get(at + 1).map_or("", String::as_str),
+            value => value,
+        })
+    })
+}
+
+/// Refuse a forwarded `--type` that contradicts `--pq` or `--no-pq`. Without
+/// either flag, a forwarded type simply wins.
+pub fn check_forwarded_key_type(key_type: KeyType, extra_args: &[String]) -> Result<()> {
+    let contradicted = match (key_type, forwarded_key_type(extra_args)) {
+        (KeyType::PostQuantum, Some("tag")) => "--pq",
+        (KeyType::Classic, Some("tagpq")) => "--no-pq",
+        _ => return Ok(()),
+    };
+    Err(Error::Validation(format!(
+        "{contradicted} contradicts the `--type` passed to {PLUGIN_BIN} after `--`; drop one"
+    )))
+}
+
+/// Whether a new key made with these arguments is post-quantum.
+pub fn makes_post_quantum_key(key_type: KeyType, extra_args: &[String]) -> Result<bool> {
+    match forwarded_key_type(extra_args) {
+        Some(forwarded) => Ok(forwarded == "tagpq"),
+        None => Ok(key_type != KeyType::Classic && makes_tag_recipients()?),
+    }
+}
+
+/// Where the plugin sopsy runs is, for messages.
+pub fn plugin_path() -> String {
+    let bin = plugin_bin();
+    which::which(&bin)
+        .unwrap_or_else(|_| bin.into())
+        .display()
+        .to_string()
 }
 
 /// Environment variable naming a command whose stdout lists USB devices,
@@ -348,8 +462,8 @@ fn count_piv_yubikeys(listing: &str) -> usize {
 }
 
 /// Pick an existing identity to reuse instead of consuming a new slot: the
-/// requested slot if there is one, else the first key whose PIN and touch
-/// policies match. Restricted to the requested serial when given.
+/// requested slot if there is one, else the first key whose PIN policy, touch
+/// policy and key type match. Restricted to the requested serial when given.
 pub fn find_reusable<'a>(
     identities: &'a [SlotIdentity],
     options: &GenerateOptions,
@@ -359,7 +473,10 @@ pub fn find_reusable<'a>(
         .filter(|id| options.serial.is_none_or(|s| s == id.serial))
         .find(|id| match options.slot {
             Some(slot) => id.slot == slot,
-            None => id.matches_policies(options.pin_policy, options.touch_policy),
+            None => {
+                id.matches_policies(options.pin_policy, options.touch_policy)
+                    && id.matches_key_type(options.key_type)
+            }
         })
 }
 
@@ -378,15 +495,22 @@ pub fn list(all: bool) -> Result<Vec<SlotIdentity>> {
 /// The plugin itself prompts for the PIN (and to change a default PIN/PUK on
 /// first use) and asks for a touch, so stdin and stderr stay attached to the
 /// user's terminal and only stdout (the identity file) is captured.
+///
+/// The key type is always passed to a plugin that takes one, so it never
+/// depends on the plugin's default. A `--type` in `extra_args` replaces it.
 pub fn generate(options: &GenerateOptions, extra_args: &[String]) -> Result<GeneratedIdentity> {
     let mut args = options.to_args()?;
+    if forwarded_key_type(extra_args).is_none() && makes_tag_recipients()? {
+        args.push(options.type_arg().to_string());
+    }
     args.extend(extra_args.iter().cloned());
     let output = run_interactive(&args)?;
     single_identity(&String::from_utf8_lossy(&output.stdout))
 }
 
 /// Re-derive the identity stub for an existing key (`--identity`), without
-/// consuming a new slot.
+/// consuming a new slot. Refuses a post-quantum key whose seed the plugin says
+/// is gone: it can be encrypted to, but never decrypts.
 pub fn identity_for(serial: u32, slot: u8) -> Result<GeneratedIdentity> {
     let args = vec![
         "--identity".to_string(),
@@ -394,6 +518,13 @@ pub fn identity_for(serial: u32, slot: u8) -> Result<GeneratedIdentity> {
         format!("--slot={}", validate_slot(slot)?),
     ];
     let output = run(&args)?;
+    // `warn-hybrid-seed-missing` in the plugin, which still exits 0.
+    if String::from_utf8_lossy(&output.stderr).contains("holds a hybrid identity") {
+        return Err(Error::Validation(format!(
+            "the post-quantum key in YubiKey slot {slot} has lost its ML-KEM seed, so it cannot \
+             decrypt anything; pick another slot, or pass --always-new-slot for a new key"
+        )));
+    }
     single_identity(&String::from_utf8_lossy(&output.stdout))
 }
 
@@ -478,10 +609,10 @@ fn single_identity(stdout: &str) -> Result<GeneratedIdentity> {
 /// #      Created: Sun, 28 Oct 2026 17:00:00 +0000
 /// #   PIN policy: Once   (A PIN is required once per session, if set)
 /// # Touch policy: Cached (A physical touch is required for decryption, ...)
-/// #    Recipient: age1tag1…            (identity output)
+/// #    Recipient: age1tagpq1…          (identity output)
 /// # Legacy recipient: age1yubikey1…    (plugin ≤ 0.5 keys only)
 /// AGE-PLUGIN-YUBIKEY-1…                (identity output)
-/// age1tag1…                            (list output)
+/// age1tagpq1…                          (list output)
 /// ```
 ///
 /// Blocks without any recipient are dropped.
@@ -740,6 +871,7 @@ age1tag1qsecond
     fn recipient_prefixes_are_recognised() {
         assert!(is_recipient("age1yubikey1qabc"));
         assert!(is_recipient("age1tag1qabc"));
+        assert!(is_recipient("age1tagpq1qabc"));
         assert!(!is_recipient("age1se1qabc"));
         assert!(!is_recipient("age1qabc"));
     }
@@ -789,6 +921,123 @@ age1tag1qsecond
         assert_eq!(find_reusable(&ids, &GenerateOptions::new("x")), None);
     }
 
+    /// `--list` of 0.6.0 for a post-quantum key, a P-256 one, and one made by
+    /// 0.5.x, in the plugin's own format:
+    /// <https://github.com/str4d/age-plugin-yubikey/blob/v0.6.0/src/main.rs>.
+    fn list_of_each_type() -> Vec<SlotIdentity> {
+        let block = |slot: u8, recipients: &str| {
+            format!(
+                "#       Serial: 12345678, Slot: {slot}\n\
+                 #         Name: sopsy-kig\n\
+                 #      Created: Wed, 23 Dec 2026 09:00:00 +0000\n\
+                 #   PIN policy: Once   (A PIN is required once per session, if set)\n\
+                 # Touch policy: Cached (A physical touch is required for decryption, and is cached for 15 seconds)\n\
+                 {recipients}\n\n"
+            )
+        };
+        parse_blocks(&format!(
+            "{}{}{}",
+            block(1, "age1tagpq1qhybrid"),
+            block(2, "age1tag1qclassic"),
+            block(
+                3,
+                "# Legacy recipient: age1yubikey1qlegacy\nage1tag1qlegacy"
+            ),
+        ))
+    }
+
+    #[test]
+    fn every_recipient_type_is_listed_and_committed_in_its_own_form() {
+        let ids = list_of_each_type();
+        let committed: Vec<_> = ids.iter().map(SlotIdentity::preferred_recipient).collect();
+        assert_eq!(
+            committed,
+            [
+                "age1tagpq1qhybrid",
+                "age1tag1qclassic",
+                "age1yubikey1qlegacy"
+            ]
+        );
+    }
+
+    #[test]
+    fn identity_output_of_0_5_is_parsed() {
+        // https://github.com/str4d/age-plugin-yubikey/blob/v0.5.1/i18n/en-US/age_plugin_yubikey.ftl
+        let id = single_identity(
+            "#       Serial: 12345678, Slot: 1\n#         Name: sopsy-kig\n\
+             #      Created: Tue, 07 Apr 2026 09:00:00 +0000\n\
+             #   PIN policy: Once   (A PIN is required once per session, if set)\n\
+             # Touch policy: Always (A physical touch is required for every decryption)\n\
+             #    Recipient: age1yubikey1qold\nAGE-PLUGIN-YUBIKEY-1QOLD\n",
+        )
+        .unwrap();
+        assert_eq!(id.public_key, "age1yubikey1qold");
+        assert_eq!(id.identity, "AGE-PLUGIN-YUBIKEY-1QOLD");
+    }
+
+    #[test]
+    fn reuse_never_answers_a_key_type_with_the_other_one() {
+        let ids = list_of_each_type();
+        let mut opts = GenerateOptions::new("x");
+        let mut reused = |key_type| {
+            opts.key_type = key_type;
+            find_reusable(&ids, &opts).map(|id| id.slot)
+        };
+        assert_eq!(reused(KeyType::PreferPostQuantum), Some(1));
+        assert_eq!(reused(KeyType::PostQuantum), Some(1));
+        assert_eq!(reused(KeyType::Classic), Some(2));
+
+        for (slot, wrong, flag) in [
+            (0, KeyType::Classic, "--no-pq"),
+            (1, KeyType::PostQuantum, "--pq"),
+            (2, KeyType::PostQuantum, "--pq"),
+        ] {
+            let err = ids[slot].require_key_type(wrong).unwrap_err();
+            assert!(err.to_string().contains(flag), "{err}");
+            assert!(ids[slot].require_key_type(KeyType::default()).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_forwarded_key_type_is_recognised_in_every_spelling() {
+        let owned = |args: &[&str]| args.iter().map(ToString::to_string).collect::<Vec<_>>();
+        for given in [
+            &["--force", "--type", "tag"][..],
+            &["--type=tag"],
+            &["-t", "tag"],
+            &["-ttag"],
+            &["-ft", "tag"],
+        ] {
+            assert_eq!(forwarded_key_type(&owned(given)), Some("tag"), "{given:?}");
+        }
+        assert_eq!(forwarded_key_type(&owned(&["--type"])), Some(""));
+        for other in [&["--force", "--touch-policy=never", "-f", "tag"][..], &[]] {
+            assert_eq!(forwarded_key_type(&owned(other)), None);
+        }
+
+        let check = |key_type, arg: &str| check_forwarded_key_type(key_type, &owned(&[arg]));
+        assert!(check(KeyType::PostQuantum, "--type=tag").is_err());
+        assert!(check(KeyType::Classic, "--type=tagpq").is_err());
+        assert!(check(KeyType::PostQuantum, "--type=tagpq").is_ok());
+        assert!(check(KeyType::PreferPostQuantum, "--type=tag").is_ok());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn a_post_quantum_key_without_its_seed_is_refused() {
+        // `warn-hybrid-seed-missing` in 0.6.0's age_plugin_yubikey.ftl.
+        let _plugin = FakePlugin::running(
+            "echo 'Warning: Slot 3 holds a hybrid identity, but its ML-KEM private key is' >&2\n\
+             printf '%s\\n' '#       Serial: 1, Slot: 3' '#    Recipient: age1tagpq1qx' \
+             'AGE-PLUGIN-YUBIKEY-1QX'",
+        );
+        let err = identity_for(1, 3).unwrap_err();
+        assert!(
+            err.to_string().contains("slot 3 has lost its ML-KEM seed"),
+            "{err}"
+        );
+    }
+
     #[test]
     fn policy_names_match_plugin_flags() {
         assert_eq!(PinPolicy::Never.as_str(), "never");
@@ -798,6 +1047,79 @@ age1tag1qsecond
             Some(PinPolicy::Never)
         );
         assert_eq!(TouchPolicy::parse(""), None);
+    }
+
+    /// Points [`PLUGIN_BIN_ENV`] at a fake plugin, restoring it on drop.
+    struct FakePlugin {
+        saved: Option<OsString>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl FakePlugin {
+        fn running(body: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let script = crate::test_support::write_sh_script(dir.path(), PLUGIN_BIN, body);
+            Self::at(script, dir)
+        }
+
+        fn missing() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            Self::at(dir.path().join("no-plugin"), dir)
+        }
+
+        fn at(path: std::path::PathBuf, dir: tempfile::TempDir) -> Self {
+            let saved = std::env::var_os(PLUGIN_BIN_ENV);
+            // SAFETY: every test using this guard is serialized.
+            unsafe { std::env::set_var(PLUGIN_BIN_ENV, path) };
+            Self { saved, _dir: dir }
+        }
+    }
+
+    impl Drop for FakePlugin {
+        fn drop(&mut self) {
+            // SAFETY: every test using this guard is serialized.
+            unsafe {
+                match self.saved.take() {
+                    Some(value) => std::env::set_var(PLUGIN_BIN_ENV, value),
+                    None => std::env::remove_var(PLUGIN_BIN_ENV),
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn version_reads_what_the_plugin_prints() {
+        for (printed, expected) in [
+            ("age-plugin-yubikey 0.5.1", (0, 5, 1)),
+            ("age-plugin-yubikey 0.6.0", (0, 6, 0)),
+        ] {
+            let _plugin =
+                FakePlugin::running(&format!("[ \"$1\" = --version ] && echo '{printed}'"));
+            assert_eq!(version().unwrap(), expected);
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn version_fails_clearly_without_a_readable_one() {
+        {
+            let _plugin = FakePlugin::running("echo 'development build'");
+            let err = version().unwrap_err();
+            assert!(
+                matches!(&err, Error::Validation(msg) if msg.contains("`development build`")),
+                "{err}"
+            );
+        }
+        {
+            let _plugin = FakePlugin::running("echo broken >&2; exit 3");
+            assert!(matches!(
+                version(),
+                Err(Error::ProcessFailed { code: 3, message, .. }) if message == "broken"
+            ));
+        }
+        let _plugin = FakePlugin::missing();
+        assert!(matches!(version(), Err(Error::ToolNotFound(_))));
     }
 
     #[test]

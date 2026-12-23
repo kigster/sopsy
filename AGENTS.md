@@ -56,7 +56,7 @@ Library crate (`src/lib.rs::run` dispatches `Command`), with a thin binary in `s
 - **`doctor` is the model for checking external tooling.** It probes for required binaries with the `which` crate and reports presence with colored ✔ / ｘ output. Any feature that depends on an external tool verifies it the same way: `sops::ensure_available`, `hardware::enclave::ensure_available`, `hardware::yubikey::ensure_available`, `age::ensure_available`.
 - **External-tool wrappers** live in their own modules. Each honors a `SOPSY_*_BIN` override so tests can inject fakes.
   - `sops/`: encrypt, decrypt, edit, updatekeys.
-  - `hardware/`: private-key stores. `enclave.rs` wraps `age-plugin-se`; `yubikey.rs` wraps `age-plugin-yubikey`.
+  - `hardware/`: private-key stores. `enclave.rs` wraps `age-plugin-se`; `yubikey.rs` wraps `age-plugin-yubikey`, and passes `--type tagpq` (or `tag` under `--no-pq`) to 0.6.0 and newer only. `tag.rs` knows `age1tag1…` and `age1tagpq1…`: both plugins make them, so the prefix never decides the store; the declared `store:` does.
   - `age.rs`: `age-keygen`, portable keys. Post-quantum (`age1pq1…`, `-pq`) by default; `--no-pq` (`KeyType::Classic`) or a sops older than 3.12.0 gives classic X25519 (`-pq=false`), and `--pq` insists. Classic and post-quantum recipients mix in one repository.
   - `brew.rs`: Homebrew (`install`, `upgrade`, and `manages`, true only when Homebrew installed the binary on `PATH`). Its output on upgrade goes to stderr.
   - `git/`.
@@ -93,7 +93,7 @@ flowchart LR
 
 See `docs/guide-owner.md` and `docs/guide-member.md`. The secrets workflow sopsy automates:
 
-- **Keys.** Each member holds a private age key. On macOS it lives in the Secure Enclave and never leaves the laptop. Only **public** keys are committed.
+- **Keys.** Each member holds a private age key. On macOS it lives in the Secure Enclave and never leaves the laptop. (Of an `age1tagpq1…` YubiKey key only the P-256 half never leaves; the ML-KEM seed can be read off the device.) Only **public** keys are committed.
 - **`.sops.yaml`.** Its `creation_rules` map a `path_regex` (e.g. `\.encrypted$`) to the list of recipient `age` public keys.
 - **`.sopsy.yml`** is sopsy's own metadata:
   - each member's `name` (full or first name) and `username` (`$USER`)

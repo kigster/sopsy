@@ -837,6 +837,22 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_key_has_the_store_it_declares_if_that_can_make_it() {
+        let effective = |key: &str, store| {
+            Recipient::new("carol", key)
+                .with_store(store)
+                .effective_store()
+        };
+        for key in ["age1tag1qx", "age1tagpq1qx"] {
+            for store in [Store::Enclave, Store::YubiKey] {
+                assert_eq!(effective(key, Some(store)), Some(store));
+            }
+            assert_eq!(effective(key, Some(Store::Keychain)), None);
+            assert_eq!(effective(key, None), None);
+        }
+    }
+
+    #[test]
     fn a_fresh_config_writes_both_dotenv_environment_lists() {
         let yaml = serde_yaml_ng::to_string(&Config::default()).unwrap();
         assert!(yaml.contains("allowlist:"), "{yaml}");

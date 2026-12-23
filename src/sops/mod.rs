@@ -26,6 +26,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::error::{Error, Result};
+use crate::tool_version::parse_version;
 
 mod linked_config;
 mod pq;
@@ -348,26 +349,6 @@ pub fn require_version(min: (u32, u32, u32), feature: &str) -> Result<()> {
     )))
 }
 
-/// `sops 3.13.2 (latest)` → `(3, 13, 2)`.
-fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
-    let word = text
-        .split_whitespace()
-        .map(|w| w.trim_start_matches('v'))
-        .find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()))?;
-    let mut parts = word.split('.').map(|p| {
-        p.chars()
-            .take_while(char::is_ascii_digit)
-            .collect::<String>()
-            .parse::<u32>()
-            .ok()
-    });
-    Some((
-        parts.next()??,
-        parts.next()??,
-        parts.next().flatten().unwrap_or(0),
-    ))
-}
-
 /// Decrypt `file` and return it as JSON, whatever its own format: what
 /// `sopsy run` reads its variables from. (sops's dotenv output writes a newline
 /// and a literal backslash-n the same way, so it cannot be decoded losslessly.)
@@ -468,12 +449,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sops_versions_are_parsed() {
-        assert_eq!(parse_version("sops 3.13.2 (latest)\n"), Some((3, 13, 2)));
-        assert_eq!(parse_version("sops 3.9.4"), Some((3, 9, 4)));
-        assert_eq!(parse_version("sops v3.11.0-rc1"), Some((3, 11, 0)));
-        assert_eq!(parse_version("sops 3.12"), Some((3, 12, 0)));
-        assert_eq!(parse_version("no version here"), None);
+    fn setting_a_value_on_stdin_needs_sops_3_11() {
         assert!((3, 9, 4) < SET_VALUE_STDIN_SINCE && (3, 11, 0) >= SET_VALUE_STDIN_SINCE);
     }
     use std::path::PathBuf;

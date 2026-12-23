@@ -50,7 +50,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
     }
 
     let interactive = args.names.is_empty();
-    let candidates = resolve_candidates(&config, &args.names, interactive)?;
+    let mut candidates = resolve_candidates(&config, &args.names, interactive)?;
     if candidates.is_empty() {
         return Err(Error::Validation(
             "no pending requests to approve found".into(),
@@ -60,12 +60,13 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
     // The allowed key-store set is re-checked here: `.sopsy.yml` arrives
     // through a pull request, so a join may predate (or dodge) the policy.
     let allowed = config.allowed_stores()?;
-    for member in &candidates {
-        crate::commands::keys::check_allowed(allowed.as_deref(), &member.public_key, member.store)
-            .map_err(|err| match err {
+    for member in &mut candidates {
+        member.store = crate::commands::keys::check_member(allowed.as_deref(), member).map_err(
+            |err| match err {
                 Error::Validation(msg) => Error::Validation(format!("`{}`: {msg}", member.name)),
                 other => other,
-            })?;
+            },
+        )?;
     }
 
     // Freshness + vouch, per member. Vouching is a human trust decision that no
@@ -110,6 +111,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
         for recipient in config.recipients.iter_mut() {
             if recipient.name == member.name {
                 recipient.state = MemberState::Active;
+                recipient.store = member.store;
                 recipient.approved_at = Some(approved_at.clone());
                 recipient.approved_by = approver.clone();
             }
