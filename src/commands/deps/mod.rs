@@ -77,17 +77,16 @@ pub fn run(ui: &Ui, args: &DepsArgs) -> Result<()> {
         .filter(|package| !missing.iter().any(|absent| absent.name == package.name))
         .collect();
 
-    // `--dry-run`: show the commands without touching the system.
+    // `--dry-run`: show the commands without touching the system, and fail
+    // where the real run would.
     if args.dry_run {
-        plan.preview(ui);
-        if args.upgrade {
-            latest::preview(ui, &installed)?;
+        let mut failures = plan.preview(ui);
+        failures.extend(if args.upgrade {
+            latest::preview(ui, &installed)
         } else {
-            for tool in &outdated {
-                offers::preview_upgrade(ui, tool)?;
-            }
-        }
-        return Ok(());
+            offers::preview_all(ui, &outdated)
+        });
+        return failures_as_one(failures);
     }
 
     // `deps` is an explicit install command, and `--dry-run` / `--check` already

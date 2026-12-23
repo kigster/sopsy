@@ -587,7 +587,7 @@ Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se`, `age-plu
 | ----------- | ------------------------------------------------------------- |
 | `--upgrade` | Also upgrade every installed tool to its latest release, even one that is new enough. |
 | `--check`   | Report status only; exit **non-zero** if anything is missing, or too old for a recipient this repository's `.sops.yaml` lists. Not together with `--upgrade`. |
-| `--dry-run` | Print the install and upgrade commands without running them. |
+| `--dry-run` | Print the install and upgrade commands without running them. Exits **non-zero** where the real run would, for example when a tool's installer cannot be determined. |
 
 ```bash
 sopsy deps                      # install whatever is missing; asks before upgrading a tool that is too old
@@ -603,7 +603,8 @@ sopsy deps --check              # CI / pre-flight: fail if a dependency is absen
 
 - Without `--upgrade`, sopsy offers this only for a `sops`, `age` or `age-plugin-yubikey` that is too old for a kind of key sopsy makes. It asks first at a terminal, and goes ahead unasked only under `--yes`. See [Outdated tools](key-stores.md#outdated-tools).
 - With `--upgrade`, one failure does not stop the others: `deps` lists the failures at the end and exits non-zero.
-- A copy that neither of them installed is skipped with a warning that says where it is and where to get a new one. A pre-release installed with Cargo is left alone.
+- Homebrew never asks a question of its own: sopsy already has your consent.
+- A copy is skipped, with a warning that says where it is, when Cargo built it from a git repository or a local path, or when sopsy cannot tell how it was installed. A pre-release installed with Cargo is left alone.
 - An old copy on `PATH` that hides a newer Homebrew one gets a warning naming both.
 
 > [!NOTE]

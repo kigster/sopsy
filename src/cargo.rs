@@ -78,6 +78,20 @@ fn install_root() -> Option<PathBuf> {
 /// elsewhere, no crate lists it, or the crate was built from a local path or a
 /// git repository, which a crates.io build must not replace.
 pub fn crate_providing(binary: &Path) -> Result<Option<Crate>> {
+    Ok(listed_with(binary)?
+        .filter(|listed| listed.source.is_none())
+        .map(|listed| listed.package))
+}
+
+/// The local path or git repository Cargo built `binary` from; `None` when it
+/// came from crates.io, or Cargo did not install it.
+pub fn other_source_of(binary: &Path) -> Result<Option<String>> {
+    Ok(listed_with(binary)?.and_then(|listed| listed.source))
+}
+
+/// What `cargo install --list` says about the crate that put `binary` in
+/// Cargo's `bin`.
+fn listed_with(binary: &Path) -> Result<Option<Listed>> {
     let Some(bin_dir) = bin_directory().and_then(|bin| bin.canonicalize().ok()) else {
         return Ok(None);
     };
@@ -102,7 +116,7 @@ pub fn crate_providing(binary: &Path) -> Result<Option<Crate>> {
         });
     }
     let listing = String::from_utf8_lossy(&output.stdout);
-    Ok(registry_crate_with(&listing, &name))
+    Ok(crate_with(&listing, &name))
 }
 
 /// Run `cargo install --locked <crate_name>`, which builds the newest release
@@ -144,7 +158,7 @@ fn command() -> Command {
 /// ```
 ///
 /// A crate with a source in parentheses did not come from crates.io.
-fn registry_crate_with(listing: &str, binary: &str) -> Option<Crate> {
+fn crate_with(listing: &str, binary: &str) -> Option<Listed> {
     let mut current = None;
     for line in listing.lines() {
         if line.starts_with(char::is_whitespace) {
@@ -158,15 +172,28 @@ fn registry_crate_with(listing: &str, binary: &str) -> Option<Crate> {
     None
 }
 
-/// The crate of a `ykman-cli v0.9.0:` line, unless it names another source.
-fn listed_crate(line: &str) -> Option<Crate> {
-    if line.contains('(') {
-        return None;
-    }
-    let (name, version) = line.trim_end_matches(':').split_once(' ')?;
-    Some(Crate {
-        name: name.to_string(),
-        installed: Some(version.trim_start_matches('v').to_string()),
+/// A crate in `cargo install --list`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Listed {
+    package: Crate,
+    /// Where it was built from, when that is not crates.io.
+    source: Option<String>,
+}
+
+/// The crate of a `ykman-cli v0.9.0:` or `my-tool v0.1.0 (/home/me/my-tool):`
+/// line.
+fn listed_crate(line: &str) -> Option<Listed> {
+    let (name, rest) = line.trim_end_matches(':').split_once(' ')?;
+    let (version, source) = match rest.split_once(" (") {
+        Some((version, source)) => (version, Some(source.trim_end_matches(')').to_string())),
+        None => (rest, None),
+    };
+    Some(Listed {
+        package: Crate {
+            name: name.to_string(),
+            installed: Some(version.trim_start_matches('v').to_string()),
+        },
+        source,
     })
 }
 
@@ -245,7 +272,11 @@ ykman-cli v0.9.0:
 
     #[test]
     fn a_pre_release_is_told_by_its_version() {
-        let installed = |version: &str| listed_crate(&format!("ykman-cli v{version}:")).unwrap();
+        let installed = |version: &str| {
+            listed_crate(&format!("ykman-cli v{version}:"))
+                .unwrap()
+                .package
+        };
         assert_eq!(
             installed("6.0.0-beta.0").pre_release(),
             Some("6.0.0-beta.0")

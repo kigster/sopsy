@@ -81,6 +81,9 @@ impl Machine {
                  list) [ -f \"{root}/homebrew/$3.version\" ] || exit 1\n\
                    echo \"$3 $(cat \"{root}/homebrew/$3.version\")\";;\n\
                  --prefix) [ -n \"$2\" ] && echo \"{root}/homebrew/opt/$2\" || echo '{root}/homebrew';;\n\
+                 install|upgrade) tty=no; [ -t 0 ] && tty=yes\n\
+                   echo \"$1 terminal=$tty no-ask=$HOMEBREW_NO_ASK\" >> '{root}/brew.questions.log';;\nesac\n\
+                 case \"$1\" in\n\
                  install) shift; for f in \"$@\"; do\n\
                    [ -f '{root}/brew.broken' ] && exit 1\n\
                    printf '#!/bin/sh\\necho 9.0.0\\n' > \"{root}/homebrew/bin/$f\"\n\

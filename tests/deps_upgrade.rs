@@ -96,7 +96,7 @@ fn upgrade_skips_what_it_cannot_upgrade_and_says_why() {
         .piped(&UPGRADE)
         .success()
         .stdout(contains(format!(
-            "skipped sops at {}: neither Homebrew nor Cargo installed it; get a new one from \
+            "skipped sops at {}: sopsy cannot tell how it was installed; get a new one from \
              https://github.com/getsops/sops/releases",
             sops.display()
         )))
@@ -108,6 +108,111 @@ fn upgrade_skips_what_it_cannot_upgrade_and_says_why() {
             .any(|line| line.contains("ykman") || line.ends_with(" sops")),
         "{made:?}"
     );
+}
+
+#[test]
+fn a_tool_cargo_built_from_another_source_is_named_as_such() {
+    let machine = Machine::new();
+    let plugin = machine.cargo_plugin();
+    support::write_executable(
+        machine.path("cargo-fake"),
+        "#!/bin/sh\nprintf 'age-plugin-yubikey v0.5.1 (https://example.com/fork#1a2b3c):\\n    \
+         age-plugin-yubikey\\n'\n",
+    );
+    machine.piped(&UPGRADE).success().stdout(contains(format!(
+        "skipped age-plugin-yubikey at {}: Cargo built it from https://example.com/fork#1a2b3c",
+        plugin.display()
+    )));
+}
+
+/// A terminal to give sopsy as its stdin, where Homebrew would ask.
+fn terminal() -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let (mut controller, mut terminal) = (0, 0);
+    // SAFETY: `openpty` fills both descriptors, which nothing else owns.
+    unsafe {
+        let opened = libc::openpty(
+            &mut controller,
+            &mut terminal,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        assert_eq!(opened, 0, "{}", std::io::Error::last_os_error());
+        (
+            OwnedFd::from_raw_fd(controller),
+            OwnedFd::from_raw_fd(terminal),
+        )
+    }
+}
+
+#[test]
+fn homebrew_never_asks_a_question_of_its_own() {
+    for arguments in [
+        &["deps", "--upgrade"][..],
+        &["deps", "--yes"],
+        &["init", "--no-generate", "--yes"],
+    ] {
+        let machine = Machine::new();
+        machine.homebrew("sops", "sops", "3.11.0");
+        machine.remove("ykman");
+        let (_controller, terminal) = terminal();
+        let command = machine.command(&[]);
+        let mut sopsy = std::process::Command::new(support::private_home::binary());
+        for (name, value) in command.get_envs() {
+            match value {
+                Some(value) => sopsy.env(name, value),
+                None => sopsy.env_remove(name),
+            };
+        }
+        sopsy
+            .env_remove("HOMEBREW_NO_ASK")
+            .current_dir(machine.path("repo"))
+            .args(arguments)
+            .stdin(terminal)
+            .output()
+            .unwrap();
+        let calls = machine.log("brew.questions");
+        for action in ["install", "upgrade"] {
+            assert!(calls.contains(action), "no {action}: {calls}");
+        }
+        for call in calls.lines() {
+            assert!(
+                call.ends_with(" terminal=no no-ask=1"),
+                "{arguments:?}: {call}"
+            );
+        }
+    }
+}
+
+/// A preview shows every command and fails as the real run would.
+#[test]
+fn a_failed_lookup_does_not_stop_the_dry_run() {
+    let machine = Machine::new();
+    machine.homebrew("ykman", "ykman", "5.9.2");
+    machine.homebrew("sops", "sops", "3.11.0");
+    machine.cargo_plugin();
+    // As rustup without a default toolchain does.
+    support::write_executable(machine.path("cargo-fake"), "#!/bin/sh\nexit 1\n");
+    machine
+        .piped(&["deps", "--upgrade", "--dry-run"])
+        .failure()
+        .stdout(contains("would run: brew upgrade sops"))
+        .stdout(contains("would run: brew upgrade ykman"))
+        .stderr(contains("could not upgrade age-plugin-yubikey"))
+        .stderr(contains("`cargo install --list` failed"));
+    machine
+        .piped(&["deps", "--dry-run"])
+        .failure()
+        .stdout(contains("would run: brew upgrade sops"))
+        .stderr(contains("could not upgrade age-plugin-yubikey"));
+    assert!(changes(&machine).is_empty(), "{:?}", changes(&machine));
+
+    machine
+        .piped(&UPGRADE)
+        .failure()
+        .stdout(contains("upgraded ykman"))
+        .stderr(contains("could not upgrade age-plugin-yubikey"));
 }
 
 #[test]
@@ -179,6 +284,10 @@ fn without_homebrew_only_rust_tools_can_be_installed() {
         .stdout(contains("installed: age-plugin-yubikey"))
         .stderr(contains("cannot install ykman"))
         .stderr(contains("https://brew.sh"));
+    machine
+        .piped(&["deps", "--dry-run"])
+        .failure()
+        .stderr(contains("cannot install ykman"));
     assert_eq!(
         changes(&machine),
         ["cargo install --locked age-plugin-yubikey"]

@@ -18,6 +18,9 @@ pub const BREW_BIN: &str = "brew";
 /// Environment variable that overrides the `brew` binary path (for testing).
 pub const BREW_BIN_ENV: &str = "SOPSY_BREW_BIN";
 
+/// Homebrew's own setting that turns off its "Do you want to proceed?" question.
+const NO_ASK_ENV: &str = "HOMEBREW_NO_ASK";
+
 /// Resolve the `brew` binary to invoke, honoring [`BREW_BIN_ENV`].
 fn brew_bin() -> OsString {
     crate::installer_guard::installer_binary(BREW_BIN_ENV, BREW_BIN)
@@ -115,12 +118,17 @@ pub fn bin_directory() -> Option<PathBuf> {
     }
 }
 
+/// A `brew` command the user already agreed to, so Homebrew must not ask
+/// again: it has no terminal to read an answer from, and is told not to.
+fn without_questions() -> Command {
+    let mut command = Command::new(brew_bin());
+    command.stdin(Stdio::null()).env(NO_ASK_ENV, "1");
+    command
+}
+
 /// Run `brew install <tools…>`, streaming Homebrew's output to the terminal.
 pub fn install(tools: &[&str]) -> Result<()> {
-    let status = Command::new(brew_bin())
-        .arg("install")
-        .args(tools)
-        .status()?;
+    let status = without_questions().arg("install").args(tools).status()?;
     finished(
         status,
         &format!("`brew install {}` failed", tools.join(" ")),
@@ -130,9 +138,8 @@ pub fn install(tools: &[&str]) -> Result<()> {
 /// Run `brew upgrade <formula>`. Homebrew's output goes to stderr, so a
 /// command whose stdout is data (`sopsy decrypt`) stays clean.
 pub fn upgrade(formula: &str) -> Result<()> {
-    let status = Command::new(brew_bin())
+    let status = without_questions()
         .args(["upgrade", formula])
-        .stdin(Stdio::null())
         .stdout(std::io::stderr())
         .status()?;
     finished(status, &format!("`brew upgrade {formula}` failed"))

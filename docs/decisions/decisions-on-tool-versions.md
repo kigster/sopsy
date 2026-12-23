@@ -69,6 +69,7 @@ sops on this machine would fail half way, so these stop first, and name the miss
 
 - The flag is the consent, with or without a terminal. `--check` with it is a usage error.
 - Each copy is upgraded by the table above. One failure does not stop the others; `deps` lists them and exits non-zero.
+- `--dry-run` prints every command, then fails with what the real run could not do.
 - A Cargo pre-release is left alone. Cargo picks stable versions only, so it would fail or go backwards.
 - It upgrades `age-plugin-yubikey` even without age's helpers on `PATH`, unlike the offers: the user asked for the latest. Existing `age1yubikey1…` keys keep working.
 
@@ -78,6 +79,7 @@ sops on this machine would fail half way, so these stop first, and name the miss
 - A no at the prompt carries on without the upgrade, as a run without a terminal does. Ctrl-C or Esc (`Error::Canceled`) ends the command with a non-zero exit, before it makes a key or changes a file. `init` therefore settles the type of its emergency key before it writes anything.
 - A prompt that cannot be shown is a failed upgrade, not a cancel: it is a warning, so `sopsy decrypt` still runs.
 - `SOPSY_ASSUME_YES` counts as a yes whenever it is set, whatever its value: `SOPSY_ASSUME_YES=0` consents too. Unset it to be asked.
+- One question at most: Homebrew runs with no terminal on stdin and with `HOMEBREW_NO_ASK=1`, since sopsy already has consent.
 - The prompt names the tool, its version, the version needed, why, and the exact command. For Cargo it adds that compiling can take minutes.
 - Notices and the package manager's output go to stderr, so the stdout of `sopsy decrypt` stays clean.
 - A version that cannot be read is a warning and never leads to an upgrade.

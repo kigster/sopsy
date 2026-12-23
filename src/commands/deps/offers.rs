@@ -7,12 +7,27 @@ use crate::sops::display_version;
 use crate::tools::{self, AGE_TAG_HELPERS, Installer, Requirement, Tool, Upgrade, YUBIKEY_TAG};
 use crate::ui::Ui;
 
-/// Print the command that would upgrade `tool`, or why there is none.
-pub(super) fn preview_upgrade(ui: &Ui, Outdated { requirement, found }: &Outdated) -> Result<()> {
+/// Print the command that would upgrade each tool, or why there is none, and
+/// return the failures [`upgrade_all`] would.
+pub(super) fn preview_all(ui: &Ui, outdated: &[Outdated]) -> Vec<Error> {
+    outdated
+        .iter()
+        .filter_map(|tool| preview_upgrade(ui, tool).err())
+        .collect()
+}
+
+fn preview_upgrade(ui: &Ui, Outdated { requirement, found }: &Outdated) -> Result<()> {
     let tool = requirement.tool;
-    let installer = match tool.path() {
-        Some(path) => Installer::of(tool.package(), &path)?,
+    let installer = match tool.path().map(|path| Installer::of(tool.package(), &path)) {
+        Some(Ok(installer)) => installer,
         None => None,
+        Some(Err(err)) => {
+            return Err(Error::Validation(
+                Upgrade::Failed(err)
+                    .problem(requirement, *found)
+                    .unwrap_or_default(),
+            ));
+        }
     };
     match installer {
         Some(installer) => ui.info(format!(

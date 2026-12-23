@@ -89,14 +89,12 @@ impl Plan {
         })
     }
 
-    /// Print what [`Self::run`] would do.
-    pub(super) fn preview(&self, ui: &Ui) {
+    /// Print what [`Self::run`] would do, and return what it could not.
+    pub(super) fn preview(&self, ui: &Ui) -> Vec<Error> {
         for step in &self.steps {
             ui.info(format!("dry run — would run: {}", step.command));
         }
-        if let Some(problem) = self.problem() {
-            ui.warn(problem);
-        }
+        self.problem().map(Error::Validation).into_iter().collect()
     }
 
     /// Run every command, even after one failed, and return the failures.

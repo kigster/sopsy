@@ -1,6 +1,7 @@
 //! `sopsy deps --upgrade`: every installed tool to its latest release.
 
 use super::report::{path_of, version_at};
+use crate::cargo;
 use crate::error::{Error, Result};
 use crate::sops::display_version;
 use crate::tools::{Installer, Package, Version};
@@ -13,11 +14,17 @@ fn installer_for(ui: &Ui, package: &Package) -> Result<Option<Installer>> {
         return Ok(None);
     };
     let Some(installer) = Installer::of(package, &path)? else {
+        let reason = match cargo::other_source_of(&path)? {
+            Some(source) => format!("Cargo built it from {source}; build it there again"),
+            None => format!(
+                "sopsy cannot tell how it was installed; get a new one from {}",
+                package.releases
+            ),
+        };
         ui.warn(format!(
-            "skipped {} at {}: neither Homebrew nor Cargo installed it; get a new one from {}",
+            "skipped {} at {}: {reason}",
             package.name,
-            path.display(),
-            package.releases
+            path.display()
         ));
         return Ok(None);
     };
@@ -31,26 +38,31 @@ fn installer_for(ui: &Ui, package: &Package) -> Result<Option<Installer>> {
     Ok(Some(installer))
 }
 
-/// Print the commands [`upgrade`] would run.
-pub(super) fn preview(ui: &Ui, installed: &[&Package]) -> Result<()> {
-    for package in installed {
+/// Print the commands [`upgrade`] would run, and return the failures it would.
+pub(super) fn preview(ui: &Ui, installed: &[&Package]) -> Vec<Error> {
+    for_each(installed, |package| {
         if let Some(installer) = installer_for(ui, package)? {
             ui.info(format!(
                 "dry run — would run: {}",
                 installer.upgrade_command()
             ));
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
-/// Upgrade each tool the way its copy on `PATH` was installed. One failure does
-/// not stop the others; all are returned.
+/// Upgrade each tool the way its copy on `PATH` was installed.
 pub(super) fn upgrade(ui: &Ui, installed: &[&Package]) -> Vec<Error> {
+    for_each(installed, |package| upgrade_one(ui, package))
+}
+
+/// Run `action` for each tool. One failure does not stop the others; all are
+/// returned.
+fn for_each(installed: &[&Package], action: impl Fn(&Package) -> Result<()>) -> Vec<Error> {
     installed
         .iter()
         .filter_map(|package| {
-            upgrade_one(ui, package)
+            action(package)
                 .err()
                 .map(|err| Error::Validation(format!("could not upgrade {}: {err}", package.name)))
         })
