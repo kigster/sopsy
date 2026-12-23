@@ -103,6 +103,7 @@ impl Machine {
                 "#!/bin/sh\necho \"$*\" >> '{root}/cargo.log'\n\
                  if [ \"$2\" = --list ]; then\n\
                  printf 'yubikey-crate v0.5.1:\\n    age-plugin-yubikey\\n'; exit 0\nfi\n\
+                 echo 'cargo output'\n\
                  [ -f '{root}/cargo.broken' ] && exit 101\n\
                  echo 0.6.0 > '{root}/cargo/age-plugin-yubikey.version'\n"
             ),
@@ -209,11 +210,15 @@ impl Machine {
 
     /// Put an existing age key with sopsy's default policies in slot 1.
     fn yubikey_holds(&self, recipient: &str) {
+        self.yubikey_holds_with_touch(recipient, "Cached");
+    }
+
+    fn yubikey_holds_with_touch(&self, recipient: &str, touch_policy: &str) {
         std::fs::write(
             self.path("slots"),
             format!(
                 "#       Serial: 1, Slot: 1\n#   PIN policy: Once   (x)\n\
-                 # Touch policy: Cached (x)\n#    Recipient: {recipient}\n"
+                 # Touch policy: {touch_policy} (x)\n#    Recipient: {recipient}\n"
             ),
         )
         .unwrap();
@@ -610,19 +615,19 @@ fn rotating_to_a_tag_key_is_refused_before_a_slot_is_used() {
         "yubikey",
     ];
     refused_without_changes(&machine, &rotate);
-    // The key being replaced does not count.
+    // Plugin 0.5.x makes a key that needs no helper, so the new key is fine. The
+    // key being replaced does not count.
     let machine = team_without_helpers("age1tag1qmine", "age1qcarol");
-    let to_a_file = [
-        "recipient",
-        "rotate",
-        "me",
-        "--skip-owner-check",
-        "--store",
-        "file",
-    ];
+    machine.cargo_plugin();
     machine
-        .with_consent(&to_a_file)
-        .stderr(contains("age-plugin-tag").not());
+        .with_consent(&rotate)
+        .stdout(contains("replaced `me`'s key"))
+        .stderr(contains("No file was changed").not());
+    // A teammate's tag key does, before the new key is made.
+    let machine = team_without_helpers("age1yubikey1qmine", "age1qcarol");
+    machine.cargo_plugin();
+    machine.repository_lists("age1yubikey1qmine,age1tag1qteammate");
+    refused_without_changes(&machine, &rotate);
 }
 
 #[test]
@@ -653,9 +658,41 @@ fn init_is_refused_before_a_slot_or_a_file_is_used() {
             "yubikey",
         ],
     );
-    // A kept `.sops.yaml` may list a teammate's tag key.
+}
+
+/// Plugin 0.5.x makes a key that needs no helper, but a kept `.sops.yaml` may
+/// list a teammate's tag key.
+#[test]
+fn init_checks_the_recipients_of_a_kept_sops_yaml() {
+    let machine = Machine::new();
+    machine.by_hand("age-keygen", "1.3.1");
+    machine.without_helpers();
+    machine.cargo_plugin();
     machine.repository_lists(TAG_REPOSITORY);
+    let init = [
+        "init",
+        "--store",
+        "yubikey",
+        "--skip-deps",
+        "--no-emergency-keys",
+    ];
     refused_without_changes(&machine, &init);
+    // `--overwrite` replaces it, so its recipients do not count.
+    machine
+        .with_consent(&[&init[..], &["--overwrite"]].concat())
+        .stdout(contains("Wrote .sops.yaml creation rules"));
+}
+
+#[test]
+fn without_touch_id_finds_the_key_that_needs_no_touch() {
+    let machine = Machine::new();
+    machine.without_helpers();
+    machine.yubikey_holds_with_touch("age1yubikey1qtouchless", "Never");
+    machine
+        .with_consent(&[&NEW_YUBIKEY_KEY[..], &["--without-touch-id"]].concat())
+        .success()
+        .stdout(contains("age1yubikey1qtouchless"))
+        .stderr(contains("age-plugin-tag").not());
 }
 
 #[test]
@@ -705,7 +742,8 @@ fn decrypting_with_an_own_tag_key_checks_the_plugin() {
     machine
         .with_yes(&["decrypt", ".env.encrypted"])
         .success()
-        .stdout("A=1\n");
+        .stdout("A=1\n")
+        .stderr(contains("cargo output"));
     assert_eq!(machine.upgrades(), ["cargo install --locked yubikey-crate"]);
 }
 
