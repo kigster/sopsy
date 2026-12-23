@@ -26,7 +26,8 @@ pub enum Upgrade {
     },
     /// The user said no, or gave no consent without a terminal, to this command.
     Declined(String),
-    /// Neither Homebrew nor Cargo installed the copy on `PATH`.
+    /// sopsy cannot tell how the copy on `PATH` was installed, so it cannot
+    /// upgrade it.
     NotManaged,
     /// The upgrade, or the search for how to do it, failed.
     Failed(Error),
@@ -141,7 +142,7 @@ impl Upgrade {
                 requirement.location()
             )),
             Self::NotManaged => Some(format!(
-                "{outdated}; neither Homebrew nor Cargo installed it, so {by_hand}"
+                "{outdated}; sopsy cannot tell how it was installed, so {by_hand}"
             )),
             Self::Failed(err) => Some(format!(
                 "{outdated}; could not upgrade {tool} ({err}), so {by_hand}"
@@ -218,7 +219,7 @@ mod tests {
         );
         for (outcome, expected) in [
             (Upgrade::Declined("cmd".into()), "or `cmd`"),
-            (Upgrade::NotManaged, "neither Homebrew nor Cargo"),
+            (Upgrade::NotManaged, "cannot tell how it was installed"),
             (
                 Upgrade::Failed(Error::Validation("boom".into())),
                 "boom), so upgrade",

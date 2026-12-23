@@ -460,7 +460,7 @@ fn deps_only_warns_about_a_sops_homebrew_did_not_install() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "neither Homebrew nor Cargo installed it",
+            "sopsy cannot tell how it was installed",
         ));
     assert!(!sb.read("brew.log").contains("upgrade"));
 }
