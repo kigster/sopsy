@@ -636,6 +636,7 @@ eval "$(sopsy completion zsh)"
 | `SOPSY_KEYS_FILE`                  | Override where sopsy stores/reads the age identity (default: the per-user `sops` keys file). Wins over `SOPS_AGE_KEY_FILE`.           |
 | `SOPS_AGE_KEY_FILE`                | Standard `sops` var for the age identity file; unless `SOPSY_KEYS_FILE` is set, sopsy honors it and stores there.                     |
 | `SOPS_AGE_KEY`                     | Standard `sops` var holding a literal age identity - how CI decrypts (see [`recipient ci`](#recipient-ci)). sopsy never overrides it. |
+| `SOPSY_REMEMBER_PROJECTS`          | Set it to `0` to stop sopsy keeping [a list of the projects you use it in](how-it-works.md#the-list-of-your-projects).                 |
 | `SOPSY_SOPS_BIN`                   | Override the `sops` binary path (primarily for testing).                                                                              |
 | `SOPSY_GIT_BIN`                    | Override the `git` binary path (for testing).                                                                                         |
 | `SOPSY_AGE_PLUGIN_SE_BIN`          | Override the `age-plugin-se` binary path (for testing). A binary set here is taken as a working Secure Enclave, on any platform.      |

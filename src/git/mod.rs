@@ -122,7 +122,7 @@ pub fn candidate_files(repo: &Path) -> Result<Vec<PathBuf>> {
 
 /// A path from the raw bytes git printed.
 #[cfg(unix)]
-fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> PathBuf {
     use std::os::unix::ffi::OsStrExt;
     PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
 }
@@ -139,7 +139,7 @@ fn nul_separated_paths(stdout: &[u8]) -> Vec<PathBuf> {
 
 /// A path from the raw bytes git printed (lossy off Unix).
 #[cfg(not(unix))]
-fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
 
