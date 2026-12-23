@@ -60,6 +60,7 @@ pub(crate) fn generate(
     extra_args: &[String],
     next: NextStep,
 ) -> Result<GeneratedIdentity> {
+    crate::keystore::check_label(label)?;
     let store = choose_store(ui, key, allowed)?;
     if store == Store::YubiKey && key.post_quantum.key_type() == age::KeyType::PostQuantum {
         key_tools::offer_post_quantum_plugin(ui)?;
@@ -76,9 +77,9 @@ pub(crate) fn generate(
     warn_if_weak(ui, store, key.store.store().is_none(), allowed);
     // Before a key is made, or it would exist with nowhere to save its handle.
     crate::real_home_guard::refuse_write(&crate::keystore::keys_file())?;
-    match store {
-        Store::Vault(vault) => vault.ensure_can_record()?,
-        Store::Enclave | Store::YubiKey => crate::keystore::ensure_can_store()?,
+    // For a hardware key `hardware::generate` checks, once it will make one.
+    if let Store::Vault(vault) = store {
+        vault.ensure_can_record()?;
     }
     let placement = place_in_vault(ui, key, store)?;
 
@@ -111,6 +112,7 @@ pub(crate) fn generate(
         }
         key_tools::check_yubikey_key(ui, &planned, new_slot, extra_args, next)?;
         if new_slot && ui.is_interactive() {
+            crate::keystore::ensure_can_store()?;
             pin_changed = offer_separate_puk(ui, yubikey_opts.serial)?;
         }
     }

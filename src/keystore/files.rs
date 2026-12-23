@@ -115,6 +115,12 @@ impl Replacement {
     }
 }
 
+/// Fail when [`Replacement`] could not write the file at the end of the
+/// symlinks at `path`. Tries it with an empty one, which is removed again.
+pub(super) fn check_writable(path: &Path) -> io::Result<()> {
+    Replacement::write(&target(path)?, b"").map(drop)
+}
+
 pub(super) fn directory_of(path: &Path) -> &Path {
     path.parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -179,6 +185,19 @@ mod tests {
         let endless = dir.path().join("endless");
         symlink(&endless, &endless).unwrap();
         assert!(target(&endless).is_err());
+    }
+
+    #[test]
+    fn checking_that_a_file_can_be_written_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("keys.txt");
+        check_writable(&path).unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        symlink(dir.path().join("gone/keys.txt"), &path).unwrap();
+        assert_eq!(
+            check_writable(&path).unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
     }
 
     #[test]

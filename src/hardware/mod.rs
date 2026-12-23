@@ -544,6 +544,10 @@ pub struct KeyOptions {
 /// (or in the requested slot) is reused unless [`KeyOptions::new_slot`] is set.
 /// The second value is `true` when an existing key was reused. A requested slot
 /// holding a key of another type than `--pq` or `--no-pq` asks for is an error.
+///
+/// Before a plugin makes a key, [`keystore::ensure_can_store`] checks that its
+/// handle can be saved. A reused key needs no check: it costs nothing, and it may
+/// be in a read-only keys file already.
 pub fn generate(
     store: Store,
     options: &KeyOptions,
@@ -560,6 +564,7 @@ pub fn generate(
                 args.push(enclave_pq::PLUGIN_FLAG.to_string());
             }
             args.extend(extra_args.iter().cloned());
+            keystore::ensure_can_store()?;
             let identity =
                 enclave::generate_identity_with_args(&args).map_err(|err| match err {
                     Error::ProcessFailed {
@@ -586,6 +591,7 @@ pub fn generate(
                 existing.require_key_type(opts.key_type)?;
                 return Ok((yubikey::identity_for(existing.serial, existing.slot)?, true));
             }
+            keystore::ensure_can_store()?;
             Ok((yubikey::generate(&opts, extra_args)?, false))
         }
         Store::Vault(_) => {

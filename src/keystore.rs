@@ -184,16 +184,40 @@ pub fn store_identity(label: &str, public_key: &str, identity: &str) -> Result<P
 }
 
 /// Fail when [`store_identity`] could not add to the [`keys_file`]: it is
-/// encrypted, too large or not a regular file, or sopsy cannot use its backups
-/// directory.
+/// encrypted, too large or not a regular file, or sopsy cannot write there or
+/// use its backups directory.
 ///
 /// For use before a key is made, which would otherwise exist with nowhere to
 /// save its handle. Takes the steps of a change and stops before the change.
+/// The directory is made usable but, unless it is new, no more private: only a
+/// save does that. [`check_label`] checks the name.
 pub fn ensure_can_store() -> Result<()> {
     let path = keys_file();
+    make_directory_usable(&path)?;
     change::change(&path, &Backups::of_user, &|contents| {
         refuse_encrypted(&path, contents).map(|()| None)
     })?;
+    files::check_writable(&path)
+        .map_err(|err| Error::Validation(format!("cannot write {}: {err}", path.display())))
+}
+
+/// Fail when `label` cannot stand in the comment above a key: a line break
+/// would start a line of its own, and a secret key must never reach the disk.
+/// For use before a key is made; saving one checks again.
+pub fn check_label(label: &str) -> Result<()> {
+    if label.contains(['\n', '\r']) {
+        return Err(Error::Validation(format!(
+            "the name `{}` is malformed: it has a line break",
+            label.escape_debug()
+        )));
+    }
+    if holds_secret_key(label) {
+        // Not shown, since it may be real.
+        return Err(Error::Validation(
+            "refusing to write a private key to the disk: the name given for this key looks like one"
+                .into(),
+        ));
+    }
     Ok(())
 }
 
@@ -210,6 +234,7 @@ fn refuse_encrypted(path: &Path, contents: &[u8]) -> Result<()> {
 
 /// The lines [`store_identity`] adds, once they are known to be good.
 fn new_entry(label: &str, public_key: &str, identity: &str) -> Result<String> {
+    check_label(label)?;
     let entry = contents::entry_text(label, public_key, identity);
     if !identity::is_handle(identity) || holds_secret_key(&entry) {
         return Err(Error::Validation(
@@ -220,10 +245,9 @@ fn new_entry(label: &str, public_key: &str, identity: &str) -> Result<String> {
     }
     match contents::identities(entry.as_bytes()).as_slice() {
         [only] if only.entry.flaw.is_none() && only.text() == identity => Ok(entry),
-        // A line break in the label would start a line of its own.
         _ => Err(Error::Validation(format!(
-            "refusing to save the key `{}`: its identity, or its name, is malformed, and sops \
-             would then reject every key in the keys file",
+            "refusing to save the key `{}`: its identity is malformed, and sops would then \
+             reject every key in the keys file",
             label.escape_debug()
         ))),
     }
@@ -456,12 +480,49 @@ fn identities_of_damaged_file(path: &Path) -> Vec<String> {
 
 /// Make the directory of the keys file, or of a file beside it, ready to write.
 pub(crate) fn prepare_directory_of(path: &Path) -> Result<()> {
-    crate::real_home_guard::refuse_write(path)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-        restrict(parent, 0o700);
+    if let Some(directory) = create_directory_of(path)? {
+        restrict(directory, 0o700);
     }
     Ok(())
+}
+
+/// Create the directory of `path` if it is missing, and give its owner access
+/// if they have none. Others keep the access they have: they may share it.
+fn make_directory_usable(path: &Path) -> Result<()> {
+    let is_new = path.parent().is_some_and(|parent| !parent.exists());
+    let Some(directory) = create_directory_of(path)? else {
+        return Ok(());
+    };
+    if is_new {
+        restrict(directory, 0o700);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        const OWNER_ACCESS: u32 = 0o700;
+        if let Ok(metadata) = std::fs::metadata(directory) {
+            let mode = metadata.permissions().mode();
+            if mode & OWNER_ACCESS != OWNER_ACCESS {
+                restrict(directory, mode | OWNER_ACCESS);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The directory of `path`, created with its parents if needed.
+fn create_directory_of(path: &Path) -> Result<Option<&Path>> {
+    crate::real_home_guard::refuse_write(path)?;
+    let Some(directory) = path.parent() else {
+        return Ok(None);
+    };
+    std::fs::create_dir_all(directory).map_err(|err| {
+        Error::Validation(format!(
+            "cannot create the folder {}: {err}",
+            directory.display()
+        ))
+    })?;
+    Ok(Some(directory))
 }
 
 /// Restrict `path` to `mode` on Unix; a no-op elsewhere.

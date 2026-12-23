@@ -139,7 +139,8 @@ impl Machine {
                 "case \"$*\" in\n\
                  *--list*) cat \"$ROOT/slots\" 2>/dev/null;;\n\
                  *--identity*) cat \"$ROOT/slots\"; echo AGE-PLUGIN-YUBIKEY-1FAXYGMVPLQK;;\n\
-                 *--generate*) echo '#       Serial: 1, Slot: 2'\n\
+                 *--generate*) [ -f \"$ROOT/plugin-fails\" ] && exit 1\n\
+                   echo '#       Serial: 1, Slot: 2'\n\
                    case \"$VERSION\" in\n\
                    0.5.*) echo '#    Recipient: age1yubikey1qnew';;\n\
                    *) echo '#    Recipient: age1tagpq1qnew';; esac\n\
