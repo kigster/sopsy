@@ -2,24 +2,27 @@
 
 use std::path::Path;
 
-use super::requirement::{Requirement, SOPS_POST_QUANTUM, YUBIKEY_TAG, tag_helpers_for};
+use super::requirement::{
+    ENCLAVE_TAG, Requirement, SOPS_POST_QUANTUM, YUBIKEY_TAG, tag_helpers_for,
+};
 use crate::error::Result;
+use crate::hardware::{enclave, yubikey};
+use crate::keystore;
 use crate::sops::{SOPS_CONFIG_FILE, lists_post_quantum_recipient, read_repo_file};
-use crate::{hardware::yubikey, keystore};
 
 /// Everything `<repo>/.sops.yaml` needs from this machine:
 ///
 /// - sops, for a post-quantum recipient;
 /// - age's helper plugins, for a tag recipient;
-/// - `age-plugin-yubikey`, for a tag recipient whose key is on the user's own
-///   YubiKey. Encrypting to a teammate's does not use it.
+/// - `age-plugin-yubikey` or `age-plugin-se`, for a tag recipient whose key is
+///   the user's own. Encrypting to a teammate's does not use it.
 pub fn requirements(repo: &Path) -> Result<Vec<Requirement>> {
     let mut needed = Vec::new();
     if lists_post_quantum_recipient(repo)? {
         needed.push(SOPS_POST_QUANTUM);
     }
     needed.extend(encrypting_needs(repo)?);
-    needed.extend(own_yubikey_needs(repo)?);
+    needed.extend(own_key_needs(repo)?);
     Ok(needed)
 }
 
@@ -44,24 +47,39 @@ pub fn rekeying_needs(
     Ok(tag_helpers_for(&format!("{listed} {}", added.join(" "))))
 }
 
-/// What decrypting `<repo>`'s files with the user's own YubiKey needs: nothing
-/// unless `.sops.yaml` lists a tag recipient whose identity is in the user's
-/// keys file. Reads files only.
-pub fn own_yubikey_needs(repo: &Path) -> Result<Option<Requirement>> {
-    let own = own_yubikey_tag_keys();
-    if own.is_empty() {
-        return Ok(None);
+/// The plugins that decrypt with a tag key, and how their identities start.
+const PLUGINS: [(&str, Requirement); 2] = [
+    (yubikey::IDENTITY_PREFIX, YUBIKEY_TAG),
+    (enclave::IDENTITY_PREFIX, ENCLAVE_TAG),
+];
+
+/// What decrypting `<repo>`'s files with the user's own hardware keys needs:
+/// the plugin of each tag recipient in `.sops.yaml` whose identity is in the
+/// user's keys file. Only this machine can tell, since a recipient does not
+/// say which plugin version its owner has. Reads files only.
+pub fn own_key_needs(repo: &Path) -> Result<Vec<Requirement>> {
+    let own = PLUGINS.map(|(prefix, needed)| (own_tag_keys(prefix), needed));
+    if own.iter().all(|(keys, _)| keys.is_empty()) {
+        return Ok(Vec::new());
     }
     let listed = read_repo_file(repo, SOPS_CONFIG_FILE)?.unwrap_or_default();
     Ok(own
-        .iter()
-        .any(|key| listed.contains(key))
-        .then_some(YUBIKEY_TAG))
+        .into_iter()
+        .filter(|(keys, _)| keys.iter().any(|key| listed.contains(key)))
+        .map(|(_, needed)| needed)
+        .collect())
 }
 
-/// The user's own tag recipients that live on a YubiKey.
-pub fn own_yubikey_tag_keys() -> Vec<String> {
-    keystore::recipients_of(yubikey::IDENTITY_PREFIX)
+/// Whether the user's keys file holds a tag key of either plugin.
+pub fn owns_tag_key() -> bool {
+    PLUGINS
+        .iter()
+        .any(|(prefix, _)| !own_tag_keys(prefix).is_empty())
+}
+
+/// The user's own tag recipients whose identities start with `identity_prefix`.
+fn own_tag_keys(identity_prefix: &str) -> Vec<String> {
+    keystore::recipients_of(identity_prefix)
         .into_iter()
         .filter(|key| tag_helpers_for(key).is_some())
         .collect()

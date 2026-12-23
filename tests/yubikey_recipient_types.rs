@@ -334,15 +334,15 @@ fn an_undeclared_tag_key_is_a_yubikey_where_that_is_the_only_hardware_store() {
     }
 }
 
-/// Where only `enclave` is allowed the store must be declared, and each
-/// command says how in its own terms: `approve` has no `--store`.
+/// Where no hardware store is allowed a tag key is refused, and each command
+/// says how to declare a store in its own terms: `approve` has no `--store`.
 #[test]
-fn an_undeclared_tag_key_is_refused_where_only_the_enclave_is_allowed() {
-    Sandbox::new(&["enclave"])
+fn an_undeclared_tag_key_is_refused_where_no_hardware_store_is_allowed() {
+    Sandbox::new(&["keychain"])
         .sopsy(&["recipient", "add", "carol", "-p", TAG])
         .failure()
         .stderr(predicate::str::contains("pass --store to declare it"));
-    with_undeclared_request(&["enclave"], TAG)
+    with_undeclared_request(&["keychain"], TAG)
         .sopsy(&["approve", "carol", "--allow-expired"])
         .failure()
         .stderr(

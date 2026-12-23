@@ -498,17 +498,17 @@ pub struct JoinArgs {
     pub age_args: Vec<String>,
 }
 
-/// `--pq` / `--no-pq`: the type of age key generated for every
-/// store but `enclave`, and for portable (break-glass, CI) keys.
+/// `--pq` / `--no-pq`: the type of age key generated in every store, and for
+/// portable (break-glass, CI) keys.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Args)]
 pub struct PostQuantumArgs {
     /// Generate a post-quantum hybrid key (ML-KEM-768 + X25519), the default.
     /// Every member then needs sops 3.12.0 or newer. The flag insists: it
     /// fails when this machine's sops or age is too old, where the default
-    /// falls back to a classic key. A YubiKey makes ML-KEM-768 + P-256,
-    /// needs age-plugin-yubikey 0.6.0, and every member who encrypts needs
-    /// age-plugin-tagpq, which comes with age. Refused with `--store enclave`, which
-    /// makes its own key type.
+    /// falls back to a classic key. The Secure Enclave and a
+    /// YubiKey make ML-KEM-768 + P-256: that needs age-plugin-se 0.3.0 and macOS
+    /// 26, or age-plugin-yubikey 0.6.0, and every member who encrypts needs
+    /// age-plugin-tagpq, which comes with age.
     #[arg(long = "pq", overrides_with = "no_pq", help_heading = KEY_HEADING, display_order = 1)]
     pub pq: bool,
 
@@ -516,6 +516,8 @@ pub struct PostQuantumArgs {
     /// whose members cannot upgrade sops yet. A YubiKey
     /// makes a P-256 key instead, which with age-plugin-yubikey 0.6.0 is no more
     /// compatible: members who encrypt to it need age-plugin-tag, from age.
+    /// The Secure Enclave makes an `age1se1…` P-256 key: members who encrypt to
+    /// it need age-plugin-se.
     #[arg(long = "no-pq", overrides_with = "pq", help_heading = KEY_HEADING, display_order = 2)]
     pub no_pq: bool,
 }
@@ -591,7 +593,7 @@ pub struct StoreArgs {
     #[arg(long, help_heading = ONE_PASSWORD_HEADING, display_order = 31)]
     pub allow_shared_vault: bool,
 
-    /// Post-quantum or classic, for every store but `enclave`.
+    /// Post-quantum or classic, for every store.
     #[command(flatten)]
     pub post_quantum: PostQuantumArgs,
 }
@@ -911,8 +913,9 @@ pub struct RecipientAddArgs {
 
     /// Where this key's private half lives, recorded in `.sopsy.yml`. Needed
     /// when the repo restricts key stores and the key does not tell: a plain
-    /// `age1…` key, or an `age1tag1…` / `age1tagpq1…` one where `enclave` is
-    /// the only hardware store allowed.
+    /// `age1…` key, or an `age1tag1…` / `age1tagpq1…` one, which is accepted
+    /// without it but recorded with no store where both hardware stores are
+    /// allowed.
     #[arg(long, value_parser = StoreChoiceParser)]
     pub store: Option<StoreChoice>,
 

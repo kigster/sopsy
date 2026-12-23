@@ -116,7 +116,14 @@ pub(crate) fn generate(
     }
     let key_type = match store {
         Store::Vault(_) => key_tools::portable_key_type(ui, key_type)?,
-        Store::Enclave | Store::YubiKey => key_type,
+        Store::Enclave => key_tools::enclave_key_type(
+            ui,
+            key_type,
+            key.store.store().is_some(),
+            extra_args,
+            next,
+        )?,
+        Store::YubiKey => key_type,
     };
     let options = KeyOptions {
         label: label.to_string(),
@@ -207,6 +214,11 @@ pub(crate) fn generate(
     {
         ui.warn(notice);
     }
+    if store == Store::Enclave
+        && let Some(notice) = first_tag_key_notice(&identity.public_key)
+    {
+        ui.warn(notice);
+    }
 
     let repository = crate::commands::recipient::current_repo_root()
         .ok()
@@ -279,6 +291,20 @@ fn first_post_quantum_notice(
             )
         },
     )
+}
+
+/// The warning for the first post-quantum Enclave key in a repository: once
+/// approved, it changes the plugin every member needs to encrypt to it.
+fn first_tag_key_notice(public_key: &str) -> Option<String> {
+    let root = crate::commands::recipient::current_repo_root().ok()?;
+    let listed = crate::sops::read_repo_file(&root, crate::sops::SOPS_CONFIG_FILE).ok()??;
+    (tag::is_post_quantum(public_key) && !listed.contains(tag::POST_QUANTUM_PREFIX)).then(|| {
+        "This repository has no `age1tagpq1…` key yet: once this one is approved, everyone who \
+         encrypts or re-keys here needs `age-plugin-tagpq` on PATH, from age 1.4.0 (`sopsy deps`). \
+         Decrypting does not. Pass --no-pq for an `age1se1…` key, which needs `age-plugin-se` \
+         there instead."
+            .to_string()
+    })
 }
 
 /// Resolve the store: explicit `--store`, else the ready stores in priority
@@ -614,30 +640,26 @@ fn join(serials: &[u32]) -> String {
 
 /// The key type to generate in `store`: what `--pq` / `--no-pq` ask for.
 ///
-/// The Secure Enclave makes its own key type, and so does a YubiKey whose
-/// plugin is older than [`yubikey::TAG_RECIPIENTS_SINCE`]. Naming such a store
-/// with `--store` along with `--pq` is a contradiction and fails. One sopsy
-/// picked itself only gets a note: in `init`, `--pq` still governs the
-/// break-glass key.
+/// A YubiKey whose plugin is older than [`yubikey::TAG_RECIPIENTS_SINCE`] makes
+/// its own key type. Naming it with `--store` along with `--pq` is a
+/// contradiction and fails. One sopsy picked itself only gets a note: in
+/// `init`, `--pq` still governs the break-glass key.
+/// [`key_tools::enclave_key_type`] settles the Secure Enclave's the same way.
 fn key_type_for_store(ui: &Ui, key: &StoreArgs, store: Store) -> Result<age::KeyType> {
     let asked = key.post_quantum.key_type();
-    if asked != age::KeyType::PostQuantum || store.kind() != StoreKind::Hardware {
+    if asked != age::KeyType::PostQuantum
+        || store != Store::YubiKey
+        || yubikey::makes_tag_recipients()?
+    {
         return Ok(asked);
     }
-    let needs = match store {
-        Store::YubiKey if yubikey::makes_tag_recipients()? => return Ok(asked),
-        Store::YubiKey => format!(
-            "--pq with the yubikey store needs {} {} or newer, and {} is {}; upgrade that one",
-            yubikey::PLUGIN_BIN,
-            crate::sops::display_version(yubikey::TAG_RECIPIENTS_SINCE),
-            yubikey::plugin_path(),
-            crate::sops::display_version(yubikey::version()?),
-        ),
-        _ => format!(
-            "--pq applies to the other stores, not `{store}`, which makes \
-             its own key type"
-        ),
-    };
+    let needs = format!(
+        "--pq with the yubikey store needs {} {} or newer, and {} is {}; upgrade that one",
+        yubikey::PLUGIN_BIN,
+        crate::sops::display_version(yubikey::TAG_RECIPIENTS_SINCE),
+        yubikey::plugin_path(),
+        crate::sops::display_version(yubikey::version()?),
+    );
     if key.store.store().is_some() {
         return Err(Error::Validation(format!(
             "{needs}; pick another store with --store, or drop --pq"
@@ -695,12 +717,9 @@ fn unused_reasons(
 /// member's own `.sopsy.yml` entry): both are self-reported, so a declaration
 /// that contradicts the key is rejected rather than trusted.
 ///
-/// A tag key may come from either hardware store. Without a declaration:
-///
-/// - where `yubikey` is the only hardware store allowed, it is that one;
-/// - where both are allowed, it is accepted and recorded without a store;
-/// - where only `enclave` is, it is refused: `age-plugin-se` makes tag keys
-///   only when asked to, so a YubiKey is the likelier source.
+/// A tag key may come from either hardware store. Without a declaration, it is
+/// in the one the repository allows; where it allows both, the key is accepted
+/// and recorded without a store.
 pub(crate) fn check_allowed(
     allowed: Option<&[Store]>,
     public_key: &str,
@@ -752,15 +771,20 @@ fn check_store(
     let Some(allowed) = allowed else {
         return Ok(store);
     };
+    let hardware: Vec<Store> = [Store::Enclave, Store::YubiKey]
+        .into_iter()
+        .filter(|store| allowed.contains(store))
+        .collect();
     match store {
         Some(s) if allowed.contains(&s) => Ok(Some(s)),
         Some(s) => Err(Error::Validation(format!(
             "key store `{s}` is not allowed; this repository allows only: {}",
             hardware::names(allowed)
         ))),
-        None if tag::is_recipient(public_key) && allowed.contains(&Store::YubiKey) => {
-            Ok((!allowed.contains(&Store::Enclave)).then_some(Store::YubiKey))
-        }
+        None if tag::is_recipient(public_key) && !hardware.is_empty() => Ok(match hardware[..] {
+            [only] => Some(only),
+            _ => None,
+        }),
         None => Err(Error::Validation(format!(
             "cannot tell where this key is stored; this repository allows only: {} \
              ({how_to_declare})",
@@ -978,16 +1002,18 @@ mod tests {
             }
             let err = check_allowed(None, key, Some(Store::KEYCHAIN)).unwrap_err();
             assert!(err.to_string().contains("is a hardware key"), "{err}");
-            // Undeclared: a YubiKey where it is the only hardware store.
+            // Undeclared: in the only hardware store allowed.
             for allowed in [&[Store::YubiKey][..], &[Store::YubiKey, Store::KEYCHAIN]] {
                 assert_eq!(
                     check_allowed(Some(allowed), key, None).unwrap(),
                     Some(Store::YubiKey)
                 );
             }
-            for allowed in [Store::Enclave, Store::KEYCHAIN] {
-                assert!(check_allowed(Some(&[allowed]), key, None).is_err());
-            }
+            assert_eq!(
+                check_allowed(Some(&[Store::Enclave]), key, None).unwrap(),
+                Some(Store::Enclave)
+            );
+            assert!(check_allowed(Some(&[Store::KEYCHAIN]), key, None).is_err());
             let hardware = [Store::YubiKey, Store::Enclave];
             assert_eq!(check_allowed(Some(&hardware), key, None).unwrap(), None);
             assert_eq!(check_allowed(None, key, None).unwrap(), None);
@@ -1410,35 +1436,6 @@ esac"
                 "yubikey not used: brew install age-plugin-yubikey"
             ]
         );
-    }
-
-    #[test]
-    fn pq_is_only_a_note_for_a_hardware_store_sopsy_picked() {
-        let pq = StoreArgs {
-            post_quantum: crate::cli::PostQuantumArgs {
-                pq: true,
-                no_pq: false,
-            },
-            ..StoreArgs::default()
-        };
-        let ui = Ui::new(false, false, false);
-        // No --store: `init --pq` on a Secure Enclave Mac keeps going, so the
-        // flag still reaches the break-glass key.
-        let key_type = |args: &StoreArgs, store| key_type_for_store(&ui, args, store);
-        assert_eq!(
-            key_type(&pq, Store::Enclave).unwrap(),
-            age::KeyType::PreferPostQuantum
-        );
-        assert_eq!(
-            key_type(&pq, Store::KEYCHAIN).unwrap(),
-            age::KeyType::PostQuantum
-        );
-        let named = StoreArgs {
-            store: crate::cli::StoreChoice::Enclave,
-            ..pq
-        };
-        let err = key_type(&named, Store::Enclave).unwrap_err();
-        assert!(err.to_string().contains("not `enclave`"), "{err}");
     }
 
     #[test]
