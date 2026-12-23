@@ -4,13 +4,14 @@
 //! Each vault is one module here that implements [`SecretVault`], plus one
 //! [`VaultKind`] variant. The rest of sopsy talks to vaults only through this
 //! module: [`VaultKind`] to choose, describe and fill one, and
-//! [`identities_for_sops`] and [`secret_command_for`] to decrypt.
+//! [`identities_for_sops`] and [`print_secret_for`] to decrypt.
 //!
 //! The [`index`] records which vault holds which key.
 
 mod index;
 pub mod keychain;
 pub mod one_password;
+mod patience;
 
 use std::process::Command;
 
@@ -273,16 +274,32 @@ pub(crate) fn identities_for_sops() -> Result<SopsIdentities> {
     Ok(identities)
 }
 
-/// The command that prints the secret key for `recipient`; `None` when no
-/// vault that works by command holds it.
-pub(crate) fn secret_command_for(recipient: &str) -> Result<Option<Command>> {
+/// Have the vault that holds the secret key for `recipient` print it to this
+/// process's stdout. Prints nothing when no vault that works by command does.
+pub(crate) fn print_secret_for(recipient: &str) -> Result<()> {
+    let Some((vault, mut command)) = secret_command_for(recipient)? else {
+        return Ok(());
+    };
+    let status = patience::print_secret(&mut command, vault.display_name())?;
+    if status.success() {
+        return Ok(());
+    }
+    Err(Error::ProcessFailed {
+        tool: command.get_program().to_string_lossy().into_owned(),
+        code: status.code().unwrap_or(-1),
+        message: format!("{} gave no key", vault.display_name()),
+    })
+}
+
+/// The command that prints the secret key for `recipient`, and its vault.
+fn secret_command_for(recipient: &str) -> Result<Option<(VaultKind, Command)>> {
     for entry in index::entries()? {
         let vault = entry.vault.adapter();
         if entry.public_key == recipient
             && vault.hands_sops_a_command()
             && let Retrieval::Command(command) = vault.retrieve(&entry)?
         {
-            return Ok(Some(command));
+            return Ok(Some((entry.vault, command)));
         }
     }
     Ok(None)

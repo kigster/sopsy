@@ -1,11 +1,17 @@
 //! Whether the 1Password desktop app is running, read from the list of the
 //! user's own processes. The one definition of it in sopsy.
 
-use std::process::{Command, Stdio};
+use std::process::Command;
+use std::time::Duration;
+
+use crate::time_limit;
 
 /// Environment variable that overrides the process listing: a command that
 /// prints one running program per line.
 pub const PROCESS_LIST_BIN_ENV: &str = "SOPSY_PROCESS_LIST_BIN";
+
+/// Listing processes takes milliseconds.
+const ANSWER_LIMIT: Duration = Duration::from_secs(5);
 
 /// Whether the app is running. It may still be locked: only using it tells.
 pub(super) fn is_running() -> std::io::Result<bool> {
@@ -29,7 +35,7 @@ fn running_programs() -> std::io::Result<String> {
         Some(bin) => Command::new(bin),
         None => own_processes(),
     };
-    let output = command.stdin(Stdio::null()).output()?;
+    let output = time_limit::output(&mut command, ANSWER_LIMIT)?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }

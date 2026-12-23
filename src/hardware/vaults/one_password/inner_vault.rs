@@ -44,6 +44,7 @@ pub(super) fn named(name: &str, account: Option<&str>) -> Result<InnerVault> {
         op::command(account).args(["vault", "get", name, "--format", "json"]),
         None,
         None,
+        op::MAY_ASK,
     )?;
     parse(&printed)?
         .into_iter()
@@ -57,11 +58,13 @@ pub(super) fn built_in(account: Option<&str>) -> Result<InnerVault> {
         op::command(account).args(["vault", "list", "--format", "json"]),
         None,
         None,
+        op::MAY_ASK,
     )?;
     let described = op::run(
         op::command(account).args(["vault", "get", "-", "--format", "json"]),
         Some(&list),
         None,
+        op::MAY_ASK,
     )?;
     let mut personal = parse(&described)?
         .into_iter()

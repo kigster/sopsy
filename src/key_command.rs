@@ -10,13 +10,13 @@
 //!
 //! sopsy names itself there, as the hidden `sopsy vault-key`. For a recipient
 //! that is not the user's it prints nothing, so the vault is not asked. For the
-//! user's own it *becomes* the vault's command (`exec`), so the secret goes
-//! from the vault to `sops` and never enters sopsy's memory.
+//! user's own it starts the vault's command with its own stdout, so the secret
+//! goes from the vault to `sops` and never enters sopsy's memory. sopsy stays
+//! only to stop a vault that never answers.
 //!
 //! An older `sops` does not say which recipient it wants, and one before 3.11
 //! gives up on every identity when the command fails, so it gets no command.
 
-use std::process::Command;
 use std::sync::Once;
 
 use crate::error::{Error, Result};
@@ -101,31 +101,7 @@ pub(crate) fn run() -> Result<()> {
             display_version(KEY_COMMAND_SINCE)
         ))
     })?;
-    match vaults::secret_command_for(&recipient)? {
-        Some(command) => hand_over(command),
-        None => Ok(()),
-    }
-}
-
-/// Become `command`. Returns only when it cannot start.
-#[cfg(unix)]
-fn hand_over(mut command: Command) -> Result<()> {
-    use std::os::unix::process::CommandExt;
-    Err(command.exec().into())
-}
-
-/// Run `command` with this process's stdout, where there is no `exec`.
-#[cfg(not(unix))]
-fn hand_over(mut command: Command) -> Result<()> {
-    let status = command.status()?;
-    if status.success() {
-        return Ok(());
-    }
-    Err(Error::ProcessFailed {
-        tool: command.get_program().to_string_lossy().into_owned(),
-        code: status.code().unwrap_or(-1),
-        message: "the vault gave no key".to_string(),
-    })
+    vaults::print_secret_for(&recipient)
 }
 
 #[cfg(test)]

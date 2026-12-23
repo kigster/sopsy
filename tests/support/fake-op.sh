@@ -8,8 +8,16 @@
 #   vaults.json  the vaults the account shows, one object per line
 #   items/<id>   one secret per item
 #   forgetful    exists: items are accepted and not kept
+#   hangs        a call that contains this never ends
 dir=$(cd "$(dirname "$0")" && pwd)
 echo "$@" >> "$dir/op.log"
+if [ -e "$dir/hangs" ]; then
+  case "$*" in *"$(cat "$dir/hangs")"*)
+    # Opening a pipe nobody writes to waits for ever, with no `sleep` that
+    # something else on the machine could stop.
+    mkfifo "$dir/never.$$" && read -r _ < "$dir/never.$$";;
+  esac
+fi
 case "$1" in
   --help) cat "$dir/help"; exit;;
   --version) cat "$dir/version"; exit;;

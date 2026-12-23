@@ -496,6 +496,43 @@ fn a_damaged_keys_file_does_not_hide_the_1password_key() {
         .stderr(predicate::str::contains("is damaged"));
 }
 
+/// `doctor` always ends, whatever `op` does.
+#[test]
+fn doctor_ends_when_op_does_not_answer() {
+    std::thread::scope(|scope| {
+        for (call, said) in [
+            ("--help", "`op --help` did not answer within 10 seconds"),
+            ("whoami", "`op whoami` did not answer within 10 seconds"),
+        ] {
+            scope.spawn(move || {
+                let machine = Machine::new();
+                machine.op.set("hangs", call);
+                let mut doctor = machine.sopsy();
+                doctor
+                    .arg("doctor")
+                    .timeout(std::time::Duration::from_secs(60))
+                    .assert()
+                    .success()
+                    .stdout(predicate::str::contains(said));
+            });
+        }
+    });
+}
+
+/// `sops` waits for its key command without a limit of its own.
+#[test]
+fn decrypting_ends_when_1password_does_not_answer() {
+    let machine = Machine::with_key();
+    machine.op.set("hangs", "read op://");
+    machine
+        .decrypt()
+        .env("SOPSY_VAULT_TIMEOUT", "1")
+        .timeout(std::time::Duration::from_secs(60))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("unlock the app"));
+}
+
 /// The list of vault keys is checked first, or the item would be left in
 /// 1Password for nothing.
 #[test]

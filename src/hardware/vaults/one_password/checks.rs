@@ -71,7 +71,7 @@ fn check_identity() -> Check {
 /// Why the `op` at `path` is not 1Password's; `None` when it is.
 pub(super) fn identity_problem(path: &Path) -> Option<String> {
     let path = path.display();
-    match op::run(op::command(None).arg("--help"), None, None) {
+    match op::run(op::command(None).arg("--help"), None, None, op::ASKS_NOBODY) {
         Ok(help) if help.contains(IDENTITY) => None,
         Ok(_) => Some(format!(
             "`{path}` is another program called `op`, not the {IDENTITY} (its --help does not \

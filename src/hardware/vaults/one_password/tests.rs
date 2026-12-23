@@ -92,7 +92,7 @@ fn a_test_build_never_finds_the_real_op() {
     }
     let _env = EnvGuard::new().remove(BIN_ENV);
     assert_eq!(op::resolved_path(), None);
-    assert!(op::run(op::command(None).arg("whoami"), None, None).is_err());
+    assert!(op::run(op::command(None).arg("whoami"), None, None, op::ASKS_NOBODY).is_err());
 }
 
 #[test]
@@ -264,7 +264,7 @@ fn the_secret_travels_by_stdin_only_and_comes_back_by_command() {
         "# sopsy: ada\n1password age1qada op://myvault/item0/password\n"
     );
 
-    let mut command = secret_command_for("age1qada").unwrap().unwrap();
+    let (_, mut command) = secret_command_for("age1qada").unwrap().unwrap();
     let printed = command.output().unwrap().stdout;
     assert_eq!(String::from_utf8(printed).unwrap().trim(), SECRET);
     assert!(secret_command_for("age1qother").unwrap().is_none());
@@ -277,7 +277,7 @@ fn the_named_account_is_kept_with_the_key() {
     let _env = EnvGuard::new().set(ACCOUNT_ENV, "ada.1password.com");
     save_key().unwrap();
     let _other = EnvGuard::new().remove(ACCOUNT_ENV);
-    let command = secret_command_for("age1qada").unwrap().unwrap();
+    let (_, command) = secret_command_for("age1qada").unwrap().unwrap();
     let args: Vec<_> = command.get_args().collect();
     assert_eq!(
         args,
@@ -343,6 +343,47 @@ fn an_error_that_echoes_the_secret_is_redacted() {
     assert!(err.contains("<redacted>") && !err.contains(SECRET), "{err}");
     let nowhere = VaultKind::OnePassword.save(&KEY, &Placement::default());
     assert!(nowhere.is_err());
+}
+
+/// The item may exist by then. The user must be able to find it, and must not
+/// take the key for a registered one.
+#[test]
+#[serial_test::serial]
+fn an_item_that_may_have_been_made_is_named() {
+    let fake = Fake::new();
+    fake.write("hangs", "item create");
+    let _env = EnvGuard::new().set(patience::TIMEOUT_ENV, "1");
+    let placement = Placement {
+        vault: Some("myvault".into()),
+        ..Placement::default()
+    };
+    let err = VaultKind::OnePassword
+        .save(&KEY, &placement)
+        .unwrap_err()
+        .to_string();
+    for expected in [
+        "`op item create",
+        "did not answer within 1 seconds",
+        "not registered",
+        "vault myvault",
+        "`sopsy age key: ada (webapp)`",
+        "age1qada",
+        "delete it before you try again",
+    ] {
+        assert!(err.contains(expected), "{expected}: {err}");
+    }
+    assert!(!err.contains(SECRET), "{err}");
+    assert!(!fake.path().join("vaults.txt").exists());
+
+    fake.write("hangs", "vault list");
+    let err = VaultKind::OnePassword
+        .prepare(&PlacementRequest::default())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("unlock 1Password") && err.contains(patience::TIMEOUT_ENV),
+        "{err}"
+    );
 }
 
 #[test]

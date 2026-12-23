@@ -21,6 +21,7 @@ use std::process::Command;
 use self::inner_vault::InnerVault;
 use self::item::ItemLocation;
 use super::index::IndexEntry;
+use super::patience;
 use super::{Finding, NewKey, Placement, PlacementRequest, Retrieval, SecretVault};
 use crate::error::{Error, Result};
 use crate::hardware::Availability;
@@ -38,7 +39,7 @@ pub fn resolved_path() -> Option<PathBuf> {
 
 /// The version of [`resolved_path`].
 pub fn version() -> Result<Version> {
-    tool_version::version_of(PACKAGE, op::command(None).get_program())
+    tool_version::version_of(op::OP, op::command(None).get_program())
 }
 
 /// Why the installed `op` is someone else's program; `None` when it is
@@ -55,12 +56,15 @@ pub fn is_app_running() -> bool {
 /// `op` reads the account to use from here.
 const ACCOUNT_ENV: &str = "OP_ACCOUNT";
 
+/// What sopsy calls it.
+const NAME: &str = "1Password";
+
 /// The 1Password adapter.
 pub(super) struct OnePassword;
 
 impl SecretVault for OnePassword {
     fn display_name(&self) -> &'static str {
-        "1Password"
+        NAME
     }
 
     /// See [`checks`].
@@ -81,13 +85,7 @@ impl SecretVault for OnePassword {
     fn diagnose(&self) -> Vec<Finding> {
         let (mut findings, availability) = checks::run();
         findings.push(match availability {
-            Availability::Ready if is_authorized() => {
-                Finding::Met("authorized in this terminal".into())
-            }
-            // `op whoami` says the same for locked and signed out.
-            Availability::Ready => Finding::Note(
-                "not authorized in this terminal; 1Password asks when the key is needed".into(),
-            ),
+            Availability::Ready => authorization(),
             Availability::MissingTool { install } => {
                 Finding::Unmet(format!("`op` is not installed (`{install}`)"))
             }
@@ -122,10 +120,16 @@ impl SecretVault for OnePassword {
             ]),
             Some(&item::template(key)),
             Some(key.secret),
+            op::MAY_ASK,
         )
-        .map_err(explain_authorization)?;
+        .map_err(|err| item_may_exist(err, key, vault_id))?;
         let location = ItemLocation::of_created_item(&created, vault_id, account)?;
-        let stored = op::run(&mut read_command(&location), None, Some(key.secret));
+        let stored = op::run(
+            &mut read_command(&location),
+            None,
+            Some(key.secret),
+            op::MAY_ASK,
+        );
         if stored.is_ok_and(|stored| stored.trim() == key.secret) {
             return Ok(Some(location.to_locator()));
         }
@@ -168,8 +172,17 @@ fn read_command(location: &ItemLocation) -> Command {
 }
 
 /// Whether `op` would answer now without asking.
-fn is_authorized() -> bool {
-    op::run(op::command(None).arg("whoami"), None, None).is_ok()
+fn authorization() -> Finding {
+    match op::run(op::command(None).arg("whoami"), None, None, op::ASKS_NOBODY) {
+        Ok(_) => Finding::Met("authorized in this terminal".into()),
+        Err(err) if patience::is_timeout(&err) => {
+            Finding::Unmet(format!("{err}; is the 1Password app waiting for you?"))
+        }
+        // `op whoami` says the same for locked and signed out.
+        Err(_) => Finding::Note(
+            "not authorized in this terminal; 1Password asks when the key is needed".into(),
+        ),
+    }
 }
 
 /// The account the user's shell names, recorded with the key so that it is
@@ -207,6 +220,23 @@ fn check_sharing(vault: &InnerVault, allow_shared_vault: bool) -> Result<Option<
     )))
 }
 
+/// Explain a failed `op item create`. One that did not answer may have saved
+/// the item all the same, before or after sopsy gave up.
+fn item_may_exist(err: Error, key: &NewKey<'_>, vault_id: &str) -> Error {
+    if !patience::is_timeout(&err) {
+        return explain_authorization(err);
+    }
+    // Enough to tell it from the member's other keys.
+    let public_key: String = key.public_key.chars().take(24).collect();
+    Error::Validation(format!(
+        "{err}. The key was not registered, and nothing in the repository changed, but the item \
+         may exist: look in 1Password, in vault {vault_id}, for the newest `{}` whose public key \
+         starts with {public_key}. If it is there, delete it before you try again, so that no \
+         unused key is left",
+        item::title(key)
+    ))
+}
+
 /// Add what to do to a failure of `op` itself, which may be locked, signed out
 /// or refused.
 fn explain_authorization(err: Error) -> Error {
@@ -224,6 +254,11 @@ fn explain_authorization(err: Error) -> Error {
                  and try again"
             ),
         },
+        err if patience::is_timeout(&err) => Error::Validation(format!(
+            "{err}: unlock 1Password, approve its prompt, and try again. {} sets how many \
+             seconds sopsy waits",
+            patience::TIMEOUT_ENV
+        )),
         other => other,
     }
 }

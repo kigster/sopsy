@@ -39,7 +39,7 @@ pub(super) fn template(key: &NewKey<'_>) -> String {
 
 /// `sopsy age key: ada (webapp)`. For people only: sopsy finds the item by ID,
 /// so titles may repeat and be changed.
-fn title(key: &NewKey<'_>) -> String {
+pub(super) fn title(key: &NewKey<'_>) -> String {
     match key.repository {
         Some(repository) => format!("sopsy age key: {} ({repository})", key.label),
         None => format!("sopsy age key: {}", key.label),

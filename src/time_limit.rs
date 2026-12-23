@@ -1,39 +1,117 @@
 //! Running a command that may never end.
 
-use std::io::{self, ErrorKind, Read};
+use std::cell::Cell;
+use std::io::{self, ErrorKind, Read, Write};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 /// What `command` prints, like [`Command::output`]. One that takes longer than
 /// `limit` is killed, which is a [`ErrorKind::TimedOut`] error. It gets no input.
 pub(crate) fn output(command: &mut Command, limit: Duration) -> io::Result<Output> {
-    let deadline = Instant::now() + limit;
+    answer(command, None, limit, None)
+}
+
+/// What to do once while a command takes long.
+pub(crate) struct Slow<'a> {
+    /// How long it may take before that.
+    pub(crate) after: Duration,
+    /// Usually tells the user what sopsy waits for.
+    pub(crate) tell: &'a dyn Fn(),
+}
+
+/// Like [`output`], with `input` on the command's stdin.
+pub(crate) fn answer(
+    command: &mut Command,
+    input: Option<&str>,
+    limit: Duration,
+    slow: Option<Slow>,
+) -> io::Result<Output> {
+    let wait = Wait::new(limit, slow);
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(input.map_or_else(Stdio::null, |_| Stdio::piped()))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    if let (Some(input), Some(mut stdin)) = (input.map(String::from), child.stdin.take()) {
+        // A command that ends without reading its input closes the pipe. Its
+        // exit status says more than the failed write.
+        std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+    }
     let stdout = read_aside(child.stdout.take());
     let stderr = read_aside(child.stderr.take());
     let finished = (|| {
         Ok(Output {
-            stdout: received(&stdout, deadline)?,
-            stderr: received(&stderr, deadline)?,
-            status: ended(&mut child, deadline)?,
+            stdout: received(&stdout, &wait)?,
+            stderr: received(&stderr, &wait)?,
+            status: ended(&mut child, &wait)?,
         })
     })();
-    if finished.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
+    wait.or_kill(child, finished)
+}
+
+/// The exit status of `command`, which reads and writes what this process does.
+pub(crate) fn status(
+    command: &mut Command,
+    limit: Duration,
+    slow: Option<Slow>,
+) -> io::Result<ExitStatus> {
+    let wait = Wait::new(limit, slow);
+    let mut child = command.spawn()?;
+    let finished = ended(&mut child, &wait);
+    wait.or_kill(child, finished)
+}
+
+/// The time a command has.
+struct Wait<'a> {
+    limit: Duration,
+    started: Instant,
+    slow: Cell<Option<Slow<'a>>>,
+}
+
+impl<'a> Wait<'a> {
+    fn new(limit: Duration, slow: Option<Slow<'a>>) -> Self {
+        Self {
+            limit,
+            started: Instant::now(),
+            slow: Cell::new(slow),
+        }
     }
-    finished.map_err(|err: io::Error| match err.kind() {
-        ErrorKind::TimedOut => io::Error::new(
-            ErrorKind::TimedOut,
-            format!("no answer within {} seconds", limit.as_secs()),
-        ),
-        _ => err,
-    })
+
+    /// How long to wait before asking again; a [`ErrorKind::TimedOut`] error
+    /// when the time is up. Tells the user when it is time for that.
+    fn left(&self) -> io::Result<Duration> {
+        let passed = self.started.elapsed();
+        let left = self.limit.saturating_sub(passed);
+        if left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        let Some(slow) = self.slow.take() else {
+            return Ok(left);
+        };
+        if passed < slow.after {
+            let until_told = slow.after - passed;
+            self.slow.set(Some(slow));
+            return Ok(left.min(until_told));
+        }
+        (slow.tell)();
+        Ok(left)
+    }
+
+    /// `finished`, after killing the `child` that it says did not end.
+    fn or_kill<T>(&self, mut child: Child, finished: io::Result<T>) -> io::Result<T> {
+        finished.map_err(|err| {
+            let _ = child.kill();
+            let _ = child.wait();
+            match err.kind() {
+                ErrorKind::TimedOut => io::Error::new(
+                    ErrorKind::TimedOut,
+                    format!("no answer within {} seconds", self.limit.as_secs()),
+                ),
+                _ => err,
+            }
+        })
+    }
 }
 
 /// Read `pipe` to its end in a thread. The thread outlives a killed command
@@ -48,22 +126,23 @@ fn read_aside(pipe: Option<impl Read + Send + 'static>) -> Receiver<io::Result<V
     receiver
 }
 
-fn received(pipe: &Receiver<io::Result<Vec<u8>>>, deadline: Instant) -> io::Result<Vec<u8>> {
-    pipe.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .map_err(|_| io::Error::from(ErrorKind::TimedOut))?
+fn received(pipe: &Receiver<io::Result<Vec<u8>>>, wait: &Wait) -> io::Result<Vec<u8>> {
+    loop {
+        match pipe.recv_timeout(wait.left()?) {
+            Ok(printed) => return printed,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return Err(ErrorKind::BrokenPipe.into()),
+        }
+    }
 }
 
-/// The exit status, for a command that has closed its output: that is at once,
-/// unless it goes on without it.
-fn ended(child: &mut Child, deadline: Instant) -> io::Result<ExitStatus> {
+/// The exit status. A command that has closed its output usually ends at once.
+fn ended(child: &mut Child, wait: &Wait) -> io::Result<ExitStatus> {
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
         }
-        if Instant::now() >= deadline {
-            return Err(ErrorKind::TimedOut.into());
-        }
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(wait.left()?.min(Duration::from_millis(5)));
     }
 }
 
@@ -106,5 +185,31 @@ mod tests {
         let mut missing = Command::new("/nonexistent/sopsy-no-such-tool");
         let err = output(&mut missing, Duration::from_secs(1)).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn input_is_passed_on_or_ignored() {
+        let long = "x".repeat(200_000);
+        for (script, printed) in [("wc -c | tr -d ' '", "200000\n"), ("echo done", "done\n")] {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", script]);
+            let result = answer(&mut command, Some(&long), Duration::from_secs(30), None);
+            assert_eq!(String::from_utf8(result.unwrap().stdout).unwrap(), printed);
+        }
+    }
+
+    #[test]
+    fn a_slow_command_is_explained_once_and_a_quick_one_never() {
+        for (script, limit, explained) in [("exec sleep 60", 300, 1), ("exit 0", 30_000, 0)] {
+            let count = Cell::new(0);
+            let tell = || count.set(count.get() + 1);
+            let mut command = Command::new("/bin/sh");
+            let after = Duration::from_millis(if explained == 1 { 20 } else { 20_000 });
+            let slow = Slow { after, tell: &tell };
+            let limit = Duration::from_millis(limit);
+            let result = status(command.args(["-c", script]), limit, Some(slow));
+            assert_eq!(result.is_err(), explained == 1);
+            assert_eq!(count.get(), explained, "{script}");
+        }
     }
 }
