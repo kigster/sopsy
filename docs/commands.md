@@ -14,7 +14,7 @@ These apply to **every** subcommand (they are global and may appear before or af
 
 | Flag                               | Description                                                                                                                                                                                            |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `-y`, `--yes`, `--non-interactive` | Never prompt: a question that needs an answer fails with a clear error instead. Prompting is also off when stdout is not a TTY, but only the flag itself grants the consents below. For `encrypt`/`decrypt` it also allows replacing an existing output file, and for `keys restore` changing your keys file. Passed explicitly (or with `SOPSY_ASSUME_YES=1`), it also lets sopsy upgrade a `sops`, `age` or `age-plugin-yubikey` that is too old for the key at hand, with Homebrew or Cargo, without asking; a piped run without it never upgrades. `SOPSY_ASSUME_YES` counts as a yes whenever it is set, `SOPSY_ASSUME_YES=0` included. It never approves a key or confirms a portable key is stored; automation sets `SOPSY_ASSUME_YES=1` for those. |
+| `-y`, `--yes`, `--non-interactive` | Never prompt: a question that needs an answer fails with a clear error instead. Prompting is also off when stdout is not a TTY, but only the flag itself grants the consents below. For `encrypt`/`decrypt` it also allows replacing an existing output file, and for `keys restore` changing your keys file. Passed explicitly (or with `SOPSY_ASSUME_YES=1`), it also lets sopsy upgrade a `sops`, `age` or `age-plugin-yubikey` that is too old for the key at hand, without asking: with Homebrew, or with Cargo for an `age-plugin-yubikey` that Cargo installed; a piped run without it never upgrades. `SOPSY_ASSUME_YES` counts as a yes whenever it is set, `SOPSY_ASSUME_YES=0` included. It never approves a key or confirms a portable key is stored; automation sets `SOPSY_ASSUME_YES=1` for those. |
 | `--no-color`                       | Disable colored output. Also honored via the `NO_COLOR` environment variable.                                                                                                                          |
 | `-v`, `--verbose`                  | Increase verbosity (show debug detail such as the resolved editor and file type).                                                                                                                      |
 | `-g`, `--git`                      | After a command changes files, `git add` exactly those files and print ready-to-paste `git commit` / `git push` / `gh pr create` instructions. A no-op for commands that don't modify committed files. |
@@ -109,7 +109,11 @@ Once `.sopsy.yml` has an active member, `init` keeps everything and only puts ba
 - **It warns when `.sops.yaml` and `.sopsy.yml` name different people,** and changes neither.
 - **It stops, and changes nothing,** when `.sopsy.yml` cannot be read or fails its checksum. After an edit by hand, run `sopsy doctor` first.
 
-`--overwrite` starts over instead. It first lists the members and settings that are lost, by name, and asks. Without a terminal it needs `-y`. Other encrypted files are not re-keyed: the people who can read them now still can, and nobody else. If `.sopsy.yml` cannot be read, a copy is kept beside it as `.sopsy.yml.<date>.<time>.bak`, unless your `.gitignore` lets git track `*.bak` files.
+`--overwrite` starts over instead. It first lists the members and settings that are lost, by name, and asks. Without a terminal it needs `-y`. Other encrypted files are not re-keyed: the people who can read them now still can, and nobody else. If `.sopsy.yml` cannot be read, sopsy cannot tell whether its `encrypted_globs` select more files, and says so. It keeps a copy of that file beside it as `.sopsy.yml.<date>.<time>.bak`, unless your `.gitignore` lets git track `*.bak` files.
+
+Without a `.sopsy.yml`, `init` sets the repository up from the start. If the repository already has files that are encrypted, but not for your key, it lists them before it asks anything about the setup. If sopsy was set up there before, restore `.sopsy.yml`, `.sopsy.sha` and `.sops.yaml` from git and run `sopsy join` instead.
+
+That list holds only files with `.encrypted` in the name that git does not ignore and you may read. An encrypted `config/prod.yaml` or `secrets/app.enc` is not mentioned, so no list does not mean that there are no encrypted files.
 
 ## `sopsy doctor`
 
@@ -647,7 +651,7 @@ sopsy deps --check              # CI / pre-flight: fail if a dependency is absen
 
 **Which package manager installs a missing tool.** The one whose `bin` directory comes first on your `PATH`, so the copy just installed is the one that runs. [Homebrew](https://brew.sh) has every tool. Cargo is used for `age-plugin-yubikey` only, when its `bin` (`~/.cargo/bin`, or under `CARGO_INSTALL_ROOT` or `CARGO_HOME`) comes before Homebrew's or there is no Homebrew; it compiles from source and can take minutes. `ykman` always comes from Homebrew, because its crate has only pre-releases. sopsy warns when a tool it installed is not on `PATH`, or another copy comes before it.
 
-**How a tool is upgraded.** The way the copy on `PATH` was installed: `brew upgrade` or `cargo install --locked`.
+**How a tool is upgraded.** The way the copy on `PATH` was installed: `brew upgrade`, or `cargo install --locked` for an `age-plugin-yubikey` from Cargo.
 
 - Without `--upgrade`, sopsy offers this only for a `sops`, `age`, `age-plugin-yubikey` or `age-plugin-se` that is too old for a kind of key sopsy makes. It asks first at a terminal, and goes ahead unasked only under `--yes`. See [Outdated tools](key-stores.md#outdated-tools).
 - With `--upgrade`, one failure does not stop the others: `deps` lists the failures at the end and exits non-zero.

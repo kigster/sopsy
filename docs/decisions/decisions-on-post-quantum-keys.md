@@ -56,7 +56,7 @@ Decided 2026-12-20, for release 2.3.0.
 
 ## An outdated sops is upgraded with consent
 
-- The way it was installed, with Homebrew or Cargo, and only under `-y`/`SOPSY_ASSUME_YES` or after a yes at a terminal. The same code serves age and `age-plugin-yubikey`: see [decisions on outdated tools](decisions-on-tool-versions.md).
+- With Homebrew, when Homebrew installed it, and only under `-y`/`SOPSY_ASSUME_YES` or after a yes at a terminal. The same code serves age and `age-plugin-yubikey`, which Cargo may have installed: see [decisions on outdated tools](decisions-on-tool-versions.md).
 - Backwards compatible: an old sops is a warning, not a failure. `deps` still succeeds when sopsy cannot tell how sops was installed or the upgrade is declined, and `deps --check` fails on an old sops only when the repository's `.sops.yaml` lists a post-quantum recipient.
 
 ## Declining falls back to classic keys
@@ -72,7 +72,7 @@ flowchart TD
   v -- yes --> run([run the command])
   v -- missing --> run
   v -- unreadable --> warn
-  v -- no --> brew{installed with Homebrew or Cargo?}
+  v -- no --> brew{installed with Homebrew?}
   brew -- no --> warn[warn on stderr:<br/>new keys are classic X25519]
   brew -- yes --> yes{-y or SOPSY_ASSUME_YES?}
   yes -- yes --> up[upgrade sops<br/>output to stderr]

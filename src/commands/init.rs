@@ -29,6 +29,7 @@ mod agreement;
 mod existing;
 mod rerun;
 mod reset;
+mod unreadable_files;
 
 use existing::Existing;
 
@@ -70,6 +71,8 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
         && config.recipients.iter().any(|member| !member.is_pending())
     {
         return rerun::run(ui, args, &root, config);
+    } else if matches!(existing, Existing::Nothing) {
+        unreadable_files::report(ui, &root, args.public_key.as_deref())?;
     }
 
     // 3. Install missing supporting tools (`sopsy deps`), then preflight the

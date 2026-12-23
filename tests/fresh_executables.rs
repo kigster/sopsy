@@ -8,6 +8,16 @@ mod support;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Tells the threads that watch it to stop when it goes out of scope. A panic
+/// counts too: `thread::scope` waits for its threads before it passes one on.
+struct StopOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// A child forked while a file is still open for writing holds that descriptor
 /// until it execs, and only Linux then refuses to run the file (`ETXTBSY`,
 /// "Text file busy").
@@ -16,6 +26,7 @@ fn a_fresh_copy_runs_while_other_threads_spawn() {
     let stop = AtomicBool::new(false);
     let dir = assert_fs::TempDir::new().unwrap();
     let failures: Vec<String> = std::thread::scope(|scope| {
+        let _stop = StopOnDrop(&stop);
         for _ in 0..4 {
             scope.spawn(|| {
                 while !stop.load(Ordering::Relaxed) {
@@ -23,7 +34,7 @@ fn a_fresh_copy_runs_while_other_threads_spawn() {
                 }
             });
         }
-        let failures = (0..300)
+        (0..300)
             .filter_map(|i| {
                 let copy = dir.path().join(format!("sh-{i}"));
                 support::copy_executable("/bin/sh", &copy);
@@ -32,9 +43,7 @@ fn a_fresh_copy_runs_while_other_threads_spawn() {
                     other => Some(format!("{other:?}")),
                 }
             })
-            .collect();
-        stop.store(true, Ordering::Relaxed);
-        failures
+            .collect()
     });
     assert!(
         failures.is_empty(),
