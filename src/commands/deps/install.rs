@@ -2,7 +2,7 @@
 
 use super::packages;
 use crate::error::{Error, Result};
-use crate::tools::{Installer, Installers, Package, PendingInstallation};
+use crate::tools::{Installer, Installers, Package, PendingInstallation, Tool};
 use crate::ui::Ui;
 use crate::{brew, cargo};
 
@@ -65,6 +65,14 @@ impl Plan {
         }
         plan.steps.extend(from_cargo);
         plan
+    }
+
+    /// Whether the plan installs `tool`.
+    pub(super) fn installs(&self, tool: Tool) -> bool {
+        self.steps
+            .iter()
+            .flat_map(|step| &step.tools)
+            .any(|package| package.name == tool.name())
     }
 
     /// Every command, in order.

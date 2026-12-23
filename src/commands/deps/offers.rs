@@ -4,19 +4,33 @@ use super::report::Outdated;
 use super::repository_requirements;
 use crate::error::{Error, Result};
 use crate::sops::display_version;
-use crate::tools::{self, AGE_TAG_HELPERS, Installer, Requirement, Tool, Upgrade, YUBIKEY_TAG};
+use crate::tools::{self, AGE_TAG_HELPERS, Installer, Tool, Upgrade, YUBIKEY_TAG};
 use crate::ui::Ui;
 
 /// Print the command that would upgrade each tool, or why there is none, and
-/// return the failures [`upgrade_all`] would.
-pub(super) fn preview_all(ui: &Ui, outdated: &[Outdated]) -> Vec<Error> {
-    outdated
-        .iter()
-        .filter_map(|tool| preview_upgrade(ui, tool).err())
-        .collect()
+/// return the failures [`upgrade_all`] would. `installs_age` says that a missing
+/// age is installed first.
+pub(super) fn preview_all(ui: &Ui, outdated: &[Outdated], installs_age: bool) -> Vec<Error> {
+    // A newer age brings the helpers the YubiKey plugin waits for.
+    let mut brings_helpers = installs_age;
+    let mut failures = Vec::new();
+    for tool in outdated {
+        let previewed = match stays_old(ui, tool, brings_helpers) {
+            Ok(true) => continue,
+            Ok(false) => preview_upgrade(ui, tool),
+            Err(err) => Err(err),
+        };
+        match previewed {
+            Ok(runs) => brings_helpers |= runs && tool.requirement.tool == Tool::Age,
+            Err(err) => failures.push(err),
+        }
+    }
+    failures
 }
 
-fn preview_upgrade(ui: &Ui, Outdated { requirement, found }: &Outdated) -> Result<()> {
+/// Print the command that would upgrade the tool, or why there is none, and
+/// return whether there is one.
+fn preview_upgrade(ui: &Ui, Outdated { requirement, found }: &Outdated) -> Result<bool> {
     let tool = requirement.tool;
     let installer = match tool.path().map(|path| Installer::of(tool.package(), &path)) {
         Some(Ok(installer)) => installer,
@@ -29,7 +43,7 @@ fn preview_upgrade(ui: &Ui, Outdated { requirement, found }: &Outdated) -> Resul
             ));
         }
     };
-    match installer {
+    match &installer {
         Some(installer) => ui.info(format!(
             "dry run — would run: {}",
             installer.upgrade_command()
@@ -40,7 +54,7 @@ fn preview_upgrade(ui: &Ui, Outdated { requirement, found }: &Outdated) -> Resul
                 .unwrap_or_default(),
         ),
     }
-    Ok(())
+    Ok(installer.is_some())
 }
 
 /// Offer every upgrade and add the ones that went wrong to `failures`.
@@ -48,24 +62,13 @@ fn preview_upgrade(ui: &Ui, Outdated { requirement, found }: &Outdated) -> Resul
 /// with [`Error::Canceled`] as soon as the user cancels a prompt.
 pub(super) fn upgrade_all(ui: &Ui, outdated: &[Outdated], failures: &mut Vec<Error>) -> Result<()> {
     for tool in outdated {
-        let keep = match keeps_older_plugin(&tool.requirement) {
-            Ok(keep) => keep,
-            Err(err) => {
-                failures.push(err);
-                continue;
-            }
+        // An age upgraded just before has its helpers on `PATH` by now.
+        let upgraded = match stays_old(ui, tool, false) {
+            Ok(true) => continue,
+            Ok(false) => upgrade(ui, tool),
+            Err(err) => Err(err),
         };
-        if keep {
-            ui.warn(format!(
-                "{} stays at {}: newer ones make only `age1tag1…` and `age1tagpq1…` keys, which \
-                 need the helper plugins of age {} on PATH first",
-                tool.requirement.tool.name(),
-                display_version(tool.found),
-                display_version(AGE_TAG_HELPERS.minimum)
-            ));
-            continue;
-        }
-        match upgrade(ui, tool) {
+        match upgraded {
             Ok(()) => {}
             Err(Error::Canceled) => return Err(Error::Canceled),
             Err(err) => failures.push(err),
@@ -74,13 +77,27 @@ pub(super) fn upgrade_all(ui: &Ui, outdated: &[Outdated], failures: &mut Vec<Err
     Ok(())
 }
 
-/// Whether the YubiKey plugin is better left old: without age's helpers, the
-/// `age1yubikey1…` keys it makes are the only ones that work. Not when the
+/// Whether the tool is better left old, after saying why. That is the YubiKey
+/// plugin without age's helpers: the `age1yubikey1…` keys the old one makes are
+/// then the only ones that work. Not when `helpers_are_coming`, or when the
 /// user's own key here already needs the newer plugin.
-fn keeps_older_plugin(requirement: &Requirement) -> Result<bool> {
-    Ok(requirement.tool == Tool::YubikeyPlugin
-        && !AGE_TAG_HELPERS.helpers_on_path()
-        && !repository_requirements()?.contains(&YUBIKEY_TAG))
+fn stays_old(ui: &Ui, tool: &Outdated, helpers_are_coming: bool) -> Result<bool> {
+    let Outdated { requirement, found } = tool;
+    if requirement.tool != Tool::YubikeyPlugin
+        || helpers_are_coming
+        || AGE_TAG_HELPERS.helpers_on_path()
+        || repository_requirements()?.contains(&YUBIKEY_TAG)
+    {
+        return Ok(false);
+    }
+    ui.warn(format!(
+        "{} stays at {}: newer ones make only `age1tag1…` and `age1tagpq1…` keys, which need the \
+         helper plugins of age {} on PATH first",
+        requirement.tool.name(),
+        display_version(*found),
+        display_version(AGE_TAG_HELPERS.minimum)
+    ));
+    Ok(true)
 }
 
 /// Offer to upgrade one tool.

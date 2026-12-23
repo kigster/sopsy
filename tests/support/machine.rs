@@ -87,7 +87,9 @@ impl Machine {
                  install) shift; for f in \"$@\"; do\n\
                    [ -f '{root}/brew.broken' ] || [ -f \"{root}/brew.broken.$f\" ] && exit 1\n\
                    printf '#!/bin/sh\\necho 9.0.0\\n' > \"{root}/homebrew/bin/$f\"\n\
-                   chmod 755 \"{root}/homebrew/bin/$f\"; done;;\n\
+                   chmod 755 \"{root}/homebrew/bin/$f\"\n\
+                   [ \"$f\" = age ] && cp '{root}/helper' '{root}/bin/age-plugin-tag' \
+                     && cp '{root}/helper' '{root}/bin/age-plugin-tagpq'; done; exit 0;;\n\
                  upgrade) echo 'brew output'\n\
                    [ -f '{root}/brew.broken' ] && exit 1\n\
                    echo 9.0.0 > \"{root}/homebrew/$2.version\"\n\

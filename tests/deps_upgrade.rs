@@ -215,6 +215,51 @@ fn a_failed_lookup_does_not_stop_the_dry_run() {
         .stderr(contains("could not upgrade age-plugin-yubikey"));
 }
 
+/// The preview holds the YubiKey plugin back exactly when the real run does.
+#[test]
+fn the_dry_run_and_the_real_run_agree_on_the_plugin() {
+    let current_age = |_: &Machine| {};
+    let unmanaged_age = |machine: &Machine| drop(machine.by_hand("age-keygen", "1.3.1"));
+    let old_age = |machine: &Machine| machine.homebrew("age", "age-keygen", "1.3.1");
+    let no_age = |machine: &Machine| machine.remove("age");
+    let own_key = |machine: &Machine| {
+        machine.repository_lists("age1tag1qmine");
+        machine.owns_yubikey_key("age1tag1qmine");
+    };
+    type Prepare<'a> = &'a dyn Fn(&Machine);
+    let cases: [(&str, Prepare, bool); 5] = [
+        ("a current age without helpers", &current_age, true),
+        ("an old age sopsy cannot upgrade", &unmanaged_age, true),
+        ("an old age that is upgraded first", &old_age, false),
+        ("no age, which is installed first", &no_age, false),
+        ("a key that needs the newer plugin", &own_key, false),
+    ];
+    for (name, prepare, is_held_back) in cases {
+        let machine = Machine::new();
+        machine.without_helpers();
+        machine.cargo_plugin();
+        prepare(&machine);
+        let stays = contains("age-plugin-yubikey stays at 0.5.1");
+        let command = "cargo install --locked yubikey-crate";
+        let preview = machine.piped(&["deps", "--dry-run"]);
+        let real = machine.with_yes(&["deps"]);
+        let would_run = contains(format!("would run: {command}"));
+        if is_held_back {
+            preview.stdout(stays.clone()).stdout(would_run.not());
+            real.stdout(stays);
+        } else {
+            preview.stdout(would_run).stdout(stays.clone().not());
+            real.stdout(stays.not());
+        }
+        assert_eq!(
+            changes(&machine).iter().any(|line| line == command),
+            !is_held_back,
+            "{name}: {:?}",
+            changes(&machine)
+        );
+    }
+}
+
 #[test]
 fn one_failed_upgrade_does_not_stop_the_others() {
     let machine = Machine::new();

@@ -24,7 +24,7 @@ use crate::cli::DepsArgs;
 use crate::error::{Error, Result};
 use crate::platform::Platform;
 use crate::sops;
-use crate::tools::{self, Package, Requirement, Status};
+use crate::tools::{self, Package, Requirement, Status, Tool};
 use crate::ui::Ui;
 
 pub use crate::brew::{BREW_BIN, BREW_BIN_ENV};
@@ -84,7 +84,7 @@ pub fn run(ui: &Ui, args: &DepsArgs) -> Result<()> {
         failures.extend(if args.upgrade {
             latest::preview(ui, &installed)
         } else {
-            offers::preview_all(ui, &outdated)
+            offers::preview_all(ui, &outdated, plan.installs(Tool::Age))
         });
         return failures_as_one(failures);
     }
