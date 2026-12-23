@@ -37,6 +37,7 @@ pub fn run(ui: &Ui, args: &JoinArgs) -> Result<()> {
 
     // Refuse to clobber an existing entry.
     if let Some(existing) = config.recipient(&name) {
+        let name = printable(&name);
         return Err(Error::Validation(match existing.state {
             MemberState::Active => format!("`{name}` is already an active member"),
             MemberState::Pending => {
@@ -58,7 +59,7 @@ pub fn run(ui: &Ui, args: &JoinArgs) -> Result<()> {
     {
         return Err(Error::Validation(format!(
             "this public key is already registered as `{}`",
-            other.name
+            printable(&other.name)
         )));
     }
 

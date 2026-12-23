@@ -231,12 +231,14 @@ fn resolve_candidates(
         }
         let member = config.recipient(&name).cloned().ok_or_else(|| {
             Error::Validation(format!(
-                "no member named `{name}` — did they run `sopsy join`?"
+                "no member named `{}` — did they run `sopsy join`?",
+                printable(&name)
             ))
         })?;
         if !member.is_pending() {
             return Err(Error::Validation(format!(
-                "`{name}` is already an active member"
+                "`{}` is already an active member",
+                printable(&name)
             )));
         }
         seen.push(name);

@@ -22,7 +22,7 @@ use crate::config::{CHECKSUM_FILE_NAME, CONFIG_FILE_NAME, Config, Recipient};
 use crate::error::{Error, Result};
 use crate::hardware::{self, Availability, Store, StoreKind};
 use crate::sops::{self, FileType};
-use crate::ui::Ui;
+use crate::ui::{Ui, printable};
 use crate::{git, keystore};
 
 mod agreement;
@@ -115,9 +115,9 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
 
     // 5. Print the public recipient prominently.
     ui.header("Your repository recipient");
-    ui.info(format!("name: {}", recipient.name));
+    ui.info(format!("name: {}", printable(&recipient.name)));
     if let Some(username) = &recipient.username {
-        ui.info(format!("owner: {username}"));
+        ui.info(format!("owner: {}", printable(username)));
     }
     ui.animated_line(&recipient.public_key);
 
@@ -232,7 +232,7 @@ fn refuse_pending_member(config: &Config, admin: &Recipient) -> Result<()> {
             "{CONFIG_FILE_NAME} already has a pending request of `{}` with that name or key. \
              Nothing was changed. Pass another --recipient-name, or take the request out of the \
              file and run `sopsy doctor` to accept the edit",
-            member.name
+            printable(&member.name)
         ))),
         None => Ok(()),
     }
@@ -594,7 +594,10 @@ fn acquire_recipient(ui: &Ui, args: &InitArgs, allowed: Option<&[Store]>) -> Res
     if let Some(public_key) = args.public_key.as_deref() {
         let public_key = keys::validate_public_key(public_key)?;
         let store = keys::check_allowed(allowed, &public_key, args.key.store.store())?;
-        ui.success(format!("Using supplied age public key for `{name}`."));
+        ui.success(format!(
+            "Using supplied age public key for `{}`.",
+            printable(&name)
+        ));
         return Ok(
             recipient_with_optional_username(name, public_key, args.username.clone())
                 .with_store(store),
@@ -772,7 +775,7 @@ fn print_summary(ui: &Ui, recipient: &Recipient, has_break_glass: bool) {
     ui.success("secrets encrypted (.env.encrypted)");
     ui.success(format!(
         "recipient `{}` recorded in .sopsy.yml",
-        recipient.name
+        printable(&recipient.name)
     ));
     if has_break_glass {
         ui.blank();

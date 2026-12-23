@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::commands::recipient::sops_yaml_age_keys;
 use crate::config::{CONFIG_FILE_NAME, Config};
-use crate::ui::Ui;
+use crate::ui::{Ui, printable};
 
 /// Warn about each difference. `init` settles none of them: adding a key would
 /// let someone in, and removing one would lock someone out.
@@ -17,7 +17,7 @@ pub(super) fn report(ui: &Ui, root: &Path, config: &Config) {
         .recipients
         .iter()
         .filter(|member| !member.is_pending() && !keys.contains(&member.public_key))
-        .map(|member| format!("`{}`", member.name))
+        .map(|member| format!("`{}`", printable(&member.name)))
         .collect();
     if !left_out.is_empty() {
         ui.warn(format!(

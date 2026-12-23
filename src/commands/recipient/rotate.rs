@@ -24,7 +24,7 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
     let old = config
         .recipient(&name)
         .cloned()
-        .ok_or_else(|| Error::Validation(format!("no recipient named `{name}`")))?;
+        .ok_or_else(|| Error::Validation(format!("no recipient named `{}`", printable(&name))))?;
     if old.break_glass {
         return Err(Error::Validation(format!(
             "`{}` is the break-glass key; make a new one with `sopsy recipient break-glass`, \
@@ -57,7 +57,10 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
         keys::NextStep::EncryptHere,
     )?;
     if identity.public_key == old.public_key {
-        ui.info(format!("that is already `{name}`'s key; nothing to rotate"));
+        ui.info(format!(
+            "that is already `{}`'s key; nothing to rotate",
+            printable(&name)
+        ));
         return Ok(());
     }
     if let Some(other) = config
@@ -67,7 +70,7 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
     {
         return Err(Error::Validation(format!(
             "that key is already registered as `{}`",
-            other.name
+            printable(&other.name)
         )));
     }
 
@@ -80,14 +83,16 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
     add_key_to_sops_yaml(&sops_config, &identity.public_key)?;
     remove_key_from_sops_yaml(&sops_config, &old.public_key)?;
     ui.success(format!(
-        "replaced `{name}`'s key in {CONFIG_FILE_NAME} and {SOPS_CONFIG_FILE_NAME}"
+        "replaced `{}`'s key in {CONFIG_FILE_NAME} and {SOPS_CONFIG_FILE_NAME}",
+        printable(&name)
     ));
 
     if let Err(err) = run_updatekeys(ui, &repo, false, Fallback::RequireYes) {
         return Err(snapshot.roll_back(ui, err, "the old key is still in use"));
     }
     ui.success(format!(
-        "rotated `{name}` to a {} key",
+        "rotated `{}` to a {} key",
+        printable(&name),
         identity.store.display_name()
     ));
 
@@ -136,7 +141,7 @@ fn rotate_target(
             user.unwrap_or("unknown user")
         ))),
         1 => Ok(mine[0].clone()),
-        _ => ui.select("Which of your keys should be rotated?", "NAME", mine),
+        _ => select_member(ui, "Which of your keys should be rotated?", "NAME", mine),
     }
 }
 
@@ -147,11 +152,12 @@ fn check_owner(old: &Recipient, me: Option<&str>, skip: bool) -> Result<()> {
     if skip {
         return Ok(());
     }
-    let name = &old.name;
+    let name = printable(&old.name);
     match (old.username.as_deref(), me) {
         (Some(owner), Some(me)) if owner == me => Ok(()),
         (Some(owner), Some(_)) => Err(Error::Validation(format!(
-            "`{name}` belongs to `{owner}`; only they can rotate it, on their own machine"
+            "`{name}` belongs to `{}`; only they can rotate it, on their own machine",
+            printable(owner)
         ))),
         (None, _) => Err(Error::Validation(format!(
             "`{name}` has no recorded owner in {CONFIG_FILE_NAME}; if it is yours, \

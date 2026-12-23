@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use crate::cli::{KeysCommand, KeysRestoreArgs};
 use crate::error::{Error, Result};
 use crate::keystore::{self, Backup, Entry, RestoreMode, RestorePlan};
-use crate::ui::Ui;
+use crate::ui::{Ui, printable};
 
 /// Longer than every hardware public key but the post-quantum ones, which run to
 /// thousands of characters.
@@ -44,8 +44,13 @@ fn list(ui: &Ui) -> Result<()> {
 fn describe_backup(backup: &Backup) -> String {
     let entries = backup.entries();
     let valid = entries.iter().filter(|entry| entry.flaw.is_none());
-    let names: Vec<&str> = valid
-        .map(|entry| entry.label.as_deref().unwrap_or("no name"))
+    let names: Vec<String> = valid
+        .map(|entry| {
+            entry
+                .label
+                .as_deref()
+                .map_or_else(|| "no name".into(), printable)
+        })
         .collect();
     let mut text = format!("{}  {}", backup.name, age(backup.taken));
     match names.len() {
@@ -201,7 +206,7 @@ fn describe(entry: &Entry) -> String {
         .public_key
         .as_deref()
         .map(|key| super::recipient::truncate(key, PUBLIC_KEY_WIDTH));
-    match (&entry.label, public_key) {
+    match (entry.label.as_ref().map(printable), public_key) {
         (Some(label), Some(key)) => format!("{label} ({key})"),
         (Some(label), None) => format!("{label} (public key not noted)"),
         (None, Some(key)) => key,

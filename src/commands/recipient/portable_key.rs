@@ -190,7 +190,10 @@ impl Registration {
                 unchanged: undone.restored,
             });
         }
-        ui.success(format!("{label} recipient `{}` added", self.name));
+        ui.success(format!(
+            "{label} recipient `{}` added",
+            printable(&self.name)
+        ));
         Ok(())
     }
 
@@ -214,7 +217,7 @@ impl Registration {
         self.config.save_to_dir(&self.repo)?;
         ui.success(format!(
             "recorded `{}` ({}) in {CONFIG_FILE_NAME}",
-            self.name,
+            printable(&self.name),
             self.kind.label()
         ));
 
@@ -235,7 +238,8 @@ impl Registration {
 fn refuse_taken(config: &Config, name: &str) -> Result<()> {
     if config.recipient(name).is_some() {
         return Err(Error::Validation(format!(
-            "a recipient named `{name}` already exists"
+            "a recipient named `{}` already exists",
+            printable(name)
         )));
     }
     Ok(())
