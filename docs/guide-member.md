@@ -55,7 +55,7 @@ sopsy doctor
 
 > [!TIP]
 >
-> You want green checks for `sops`, `age-plugin-se`, and `git` under **Tools**, and (on Apple Silicon) "Secure Enclave available" under **System**. If something is red, fix that first — every other command depends on it.
+> You want green checks for `sops`, `age-plugin-se`, and `git` under **Tools**, and (on a Mac with Apple Silicon) "Secure Enclave available" under **System**. If something is red, fix that first — every other command depends on it.
 
 ## Getting access with `sopsy join`
 
@@ -121,7 +121,7 @@ Once it's merged, `git pull` and you're in.
 
 ### Choosing where your key lives
 
-`sopsy join` generates your key in the first **store** that works on your machine, trying them in the repository's order (`key_policy.allowed` in `.sopsy.yml`, set by `sopsy init --allow-stores`; the default is hardware only: `enclave`, then `yubikey`). Stores your machine cannot support are skipped. Without a repository restriction the order is `enclave` (Apple Silicon), `yubikey` (a plugged-in YubiKey), then `keychain` (macOS Keychain or Linux Secret Service). `1password` is never picked for you: name it with `--store 1password`. When none of them works, as on a headless Linux server, sopsy [says why](key-stores.md#machines-with-no-key-store) and makes no key. `SOPSY_PRIVATE_KEY_STORE_PRIORITY` sets your own order within what the repository allows. Run `sopsy doctor` to see which stores are available and which one `auto` would use. If it finds a plaintext private key that an older sopsy left in your `keys.txt`, [move off it](key-stores.md#moving-off-the-file-store).
+`sopsy join` generates your key in the first **store** that works on your machine, trying them in the repository's order (`key_policy.allowed` in `.sopsy.yml`, set by `sopsy init --allow-stores`; the default is hardware only: `enclave`, then `yubikey`). Stores your machine cannot support are skipped. Without a repository restriction the order is `enclave` (a Mac with a Secure Enclave), `yubikey` (a plugged-in YubiKey), then `keychain` (macOS Keychain or Linux Secret Service). `1password` is never picked for you: name it with `--store 1password`. When none of them works, as on a headless Linux server, sopsy [says why](key-stores.md#machines-with-no-key-store) and makes no key. `SOPSY_PRIVATE_KEY_STORE_PRIORITY` sets your own order within what the repository allows. Run `sopsy doctor` to see which stores are available and which one `auto` would use. If it finds a plaintext private key that an older sopsy left in your `keys.txt`, [move off it](key-stores.md#moving-off-the-file-store).
 
 ```bash
 sopsy join alice --store yubikey                     # PIN once per session, touch cached 15s

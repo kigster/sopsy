@@ -761,8 +761,8 @@ pub enum RecipientCommand {
     /// List configured recipients.
     List,
 
-    /// Generate a new identity (Secure Enclave, YubiKey or keychain) and
-    /// print its public key.
+    /// Generate a new identity (Secure Enclave, YubiKey, keychain or
+    /// 1Password) and print its public key.
     Keygen(RecipientKeygenArgs),
 
     /// Replace your key with a new one under the same name, and re-encrypt

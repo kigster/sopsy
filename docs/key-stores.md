@@ -29,7 +29,7 @@ For example, after `sopsy init --allow-stores yubikey,enclave`:
 | Machine | `auto` uses |
 | --- | --- |
 | Any Mac or Linux box with a YubiKey plugged in | `yubikey` |
-| Apple Silicon Mac, no YubiKey | `enclave` |
+| Apple Silicon Mac, no YubiKey | `enclave`; before macOS 26, once the plugin is [installed by hand](#installing-the-plugin-by-hand) |
 | Intel Mac without a T2 chip, or Linux, no YubiKey | nothing: the command fails, since no allowed store works |
 | Intel Mac with a T2 chip, no YubiKey | `enclave`, once the plugin is [installed by hand](#installing-the-plugin-by-hand) |
 | Any machine, with `SOPSY_PRIVATE_KEY_STORE_PRIORITY=enclave` | `enclave` (where available) |
@@ -75,7 +75,7 @@ That handle is **not** secret key material - the private key never leaves the Se
 
 > [!NOTE]
 >
-> Lose this file and you lose the *reference* to your Enclave key. [Restore it from a backup](#backups-of-your-keys-file); without one, run `sopsy join` again to mint a fresh identity and get re-approved. The portable **break-glass** key is the repo-wide safety net.
+> Lose this file and you lose the *reference* to your Enclave key. [Restore it from a backup](#backups-of-your-keys-file); without one, another member runs `sopsy recipient remove NAME`, then you run `sopsy join NAME` for a new key and a member approves it. The portable **break-glass** key is the repo-wide safety net.
 
 ### A keys file of your own
 
@@ -107,7 +107,7 @@ The copies are not encrypted, because an Enclave or YubiKey entry is useless wit
 
 > [!NOTE]
 >
-> A backup brings back the *reference* to a key, not the key. A Secure Enclave entry works only on the Mac that made it, and a YubiKey entry only with that YubiKey. On a new Mac, a restored Enclave entry is useless: get a new key with `sopsy join`. When the hardware itself is gone, that is what the break-glass key is for.
+> A backup brings back the *reference* to a key, not the key. A Secure Enclave entry works only on the Mac that made it, and a YubiKey entry only with that YubiKey. On a new Mac, a restored Enclave entry is useless. Get a new key: another member runs `sopsy recipient remove NAME`, since `join` refuses a name that is already listed, then you run `sopsy join NAME` and a member approves it. When the hardware itself is gone, that is what the break-glass key is for.
 
 ### Installing the plugin by hand
 
