@@ -6,13 +6,14 @@ Decided 2026-12-20, for release 2.3.0.
 
 - age 1.4.0 (2026-12-01) made `age-keygen` generate post-quantum hybrid keys (ML-KEM-768 + X25519) by default: an `age1pq1…` recipient of about 2,000 characters and an `AGE-SECRET-KEY-PQ-1…` secret. `age-keygen -pq=false` still makes a classic X25519 pair.
 - sops reads those recipients from **3.12.0** on: that is where its `age/keysource.go` `parseRecipient` gained an `age1pq1` case (`age.ParseHybridRecipient`), on `filippo.io/age` 1.3.1. sops 3.11.0 only parses X25519.
-- `age-plugin-yubikey` 0.6.0 (2026-12-03) makes post-quantum hybrid keys (ML-KEM-768 + P-256, `age1tagpq1…`) by default and P-256 ones (`age1tag1…`) with `--type tag`. The Secure Enclave store is unaffected: `age-plugin-se` makes its own key type.
+- `age-plugin-yubikey` 0.6.0 (2026-12-03) makes post-quantum hybrid keys (ML-KEM-768 + P-256, `age1tagpq1…`) by default and P-256 ones (`age1tag1…`) with `--type tag`.
+- `age-plugin-se` makes the same two kinds since 0.2.0, with `keygen --pq` and `--recipient-type tag`. 0.3.0 (2026-12-01) is the first that decrypts what age 1.4.0's helpers write.
 
 ## Post-quantum is the default; `--pq` / `--no-pq` choose
 
 - Every command that generates a `keychain`, break-glass or CI key takes `--pq` / `--no-pq` (`cli::PostQuantumArgs`, flattened into `StoreArgs` and the ceremony arguments). The last one given wins.
 - Neither flag (`age::KeyType::PreferPostQuantum`): post-quantum when sops reads it and age makes it, classic otherwise.
-- `--pq` (`KeyType::PostQuantum`): post-quantum or an error naming what to upgrade (sops or age), never a silent downgrade. Refused together with `--store enclave`, which makes its own key type, and with `--store yubikey` on a plugin older than 0.6.0. When sopsy picks such a store itself, `--pq` is a note for that key and still governs the portable ones, so `sopsy init --pq` on a Secure Enclave Mac makes a post-quantum break-glass key.
+- `--pq` (`KeyType::PostQuantum`): post-quantum or an error naming what to upgrade (sops or age), never a silent downgrade. Refused together with `--store enclave` or `--store yubikey` when the plugin, or the Mac, is too old for it. When sopsy picks such a store itself, `--pq` is a note for that key and still governs the portable ones, so `sopsy init --pq` on a Mac before macOS 26 makes a post-quantum break-glass key.
 - `--no-pq` (`KeyType::Classic`): classic X25519 for a team that cannot upgrade sops yet.
 - sopsy passes `-pq` or `-pq=false` explicitly and drops the flag only when age rejects it (`flag provided but not defined`, before 1.3.0); any other `age-keygen` failure is reported as is. The key type never depends on which default the installed age has: age 1.3 defaults to classic, 1.4 to post-quantum.
 - Without a flag, an age older than 1.3.0 gives a classic key after an offer to upgrade it.
@@ -25,8 +26,18 @@ Decided 2026-12-20, for release 2.3.0.
 - Post-quantum is the default here too. Both types need the same thing of a team (age's `age-plugin-tag` or `age-plugin-tagpq` on `PATH`), so classic buys no compatibility.
 - The trade-off is accepted and documented: no YubiKey does ML-KEM, so that half's seed can be read off the device. The P-256 half cannot, so the key is never weaker than a classic one.
 - `--pq` and `--no-pq` never reuse a key of the other type. Without a flag any existing key is reused.
-- `age1tag1…` and `age1tagpq1…` do not say which store holds the key, since `age-plugin-se` makes them too. The declared `store:` decides, and it must be a hardware store. Without a declaration, such a key is a YubiKey key where `yubikey` is the only hardware store allowed, is accepted with no store recorded where both are, and is refused where only `enclave` is.
+- `age1tag1…` and `age1tagpq1…` do not say which store holds the key, since `age-plugin-se` makes them too. The declared `store:` decides, and it must be a hardware store. Without a declaration, such a key is in the one hardware store allowed, and is accepted with no store recorded where both are.
 - Rejected: reading `age1tag1…` as a YubiKey key and `age1tagpq1…` as a Secure Enclave one. Each plugin makes both.
+
+## Secure Enclave keys follow the same flags
+
+- The default is `keygen --pq` (`hardware/enclave_pq.rs`, settled by `key_tools::enclave_key_type`): macOS 26 on Apple Silicon, `age-plugin-se` 0.3.0 and `age-plugin-tagpq` on `PATH`. If one is missing and not upgraded, the key is an `age1se1…` one, with a warning. A YubiKey on plugin 0.6.0 has no such fallback; the Enclave does.
+- Both halves are Secure Enclave keys (`SecureEnclave.P256` and `SecureEnclave.MLKEM768` in CryptoKit), so nothing is given up for the ML-KEM half.
+- 0.3.0 is the minimum although 0.2.0 has `--pq`: a 0.2.x key stops decrypting once a teammate re-keys with age 1.4.0.
+- `keygen --pq` prints two public keys, the classic name first. sopsy registers the post-quantum one: the other would leave out the ML-KEM half without a word.
+- The first `age1tagpq1…` Enclave key in a repository comes with a warning that everyone who encrypts needs the helper. An `age1se1…` key needs `age-plugin-se` there instead.
+- An existing key is never replaced: `recipient rotate` is the only way to a new type.
+- Rejected: waiting for a sops release that reads tag recipients itself (getsops/sops#2266). sops 3.13.3 already runs age's helpers.
 
 ## Existing repositories keep working
 

@@ -28,7 +28,7 @@ pub enum Tool {
 
 impl Tool {
     /// Every checked tool.
-    pub const ALL: [Tool; 4] = [
+    pub const ALL: [Tool; 5] = [
         Tool::Sops,
         Tool::Age,
         Tool::YubikeyPlugin,
