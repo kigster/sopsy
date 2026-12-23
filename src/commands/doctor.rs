@@ -333,6 +333,9 @@ fn store_checks(ui: &Ui) {
             Availability::MissingTool { install } => {
                 ui.failure(format!("{label}: hardware present, run `{install}`"))
             }
+            Availability::NeedsManualInstall { how } => {
+                ui.failure(format!("{label}: hardware present. {how}"))
+            }
             Availability::Unavailable { reason } => ui.info(format!("{label}: {reason}")),
         }
     }

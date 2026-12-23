@@ -23,7 +23,9 @@ Decided 2026-11-03, PR #25.
 Stores the machine cannot support (no Enclave on Linux, no YubiKey plugged in) are skipped at run time; the committed list is never rewritten per machine.
 
 - `age-plugin-se` proves an Enclave on a Mac only. On Linux it is an encryption tool.
-- A Mac without the plugin stops and asks for it only where Homebrew can install it. Intel Macs, and Apple Silicon before macOS 26, move on to the next store.
+- A Mac that has an Enclave but not the plugin never moves on to a software store by itself. Where Homebrew can install the plugin, the error gives the command. Elsewhere (Apple Silicon on macOS 13 to 15, Intel with a T2 chip) it says which release to install by hand, and that `--store keychain` picks the keychain on purpose. Nothing is written before that.
+- Where the plugin must be installed by hand, a plugged-in YubiKey still wins, because that is no downgrade.
+- A Mac without an Enclave, or too old for any release of the plugin (before macOS 13), moves on to the next store.
 
 Rejected: a special rule that a plugged-in YubiKey always wins. It would silently override the order the admin chose; listing `yubikey` first expresses the same intent explicitly.
 

@@ -18,7 +18,7 @@ The tier rule keeps a committed list from steering members onto a weaker key: `-
 
 `auto` walks the resulting list and takes the first store that works here. Stores this machine cannot support are skipped, and when that leaves a software store sopsy says why each hardware store was not used:
 
-- **Secure Enclave:** skipped on Linux, even with `age-plugin-se` installed: there the plugin only encrypts to a teammate's Enclave key. On a Mac with the plugin it is used. On an Apple Silicon Mac without it, sopsy stops and tells you to install it (`sopsy deps`) rather than quietly falling back to a weaker store. Homebrew cannot install it on Intel Macs or before macOS 26, so without it those Macs skip the Enclave; a plugin you [install by hand](https://github.com/remko/age-plugin-se#installation) works.
+- **Secure Enclave:** skipped on Linux, even with `age-plugin-se` installed: there the plugin only encrypts to a teammate's Enclave key. On a Mac with the plugin it is used. On a Mac that has an Enclave but not the plugin, sopsy stops and says how to install it, rather than quietly falling back to a weaker store: see [Installing the plugin by hand](#installing-the-plugin-by-hand) where Homebrew cannot. A Mac with no Enclave (Intel without a T2 chip) skips it.
 - **YubiKey:** skipped unless a PIV-capable YubiKey is plugged in. With one plugged in but no `age-plugin-yubikey`, it is skipped if a store earlier in the list already works, and sopsy stops otherwise.
 - **Keychain:** skipped on Linux without a D-Bus session, or when no keyring answers on it within 5 seconds.
 - In an interactive run with several usable stores, sopsy asks, listing them in this order.
@@ -30,7 +30,8 @@ For example, after `sopsy init --allow-stores yubikey,enclave`:
 | --- | --- |
 | Any Mac or Linux box with a YubiKey plugged in | `yubikey` |
 | Apple Silicon Mac, no YubiKey | `enclave` |
-| Intel Mac or Linux, no YubiKey | nothing: the command fails, since no allowed store works |
+| Intel Mac without a T2 chip, or Linux, no YubiKey | nothing: the command fails, since no allowed store works |
+| Intel Mac with a T2 chip, no YubiKey | `enclave`, once the plugin is [installed by hand](#installing-the-plugin-by-hand) |
 | Any machine, with `SOPSY_PRIVATE_KEY_STORE_PRIORITY=enclave` | `enclave` (where available) |
 
 The allow list is a soft guardrail: it lives in `.sopsy.yml` like everything else sopsy records. A hand edit breaks the `.sopsy.sha` checksum, so every command refuses to run until `sopsy doctor` accepts the change. Review `.sopsy.yml` changes in pull requests. Break-glass and CI keys are portable by design and exempt from the list.
@@ -80,6 +81,20 @@ The copies are not encrypted, because an Enclave or YubiKey entry is useless wit
 >
 > A backup brings back the *reference* to a key, not the key. A Secure Enclave entry works only on the Mac that made it, and a YubiKey entry only with that YubiKey. On a new Mac, a restored Enclave entry is useless: get a new key with `sopsy join`. When the hardware itself is gone, that is what the break-glass key is for.
 
+### Installing the plugin by hand
+
+Homebrew installs `age-plugin-se` only on Apple Silicon with macOS 26 or newer. Other Macs with a Secure Enclave can run it too, from the macOS zip on its [releases page](https://github.com/remko/age-plugin-se/releases), which holds a build for Apple Silicon and Intel:
+
+| macOS | Release |
+| --- | --- |
+| 26 or newer (Intel with a T2 chip) | [the latest](https://github.com/remko/age-plugin-se/releases/latest) |
+| 13 to 15 | [0.1.4](https://github.com/remko/age-plugin-se/releases/tag/v0.1.4); newer releases need macOS 26 |
+
+Put `age-plugin-se` on your `PATH`; `sopsy doctor` then shows the Enclave as available. Until you do, `--store auto` stops on such a Mac instead of using the keychain:
+
+- It uses a YubiKey that is plugged in, because that is a hardware store too.
+- `--store keychain` uses the keychain on purpose. To make that your default, leave `enclave` out of your own order: `export SOPSY_PRIVATE_KEY_STORE_PRIORITY=yubikey,keychain`.
+
 ### Console session, Touch ID, and one-laptop testing
 
 Secure Enclave keys can only be **used to decrypt** from the user's *active GUI login session*. `sudo`, `su`, and SSH cannot raise the Touch ID prompt, so decryption from those contexts fails with `no identity matched any of the recipients` - often with no prompt at all. Encryption and key generation are unaffected (they never touch the private key).
@@ -108,7 +123,7 @@ sopsy doctor                            # check that the YubiKey is seen
 ```text
 # illustrative output on an Intel Mac
 Key stores
-  ℹ enclave (Secure Enclave, hardware): age-plugin-se has no Intel build (a T2 Enclave works once the plugin is built by hand)
+  ℹ enclave (Secure Enclave, hardware): no Secure Enclave on this Mac (no Apple T2 chip)
   ✔ yubikey (YubiKey, hardware): available
   ✔ keychain (macOS Keychain, software): available
   ℹ auto order (default): enclave, yubikey, keychain

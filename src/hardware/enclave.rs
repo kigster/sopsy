@@ -59,12 +59,34 @@ fn install_hint(platform: &Platform) -> String {
     if homebrew_has_plugin(platform) {
         "install it with `brew install age-plugin-se`".into()
     } else {
-        format!("Homebrew cannot install it here; install it by hand: {INSTALL_BY_HAND_URL}")
+        install_by_hand(platform)
     }
 }
 
-/// Where to get the plugin when Homebrew cannot install it.
-const INSTALL_BY_HAND_URL: &str = "https://github.com/remko/age-plugin-se#installation";
+/// How to install the plugin on a Mac where Homebrew cannot: every release has
+/// a zip that runs on Apple Silicon and Intel, but recent ones need macOS 26.
+fn install_by_hand(platform: &Platform) -> String {
+    let (release, page) = match platform.macos_major {
+        Some(major) if major < CURRENT_RELEASE_MACOS_MINIMUM => (
+            "0.1.4, the last release for this macOS",
+            format!("{RELEASES_URL}/tag/v0.1.4"),
+        ),
+        _ => ("the latest release", format!("{RELEASES_URL}/latest")),
+    };
+    format!(
+        "Homebrew cannot install age-plugin-se here, so install it by hand: download the macOS \
+         zip of {release} ({page}) and put age-plugin-se on your PATH"
+    )
+}
+
+/// The plugin's releases.
+const RELEASES_URL: &str = "https://github.com/remko/age-plugin-se/releases";
+
+/// The oldest macOS the plugin's current releases run on (0.2.0 and newer).
+const CURRENT_RELEASE_MACOS_MINIMUM: u32 = 26;
+
+/// The oldest macOS any release of the plugin runs on (up to 0.1.4).
+const ANY_RELEASE_MACOS_MINIMUM: u32 = 13;
 
 /// The oldest macOS Homebrew's `age-plugin-se` formula installs on.
 const HOMEBREW_MACOS_MINIMUM: u32 = 26;
@@ -86,19 +108,38 @@ pub(crate) fn homebrew_has_plugin(platform: &Platform) -> bool {
 ///
 /// Only a Mac has an Enclave: elsewhere the plugin just encrypts to other
 /// people's Enclave keys. On a Mac a working `age-plugin-se` is taken as proof
-/// of one, however it was installed. Without it, a Mac that Homebrew can
-/// install it on is "hardware present, tool missing" (install, never
-/// downgrade), and any other Mac reports unavailable.
+/// of one, however it was installed. Without it, a Mac with an Enclave is
+/// "hardware present, tool missing" (install, never downgrade): by Homebrew
+/// where it can, by hand elsewhere. A Mac without one reports unavailable.
 pub fn probe() -> Availability {
-    probe_on(
-        &Platform::current(),
+    let platform = Platform::current();
+    let found = probe_on(
+        &platform,
         which::which(plugin_bin()).is_ok(),
         std::env::var_os(PLUGIN_BIN_ENV).is_some(),
-    )
+    );
+    confirm_enclave(found, &platform, crate::platform::mac_has_secure_enclave)
+}
+
+/// `found`, unless it asks to install the plugin on an Intel Mac that
+/// `has_enclave` says has no Secure Enclave. Every Apple Silicon Mac has one.
+fn confirm_enclave(
+    found: Availability,
+    platform: &Platform,
+    has_enclave: impl FnOnce() -> bool,
+) -> Availability {
+    match found {
+        Availability::NeedsManualInstall { .. } if platform.arch != "aarch64" && !has_enclave() => {
+            Availability::Unavailable {
+                reason: "no Secure Enclave on this Mac (no Apple T2 chip)".into(),
+            }
+        }
+        found => found,
+    }
 }
 
 /// [`probe`] for an explicit platform and environment, so every platform's
-/// rules are testable anywhere.
+/// rules are testable anywhere. It takes an Intel Mac to have an Enclave.
 pub(crate) fn probe_on(platform: &Platform, has_plugin: bool, overridden: bool) -> Availability {
     // An explicit override is trusted as-is (tests inject a fake plugin).
     if has_plugin && (platform.os == "macos" || overridden) {
@@ -114,16 +155,17 @@ pub(crate) fn probe_on(platform: &Platform, has_plugin: bool, overridden: bool) 
             install: "brew install age-plugin-se".into(),
         };
     }
-    let reason = if platform.arch == "aarch64" {
-        format!(
-            "Homebrew's age-plugin-se needs macOS 26 (the Enclave works once the plugin is \
-             installed by hand: {INSTALL_BY_HAND_URL})"
-        )
-    } else {
-        "age-plugin-se has no Intel build (a T2 Enclave works once the plugin is built by hand)"
-            .into()
-    };
-    Availability::Unavailable { reason }
+    if platform
+        .macos_major
+        .is_some_and(|major| major < ANY_RELEASE_MACOS_MINIMUM)
+    {
+        return Availability::Unavailable {
+            reason: "age-plugin-se needs macOS 13 or newer".into(),
+        };
+    }
+    Availability::NeedsManualInstall {
+        how: install_by_hand(platform),
+    }
 }
 
 /// Generate a new Secure Enclave-backed identity, returning its public key and
@@ -272,14 +314,50 @@ mod tests {
                 Availability::MissingTool { .. }
             ));
         }
+        for (arch, major, release) in [
+            ("aarch64", Some(25), "releases/tag/v0.1.4"),
+            ("aarch64", Some(13), "releases/tag/v0.1.4"),
+            ("x86_64", Some(15), "releases/tag/v0.1.4"),
+            ("x86_64", Some(26), "releases/latest"),
+            ("x86_64", None, "releases/latest"),
+        ] {
+            assert!(
+                matches!(
+                    probe_on(&platform("macos", arch, major), false, false),
+                    Availability::NeedsManualInstall { how } if how.contains(release)
+                ),
+                "{arch} {major:?}"
+            );
+        }
+        // No release of the plugin runs there.
         assert!(matches!(
-            probe_on(&platform("macos", "aarch64", Some(15)), false, false),
-            Availability::Unavailable { reason } if reason.contains("macOS 26")
+            probe_on(&platform("macos", "aarch64", Some(12)), false, false),
+            Availability::Unavailable { reason } if reason.contains("macOS 13")
         ));
+    }
+
+    #[test]
+    fn an_intel_mac_without_an_enclave_does_not_ask_for_the_plugin() {
+        let intel = platform("macos", "x86_64", Some(15));
+        let needed = probe_on(&intel, false, false);
+        let confirmed = |has_enclave| confirm_enclave(needed.clone(), &intel, || has_enclave);
+        assert_eq!(confirmed(true), needed);
         assert!(matches!(
-            probe_on(&platform("macos", "x86_64", Some(26)), false, false),
-            Availability::Unavailable { reason } if reason.contains("Intel")
+            confirmed(false),
+            Availability::Unavailable { reason } if reason.contains("no Secure Enclave")
         ));
+        // Not asked where the answer is known, or changes nothing.
+        let asked = || panic!("asked for the Mac's hardware");
+        let apple_silicon = platform("macos", "aarch64", Some(15));
+        let needed = probe_on(&apple_silicon, false, false);
+        assert_eq!(
+            confirm_enclave(needed.clone(), &apple_silicon, asked),
+            needed
+        );
+        assert_eq!(
+            confirm_enclave(Availability::Ready, &intel, asked),
+            Availability::Ready
+        );
     }
 
     #[test]
@@ -290,7 +368,7 @@ mod tests {
         for (arch, major) in [("aarch64", 15), ("x86_64", 26)] {
             let hint = install_hint(&platform("macos", arch, Some(major)));
             assert!(!hint.contains("brew install"), "{hint}");
-            assert!(hint.contains(INSTALL_BY_HAND_URL), "{hint}");
+            assert!(hint.contains(RELEASES_URL), "{hint}");
         }
     }
 

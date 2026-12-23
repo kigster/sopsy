@@ -327,6 +327,12 @@ pub enum Availability {
         /// Command that installs the missing tool.
         install: String,
     },
+    /// The hardware is present but its tool is not installed, and Homebrew
+    /// cannot install it on this machine.
+    NeedsManualInstall {
+        /// How to install it, for the user.
+        how: String,
+    },
     /// The store cannot work on this machine.
     Unavailable {
         /// Why, for the user.
@@ -344,7 +350,9 @@ pub enum Availability {
 /// An explicit store must be allowed and ready. `auto` returns every ready
 /// allowed store in priority order, but never skips past a store whose hardware
 /// is present and only its tool is missing: that is an install-or-fail, not a
-/// silent downgrade.
+/// silent downgrade. When the tool can only be installed by hand, a ready
+/// hardware store further down the order will do instead; a software one will
+/// not.
 pub fn candidates(
     requested: Option<Store>,
     allowed: Option<&[Store]>,
@@ -370,6 +378,9 @@ pub fn candidates(
             Availability::MissingTool { install } => Err(Error::ToolNotFound(format!(
                 "the {} store needs a tool that is not installed (run `{install}`)",
                 store.display_name()
+            ))),
+            Availability::NeedsManualInstall { how } => Err(Error::Validation(format!(
+                "key store `{store}` needs a tool that is not installed: {how}"
             ))),
             Availability::Unavailable { reason } => Err(Error::Validation(format!(
                 "key store `{store}` is unavailable: {reason}"
@@ -404,6 +415,7 @@ pub fn candidates(
     let mut ready = Vec::new();
     let mut skipped = Vec::new();
     let mut remedies = Vec::new();
+    let mut by_hand = None;
     for store in order {
         match probe(store) {
             Availability::Ready => ready.push(store),
@@ -420,11 +432,24 @@ pub fn candidates(
                 )));
             }
             Availability::MissingTool { .. } => {}
+            Availability::NeedsManualInstall { how } => {
+                if ready.is_empty() {
+                    skipped.push(format!("{store}: {how}"));
+                    by_hand.get_or_insert((store, how));
+                }
+            }
             Availability::Unavailable { reason } => {
                 skipped.push(format!("{store}: {reason}"));
                 remedies.extend(store.remedy().map(String::from));
             }
         }
+    }
+    if let Some((store, how)) = by_hand
+        && ready
+            .first()
+            .is_none_or(|s| s.kind() == StoreKind::Software)
+    {
+        return Err(manual_install_needed(store, &how, &remedies, &ready));
     }
     if ready.is_empty() {
         remedies.extend(by_name);
@@ -441,6 +466,32 @@ pub fn candidates(
         )));
     }
     Ok(ready)
+}
+
+/// The error when `auto` would pass over `store`, whose tool must be installed
+/// by hand (`how`), for a software store or for nothing. `remedies` would make
+/// other stores work, and the software stores among `ready` already do.
+fn manual_install_needed(store: Store, how: &str, remedies: &[&str], ready: &[Store]) -> Error {
+    let mut message = format!(
+        "the {} of this machine can hold your key, but its tool is not installed: {how}. No key \
+         was made",
+        store.display_name()
+    );
+    for remedy in remedies {
+        message.push_str(&format!(". Or {remedy}"));
+    }
+    let software: Vec<String> = ready
+        .iter()
+        .filter(|s| s.kind() == StoreKind::Software)
+        .map(|s| format!("`--store {s}`"))
+        .collect();
+    if !software.is_empty() {
+        message.push_str(&format!(
+            ". To use a software key on purpose, which is weaker, pass {}",
+            software.join(" or ")
+        ));
+    }
+    Error::Validation(message)
 }
 
 /// A freshly generated (or re-derived) identity.
@@ -773,15 +824,87 @@ mod tests {
     }
 
     #[test]
-    fn auto_moves_on_where_brew_cannot_install_the_enclave_plugin() {
+    fn auto_stops_where_the_enclave_plugin_must_be_installed_by_hand() {
         let mac = |major| Platform {
             os: "macos",
             arch: "aarch64",
             macos_major: Some(major),
         };
-        assert_eq!(auto_on(mac(15), false).unwrap(), [Store::KEYCHAIN]);
+        let err = auto_on(mac(15), false).unwrap_err().to_string();
+        for part in [
+            "Secure Enclave",
+            "v0.1.4",
+            "--store keychain",
+            "No key was made",
+        ] {
+            assert!(err.contains(part), "{part}: {err}");
+        }
         assert_eq!(auto_on(mac(15), true).unwrap()[0], Store::Enclave);
         assert!(auto_on(mac(26), false).is_err());
+    }
+
+    /// The Enclave works once its plugin is installed by hand; `ready` stores
+    /// work now, and the others never do.
+    fn by_hand(ready: &'static [Store]) -> impl Fn(Store) -> Availability {
+        move |store| match store {
+            Store::Enclave => Availability::NeedsManualInstall {
+                how: "fetch it".into(),
+            },
+            store if ready.contains(&store) => Availability::Ready,
+            _ => Availability::Unavailable {
+                reason: "absent".into(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_manual_install_stops_only_a_move_to_a_software_store() {
+        let auto = |allowed: Option<&[Store]>, order: &[Store], ready| {
+            candidates(None, allowed, order, by_hand(ready))
+        };
+        // Another hardware store is no downgrade.
+        let ready = &[Store::YubiKey, Store::Keychain][..];
+        assert_eq!(auto(None, &Store::ALL, ready).unwrap(), ready);
+        // The member ranked the keychain first, or left the Enclave out.
+        let keychain = &[Store::Keychain][..];
+        for order in [
+            &[Store::Keychain, Store::Enclave][..],
+            &[Store::YubiKey, Store::Keychain],
+        ] {
+            assert_eq!(auto(None, order, keychain).unwrap(), keychain);
+        }
+        // The policy leaves the Enclave out.
+        assert_eq!(
+            auto(Some(keychain), &Store::ALL, keychain).unwrap(),
+            keychain
+        );
+        // Asked for by name.
+        let named = candidates(Some(Store::Keychain), None, &[], by_hand(keychain));
+        assert_eq!(named.unwrap(), keychain);
+        let err = candidates(Some(Store::Enclave), None, &[], by_hand(keychain)).unwrap_err();
+        assert!(err.to_string().contains("fetch it"), "{err}");
+    }
+
+    #[test]
+    fn a_stop_for_a_manual_install_suggests_only_what_would_work() {
+        let stop = |allowed: Option<&[Store]>, ready| {
+            candidates(None, allowed, &Store::ALL, by_hand(ready))
+                .unwrap_err()
+                .to_string()
+        };
+        let any = stop(None, &[Store::Keychain]);
+        assert!(any.contains("plug in a YubiKey"), "{any}");
+        assert!(any.contains("--store keychain"), "{any}");
+        // No software store is allowed, or none works.
+        for err in [
+            stop(Some(&[Store::Enclave, Store::YubiKey]), &[Store::Keychain]),
+            stop(None, &[]),
+        ] {
+            assert!(err.contains("fetch it"), "{err}");
+            assert!(!err.contains("--store"), "{err}");
+        }
+        let only_enclave = stop(Some(&[Store::Enclave]), &[]);
+        assert!(!only_enclave.contains("YubiKey"), "{only_enclave}");
     }
 
     #[test]

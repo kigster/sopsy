@@ -470,7 +470,7 @@ fn parse_allow_stores(entries: &[String]) -> Result<Option<Vec<String>>> {
 ///
 /// `MissingTool` still counts as hardware present: the Secure Enclave or YubiKey
 /// is there, its plugin just isn't installed, and `keys::generate` will say so.
-/// Only every hardware store [`Availability::Unavailable`] (Linux CI, no
+/// Only every hardware store unusable as it is (Linux CI, no
 /// YubiKey) is refused — never silently weakened to unrestricted.
 fn hardware_only_default(probe: impl Fn(Store) -> Availability) -> Result<Vec<String>> {
     let mut reasons = Vec::new();
@@ -479,7 +479,10 @@ fn hardware_only_default(probe: impl Fn(Store) -> Availability) -> Result<Vec<St
             continue;
         }
         match probe(store) {
-            Availability::Unavailable { reason } => reasons.push(format!("{store}: {reason}")),
+            Availability::Unavailable { reason }
+            | Availability::NeedsManualInstall { how: reason } => {
+                reasons.push(format!("{store}: {reason}"));
+            }
             Availability::Ready | Availability::MissingTool { .. } => {
                 return Ok(DEFAULT_REQUIRED.iter().map(|s| (*s).to_string()).collect());
             }
@@ -911,7 +914,7 @@ mod tests {
             },
         };
         let msg = hardware_only_default(probe).unwrap_err().to_string();
-        assert!(msg.contains("enclave: Homebrew's age-plugin-se"), "{msg}");
+        assert!(msg.contains("enclave: Homebrew cannot install"), "{msg}");
         assert!(msg.contains("by hand"), "{msg}");
         assert!(msg.contains("yubikey: no YubiKey"), "{msg}");
         assert!(!msg.contains("run on Apple Silicon"), "{msg}");

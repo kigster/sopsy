@@ -324,7 +324,9 @@ fn choose_store(ui: &Ui, key: &StoreArgs, allowed: Option<&[Store]>) -> Result<S
 
 /// When `auto` would pick a YubiKey that is not plugged in: `Some(fallback)`,
 /// the first ready store after it (if any). `None` when the YubiKey would not
-/// be the choice anyway (a store ahead of it is ready, or it is plugged in).
+/// be the choice anyway (a store ahead of it is ready, or it is plugged in), or
+/// when the fallback would be a software store reached by passing over one whose
+/// tool must be installed by hand: [`hardware::candidates`] stops there.
 fn missing_yubikey_fallback(
     order: &[Store],
     probe: impl Fn(Store) -> Availability,
@@ -335,12 +337,18 @@ fn missing_yubikey_fallback(
     {
         return None;
     }
-    Some(
-        order[at + 1..]
-            .iter()
-            .copied()
-            .find(|s| probe(*s) == Availability::Ready),
-    )
+    let fallback = order[at + 1..]
+        .iter()
+        .copied()
+        .find(|s| probe(*s) == Availability::Ready);
+    let waits_for_a_manual_install = order
+        .iter()
+        .take_while(|s| Some(**s) != fallback)
+        .any(|s| matches!(probe(*s), Availability::NeedsManualInstall { .. }));
+    if fallback.is_some_and(|s| s.kind() == StoreKind::Software) && waits_for_a_manual_install {
+        return None;
+    }
+    Some(fallback)
 }
 
 /// The preferred YubiKey is missing: wait for it, or let the user press a key
@@ -648,7 +656,8 @@ fn unused_reasons(
         .filter_map(|s| match probe(s) {
             Availability::Ready => None,
             Availability::Unavailable { reason }
-            | Availability::MissingTool { install: reason } => {
+            | Availability::MissingTool { install: reason }
+            | Availability::NeedsManualInstall { how: reason } => {
                 Some(format!("{s} not used: {reason}"))
             }
         })
@@ -821,6 +830,34 @@ mod tests {
         };
         let order = [Store::YubiKey, Store::Enclave];
         assert_eq!(missing_yubikey_fallback(&order, only), Some(None));
+        // The Enclave only needs its plugin installed by hand: a keypress must
+        // not lead past it to the keychain, wherever it stands in the order.
+        let by_hand = |s: Store| match s {
+            Store::Enclave => Availability::NeedsManualInstall {
+                how: "fetch it".into(),
+            },
+            _ => probe(s),
+        };
+        for order in [
+            [Store::Enclave, Store::YubiKey, Store::Keychain],
+            [Store::YubiKey, Store::Enclave, Store::Keychain],
+        ] {
+            assert_eq!(missing_yubikey_fallback(&order, by_hand), None);
+            assert!(hardware::candidates(None, None, &order, by_hand).is_err());
+        }
+        // Without a software store to fall back to, wait for the YubiKey.
+        let order = [Store::Enclave, Store::YubiKey];
+        assert_eq!(missing_yubikey_fallback(&order, by_hand), Some(None));
+        // The Enclave was left out, or ranked below the keychain.
+        for order in [
+            &[Store::YubiKey, Store::Keychain][..],
+            &[Store::YubiKey, Store::Keychain, Store::Enclave],
+        ] {
+            assert_eq!(
+                missing_yubikey_fallback(order, by_hand),
+                Some(Some(Store::Keychain))
+            );
+        }
         // Plugged in: no question.
         assert_eq!(
             missing_yubikey_fallback(&order, |_| Availability::Ready),
