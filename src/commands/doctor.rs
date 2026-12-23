@@ -537,7 +537,16 @@ fn checksum_check(ui: &Ui, config_path: &Path, config: &Config, raw: &str) {
         ui.failure(err.to_string());
         return;
     }
-    let stored = crate::regular_file::read_text(&sha_path).ok();
+    let stored = match crate::regular_file::read_text(&sha_path) {
+        Ok(stored) => Some(stored),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => {
+            ui.failure(format!(
+                "cannot read {CHECKSUM_FILE_NAME}, so it was left alone: {err}"
+            ));
+            return;
+        }
+    };
     if stored.as_deref().map(str::trim) == Some(expected.as_str()) {
         ui.success(format!("{CHECKSUM_FILE_NAME} integrity checksum verified"));
         return;
