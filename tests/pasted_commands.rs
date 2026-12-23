@@ -259,20 +259,68 @@ fn approve_prints_a_commit_that_names_the_newcomer_exactly() {
     }
 }
 
-/// A pull request chooses its branch name as well.
+/// A pull request chooses its branch name as well, and `git push` reads a `+`
+/// in front of one as force. So the branch is not named.
 #[test]
 fn the_git_commands_after_staging_run_nothing_else() {
-    let branch = "grace-$(touch${IFS}ran)-`touch${IFS}ran`-it's";
-    for name in NAMES {
-        let repository = repository(branch, name, GRACE, "    state: pending\n");
-        let approve = ["--git", "approve", "--no-updatekeys", "--", name];
-        let text = sopsy(repository.path(), &approve);
-        let commit = format!("git commit {}", between(&text, "git commit ", "\n"));
-        assert_eq!(
-            paste(&commit, "git"),
-            ["commit", "-m", &format!("Approve sopsy access for {name}")]
+    for (branch, names) in [
+        ("grace-$(touch${IFS}ran)-`touch${IFS}ran`-it's", &NAMES[..]),
+        ("+main", &NAMES[..1]),
+        ("heads/main", &NAMES[..1]),
+    ] {
+        for name in names {
+            let repository = repository(branch, name, GRACE, "    state: pending\n");
+            let approve = ["--git", "approve", "--no-updatekeys", "--", name];
+            let text = sopsy(repository.path(), &approve);
+            let commit = format!("git commit {}", between(&text, "git commit ", "\n"));
+            assert_eq!(
+                paste(&commit, "git"),
+                ["commit", "-m", &format!("Approve sopsy access for {name}")]
+            );
+            let push = format!("git push {}", between(&text, "git push ", "\n"));
+            assert_eq!(paste(&push, "git"), ["push", "-u", "origin", "HEAD"]);
+        }
+    }
+}
+
+/// git reads `*`, `?`, `[…]`, `\` and a leading `:` in a path as a pattern.
+/// This test runs the real git, in the test's own repository.
+#[test]
+fn check_prints_a_command_that_untracks_one_file_only() {
+    let backup = |name: &str| format!("{name}.2026-11-03.235007.bak");
+    for name in [
+        "a", "a b", "*", "?", "[ab]", "a\\b", ":a", ":!a", ":(top)a", "-rf",
+    ] {
+        let repository = repository("main", "", "", "");
+        let git = |arguments: &[&str]| {
+            let output = Command::new("git")
+                .args(arguments)
+                .current_dir(repository.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{arguments:?}: {output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let mut files = vec![backup(name), backup("b"), backup("other")];
+        for file in &files {
+            std::fs::write(repository.path().join(file), "A=1\n").unwrap();
+        }
+        git(&["add", "-A", "-f"]);
+        let text = sopsy(repository.path(), &["check"]);
+        let start = format!(
+            "tracked file `{}` is a plaintext backup; untrack it with `",
+            files[0]
         );
-        let push = format!("git push {}", between(&text, "git push ", "\n"));
-        assert_eq!(paste(&push, "git"), ["push", "-u", "origin", branch]);
+        let command = between(&text, &start, "` (its");
+        let output = Command::new("/bin/sh")
+            .args(["-c", command])
+            .current_dir(repository.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{command}: {output:?}");
+        let tracked = git(&["ls-files", "-z", "--", "*.bak"]);
+        let tracked: Vec<&str> = tracked.split_terminator('\0').collect();
+        files.remove(0);
+        assert_eq!(tracked, files, "{command}");
     }
 }

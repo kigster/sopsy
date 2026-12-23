@@ -357,7 +357,7 @@ fn check_tracked_backups(ui: &Ui, tracked: &[PathBuf], failures: &mut Vec<String
     }
     for backup in backups {
         let shown = printable(backup.to_string_lossy());
-        let command = match backup.to_str().and_then(option_value) {
+        let command = match git::pathspec(backup).as_deref().and_then(option_value) {
             Some(path) => format!("git rm --cached -- {path}"),
             None => "git rm --cached".into(),
         };

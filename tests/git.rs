@@ -259,31 +259,6 @@ fn stage_is_a_noop_when_empty_or_all_missing() {
 }
 
 #[test]
-fn current_branch_reports_the_checked_out_branch() {
-    let dir = init_repo();
-    // `init_repo` forces `-b main`; it resolves even before the first commit
-    // (unborn branch), which is the post-`sopsy init` state.
-    assert_eq!(git::current_branch(dir.path()).as_deref(), Some("main"));
-
-    run_git(dir.path(), &["checkout", "-q", "-b", "feature/x"]);
-    assert_eq!(
-        git::current_branch(dir.path()).as_deref(),
-        Some("feature/x")
-    );
-}
-
-#[test]
-fn current_branch_is_none_when_detached() {
-    let dir = init_repo();
-    std::fs::write(dir.path().join("f"), "x").unwrap();
-    run_git(dir.path(), &["add", "f"]);
-    run_git(dir.path(), &["commit", "-q", "-m", "one"]);
-    // Detach HEAD onto the commit; there is no current branch.
-    run_git(dir.path(), &["checkout", "-q", "--detach", "HEAD"]);
-    assert!(git::current_branch(dir.path()).is_none());
-}
-
-#[test]
 fn stage_errors_when_git_add_fails() {
     // An existing file in a directory that is NOT a git repo: the file passes
     // the existence filter, so `git add` actually runs — and exits non-zero,
@@ -330,14 +305,12 @@ fn stage_and_advise_succeeds_when_nothing_exists_to_stage() {
 
 #[test]
 fn stage_and_advise_handles_detached_head() {
-    // On a detached HEAD there is no current branch, so the advice falls back
-    // to `git push -u origin HEAD`; staging itself must still succeed.
+    // On a detached HEAD there is no current branch; staging must still succeed.
     let dir = init_repo();
     std::fs::write(dir.path().join("f"), "x").unwrap();
     run_git(dir.path(), &["add", "f"]);
     run_git(dir.path(), &["commit", "-q", "-m", "one"]);
     run_git(dir.path(), &["checkout", "-q", "--detach", "HEAD"]);
-    assert!(git::current_branch(dir.path()).is_none());
 
     std::fs::write(dir.path().join(".sops.yaml"), "y").unwrap();
     let ui = sopsy::ui::Ui::new(false, false, false);

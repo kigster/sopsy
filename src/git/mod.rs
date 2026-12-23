@@ -277,30 +277,11 @@ pub fn changed_since(repo: &Path, base: &str) -> Result<Vec<PathBuf>> {
     Ok(nul_separated_paths(&output.stdout))
 }
 
-/// The current branch name, or `None` on a detached HEAD.
-///
-/// Uses `symbolic-ref` rather than `rev-parse --abbrev-ref` so it still returns
-/// the branch name on an *unborn* branch (a fresh repo with no commits yet,
-/// exactly the state right after `sopsy init`).
-pub fn current_branch(repo: &Path) -> Option<String> {
-    let output = git(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if branch.is_empty() {
-        None
-    } else {
-        Some(branch)
-    }
-}
-
 /// Stage `files` and print copy-pasteable commit + pull-request instructions.
 ///
 /// The entry point for the global `--git` flag: a command that just changed
 /// files passes the concrete set it touched plus a commit subject. Only files
-/// that exist are staged (see [`stage`]), and the printed `git push`/`gh pr`
-/// lines are tailored to the current branch.
+/// that exist are staged (see [`stage`]).
 pub fn stage_and_advise(
     ui: &Ui,
     repo: &Path,
@@ -315,23 +296,35 @@ pub fn stage_and_advise(
     }
     for path in &staged {
         let path = path.strip_prefix(repo).unwrap_or(path);
-        ui.success(match shell_words::path_argument(path) {
-            Some(argument) => format!("git add {argument}"),
-            None => format!("staged {}", printable(path.display())),
-        });
+        ui.success(
+            match pathspec(path).as_deref().and_then(shell_words::argument) {
+                Some(argument) => format!("git add {argument}"),
+                None => format!("staged {}", printable(path.display())),
+            },
+        );
     }
 
     ui.header("Next: commit and open a pull request");
     ui.command(commit_command(commit_subject));
     explain_missing_subject(ui, commit_subject);
-    // A pull request chooses its branch name, which may hold `$(…)`.
-    let branch = current_branch(repo).and_then(|branch| shell_words::argument(&branch));
-    ui.command(format!(
-        "git push -u origin {}",
-        branch.as_deref().unwrap_or("HEAD")
-    ));
+    // Never the branch's name: a pull request chooses it, and git reads the `+`
+    // of a branch `+main` as a forced push of `main`.
+    ui.command("git push -u origin HEAD");
     ui.command("gh pr create --fill   # or open a pull request on your Git host");
     Ok(())
+}
+
+/// `path` as git reads it for this one file, in a command to print. git takes
+/// `*`, `?`, `[…]`, `\` and a leading `:` for a pattern. `None` when `path` is
+/// not UTF-8. It is not quoted for a shell.
+pub(crate) fn pathspec(path: &Path) -> Option<String> {
+    let path = path.to_str()?;
+    let is_pattern = path.starts_with(':') || path.contains(['*', '?', '[', '\\']);
+    Some(if is_pattern {
+        format!(":(literal){path}")
+    } else {
+        path.to_string()
+    })
 }
 
 /// The command that commits with `subject`, to paste. A subject that cannot be
@@ -388,9 +381,22 @@ pub fn ensure_gitignored(repo: &Path, pattern: &str) -> Result<bool> {
 mod tests {
     use super::*;
 
-    // The public `stage` / `current_branch` / `stage_and_advise` are exercised
+    // The public `stage` / `stage_and_advise` are exercised
     // against a real repo in `tests/git.rs`; here we cover only the private
     // formatting helpers, which integration tests cannot reach.
+
+    #[test]
+    fn only_a_path_git_would_read_as_a_pattern_is_marked() {
+        for path in ["config/app.yaml.encrypted", "a b", "-rf", "a:b", "$(x)"] {
+            assert_eq!(pathspec(Path::new(path)).unwrap(), path);
+        }
+        for path in ["*", "a?", "[ab]", r"a\b", ":a", ":!a"] {
+            assert_eq!(
+                pathspec(Path::new(path)).unwrap(),
+                format!(":(literal){path}")
+            );
+        }
+    }
 
     /// Issue #100: `.gitignore` is committed, so editing it keeps its mode.
     #[cfg(unix)]
