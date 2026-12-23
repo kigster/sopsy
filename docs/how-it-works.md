@@ -80,17 +80,22 @@ Here is the full sequence diagram with not one but two people using the same bra
 ```mermaid
 flowchart TD
     main["main.rs<br/>exit-code mapping"] --> cli["cli.rs<br/>clap commands + flags"]
-    cli --> commands["commands/<br/>init · doctor · edit · join · approve<br/>recipient · encrypt/decrypt · check · deps · completion"]
+    cli --> commands["commands/<br/>init · doctor · edit · join · approve · recipient<br/>encrypt/decrypt · run · dotenv · set/unset · rotate-data-key<br/>keys · check · deps · completion"]
     commands --> ui["ui.rs + help.rs<br/>output, prompts, colored help"]
     commands --> config["config.rs<br/>.sopsy.yml + .sopsy.sha"]
     commands --> sops["sops/"] --> sopsbin([sops])
     commands --> hardware["hardware/<br/>enclave.rs · yubikey.rs · vaults/"]
     hardware --> sebin([age-plugin-se])
-    hardware -.-> ykbin([age-plugin-yubikey])
+    hardware --> ykbin([age-plugin-yubikey])
+    hardware --> vaultbin([security · secret-tool · op])
+    main --> preflight["preflight.rs<br/>tool check before a command"] --> tools
+    commands --> tools["tools/<br/>versions, installs, upgrades"] --> pmbin([brew · cargo])
     commands --> age["age.rs"] --> agebin([age-keygen])
     commands --> keystore["keystore.rs<br/>keys.txt + SOPS_AGE_KEY_FILE"]
     commands --> git["git/"] --> gitbin([git])
     sops --> keystore
+    keystore & tools & hardware --> userfiles["user_files/<br/>keys-backups/ · deps-manifest.csv<br/>vaults.txt · projects.csv"]
+    main --> projects["projects/"] --> userfiles
 ```
 
 | Module        | Responsibility                                                                                                   |
@@ -102,6 +107,9 @@ flowchart TD
 | `commands/`   | One module per subcommand (`init`, `join`, `approve`, `recipient`, `secrets`, `check`, `deps`, …).               |
 | `sops/`       | Wraps `sops` (`encrypt`, `decrypt`, `edit`, `updatekeys`).                                                       |
 | `hardware/`   | Private-key stores: `enclave.rs` wraps `age-plugin-se`, `yubikey.rs` wraps `age-plugin-yubikey` (and `ykman`), `vaults/` holds one adapter per software vault: `keychain.rs` wraps `security` / `secret-tool`, `one_password/` wraps `op`. |
+| `tools/`      | Knows which version of each external tool a kind of key needs, and installs and upgrades them through `brew.rs` and `cargo.rs`. |
+| `preflight.rs` | Checks sops, and the tools the repository's keys need, before a command runs. |
+| `key_command.rs` | The hidden command through which `sops` gets a key from a vault, so sopsy does not hold it. |
 | `keystore.rs` | The per-user `keys.txt` that holds identity handles, the `SOPS_AGE_KEY_FILE` it points `sops` at, and the [backups](key-stores.md#backups-of-your-keys-file) of it. |
 | `age.rs`      | Wraps `age-keygen` for portable keys (break-glass and CI).                                                       |
 | `access/`     | Who could still open a project without this machine, read from the encrypted files without decrypting them.      |
@@ -139,7 +147,7 @@ sequenceDiagram
     participant SE as Secure Enclave
     You->>Sopsy: sopsy decrypt .env.encrypted
     Sopsy->>Sops: sops --decrypt (SOPS_AGE_KEY_FILE = keys.txt)
-    Sops->>Plugin: unwrap the file's data key for age1se1…
+    Sops->>Plugin: unwrap the file's data key for your age1… key
     Plugin->>SE: decrypt request
     SE->>You: Touch ID prompt
     You-->>SE: fingerprint
@@ -191,7 +199,7 @@ The `.gitignore` rules `sopsy init` ensures are present:
 *.bak
 ```
 
-`*.private` and `*.public` cover a break-glass or CI key left behind by an interrupted ceremony; `*.bak` covers the plaintext backups that `decrypt -w -O`, and `encrypt -O` over plaintext, make.
+`*.private` and `*.public` cover a break-glass key left behind by an interrupted ceremony; `*.bak` covers the plaintext backups that `decrypt -w -O`, and `encrypt -O` over plaintext, make.
 
 A minimal generated `.sops.yaml` looks like:
 
@@ -199,9 +207,9 @@ A minimal generated `.sops.yaml` looks like:
 # Managed by sopsy. Maps encrypted files to their age recipients.
 creation_rules:
   - path_regex: '\.env\.encrypted$'
-    age: 'age1se1qg8vw…'
+    age: 'age1tagpq1qg8v…'
   - path_regex: '\.encrypted$'
-    age: 'age1se1qg8vw…'
+    age: 'age1tagpq1qg8v…'
 ```
 
 ## The list of your projects

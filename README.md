@@ -67,40 +67,48 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 > [!WARNING]
 >
 > <details>
-> <summary><h4>Breaking changes between 2.0.0 → 2.3.0</h4></summary>
+> <summary><h4>Breaking changes between 2.0.0 → 2.4.0</h4></summary>
 >
-> **Breaking changes between 2.3.0 → the next release**
+> **Breaking changes between 2.3.0 → 2.4.0**
 >
-> - **New hardware keys are `age1tagpq1…` keys, and encrypting to one needs `age-plugin-tagpq`,** which comes with age (1.4.0 from Homebrew, 1.3.2 or newer from its release archive). This holds for a Secure Enclave key on macOS 26 and a YubiKey key with `age-plugin-yubikey` 0.6.0. Existing `age1se1…` and `age1yubikey1…` keys keep working unchanged.
->   - **A teammate or CI image without the helper** can still decrypt, `edit` and `set`. `encrypt`, `approve`, `recipient add` / `remove` and `rotate-data-key` fail there: this version names the missing helper, and sopsy 2.3.0 shows sops's own error.
->   - **sopsy 2.3.0 also refuses to `approve` or `recipient add` such a key.** Upgrade the approver first, or make the key with `--no-pq`: that gives an `age1se1…` Secure Enclave key, which 2.3.0 accepts. A YubiKey has no such choice with plugin 0.6.0.
->   - **The owner of an `age1tag1…` or `age1tagpq1…` key needs `age-plugin-se` 0.3.0 or `age-plugin-yubikey` 0.6.0,** or files that others re-key with age 1.4.0 stop decrypting for them. See [which plugin version decrypts a tag key](docs/key-stores.md#which-plugin-version-decrypts-a-tag-key).
-> - **A repository that uses the new `1password` store needs sopsy 2.4.0 or newer for every member.** Once `.sopsy.yml` records a `1password` key or lists `1password` in `key_policy.allowed`, an older sopsy cannot use the file. Repositories that do not use it are not affected.
-> - **`key_policy.allowed: software` now also allows `1password`.** To keep members to the OS keychain, list `keychain` instead.
-> - **An `age1tag1…` or `age1tagpq1…` key made elsewhere needs a declared store** where `key_policy.allowed` lists only one of `enclave` and `yubikey`, or neither: pass `--store enclave` or `--store yubikey` to `join -p`, `recipient add -p` or `init -p`. The Secure Enclave and a YubiKey both make such keys. 2.3.0 took every `age1tag1…` key for a YubiKey one. Where both are allowed, as `init` records by default, the key is accepted and recorded without a store. `approve` refuses a request without a store; the member joins again with `--store`, or sets `store:` on the entry. Members recorded with a store are not affected.
-> - **The plaintext `file` key store is removed.** sopsy no longer writes a member's private key to disk: `--store file`, `file` in `--allow-stores` and `file` in `SOPSY_PRIVATE_KEY_STORE_PRIORITY` are errors that name the other stores, and the `software` group means `keychain` and the new `1password`.
->   - **A key already in your `keys.txt` still decrypts.** `sopsy doctor` points it out. Move off it with `sopsy recipient rotate`, then remove the old line yourself: see [Moving off the `file` store](docs/key-stores.md#moving-off-the-file-store).
->   - **A `.sopsy.yml` that names `file` still loads, with a warning.** In a list with other stores, `file` is ignored and the others keep their meaning. A list of only `file` admits no new member key until you replace it with other stores in `key_policy.allowed`. Do not leave the list empty: that allows every store. A pending request with a `file` key cannot be approved: the member joins again.
->   - **A machine with no Secure Enclave, YubiKey or keyring** (headless Linux) has no store for a member key but 1Password with a service account, and sopsy says so before making one.
-> - **`-y`/`--yes` and `SOPSY_ASSUME_YES` now also upgrade `age`, `age-plugin-yubikey` and `age-plugin-se`,** not only `sops`: with Homebrew, or with Cargo for an `age-plugin-yubikey` that Cargo installed. This happens only when the tool is too old for the key at hand, or in `sopsy deps`. `cargo install` compiles from source and can take minutes. Any value of the variable counts, `SOPSY_ASSUME_YES=0` included. Without them, a run with no terminal still only warns. See [Outdated tools](docs/key-stores.md#outdated-tools).
-> - **`--store auto` stops on a Mac whose Secure Enclave needs `age-plugin-se` installed by hand,** instead of using the keychain with a warning: Apple Silicon on macOS 13 to 15, and Intel Macs with a T2 chip. The error says which release to install. **This includes CI runners and virtual machines** with such a macOS: `sopsy init -y --allow-stores any` now also needs `--store keychain` there (or the plugin, or a YubiKey). See [Installing the plugin by hand](docs/key-stores.md#installing-the-plugin-by-hand).
-> - **A Mac that lacks only `age-plugin-se` is no longer offered the keychain first.** Where Homebrew has the plugin (Apple Silicon, macOS 26 or newer), `init`, `join`, `recipient keygen` and `recipient rotate` at a terminal now offer to install it. After a no, ENTER stops, and the keychain is a choice you pick by name.
-> - **`sopsy deps --dry-run` fails where the real run would,** for example when a tool is missing and there is no Homebrew to install it with. It used to exit 0.
-> - **Ctrl-C or Esc at an upgrade prompt now ends the command** with a non-zero exit. Until 2.3.0 it counted as a no. Answer no to carry on with the older tool.
-> - **`sopsy deps` and `init` may install `age-plugin-yubikey` with Cargo,** when Cargo's `bin` comes before Homebrew's on `PATH`, so the new copy is the one that runs. It compiles from source and can take minutes.
-> - **`.sopsy.yml` must be a file sopsy can keep whole.** A setting given twice in one section, or a whole number beyond 64 bits, is now an error even where sopsy does not know the setting. Before, sopsy dropped such settings when it saved the file. `recipient list`, `join` and `check` stop until the file is corrected; `decrypt` and `run` still work.
-> - **`sopsy recipient keygen` stops when `.sopsy.yml` is there but cannot be loaded,** or when git cannot read the repository. It used to go on as if every key store were allowed.
-> - **A `SOPSY_KEYS_FILE` that supplies no key is an error** for every command that decrypts or re-keys: when the file is missing, cannot be read, or holds no valid key. sopsy used to go on, and `sops` then used the key in its own default `keys.txt`, if there was one. Correct the path, or unset the variable; an empty one now counts as unset. sopsy still goes on:
+> **Keys and stores**
+>
+> - **New hardware keys are post-quantum (`age1tagpq1…`), and whoever encrypts to one needs `age-plugin-tagpq`.** It comes with age: 1.4.0 from Homebrew, or 1.3.2 and newer from age's release archive. This holds for a Secure Enclave key on macOS 26 and for a YubiKey key with `age-plugin-yubikey` 0.6.0. Existing `age1se1…` and `age1yubikey1…` keys stay as they are.
+>   - **Before the first such key joins,** have every member, and every CI job that encrypts or re-keys, upgrade sopsy and run `sopsy deps`. Without the helper they can still decrypt, `edit` and `set`, but not `encrypt`, `approve`, change recipients or run `rotate-data-key`.
+>   - **sopsy 2.3.0 cannot `approve` or `recipient add` such a key.** Upgrade the approver, or make the key with `--no-pq`. For a YubiKey that key still needs `age-plugin-tag`, which comes with age too.
+>   - **The owner of an `age1tag1…` or `age1tagpq1…` key needs `age-plugin-se` 0.3.0 or `age-plugin-yubikey` 0.6.0.** With an older plugin, files that a teammate re-keys with age 1.4.0 stop opening until the plugin is upgraded. See [which plugin version decrypts a tag key](docs/key-stores.md#which-plugin-version-decrypts-a-tag-key).
+> - **The plaintext `file` key store is removed.** `file` is an error in `--store`, `--allow-stores` and `SOPSY_PRIVATE_KEY_STORE_PRIORITY`. A key already in your `keys.txt` still decrypts.
+>   - **If you have such a key,** `sopsy doctor` says so. Run `sopsy recipient rotate`, then remove the old line: see [Moving off the `file` store](docs/key-stores.md#moving-off-the-file-store).
+>   - **If `.sopsy.yml` names `file`,** it still loads, with a warning. Where `key_policy.allowed` lists only `file`, nobody can join until you replace it with other stores. Do not leave the list empty: that allows every store. A pending request with a `file` key cannot be approved: run `sopsy recipient remove NAME`, and that person joins again.
+>   - **On a headless Linux machine** no store is left for a member's key but [1Password with a service account](docs/key-stores.md#1password-on-a-headless-machine). A pipeline uses `sopsy recipient ci`.
+> - **`sopsy recipient ci` no longer writes `ci.private` and `ci.public`.** `-o`/`--output` and `--overwrite` are gone. In a script, pass the command that stores the key: `sopsy recipient ci --pipe-to 'gh secret set SOPS_AGE_KEY'`. Without a terminal `--pipe-to` is required, and `SOPSY_ASSUME_YES` does not replace it.
+> - **The break-glass ceremony waits for the word `stored`,** not for ENTER, in `sopsy recipient break-glass` and in `sopsy init`. Standard input must be a terminal: a script that piped a newline in must set `SOPSY_ASSUME_YES`, which works as before. `sopsy init` with other input at a terminal needs `--no-emergency-keys`. If the private file changed or was moved meanwhile, sopsy registers nothing.
+> - **A `SOPSY_KEYS_FILE` that supplies no key is an error** for every command that decrypts or re-keys: when the file is missing, cannot be read, or holds no valid key. sopsy used to go on, and `sops` then used the key in its own default `keys.txt`, if there was one. Correct the path, or unset the variable; an empty one now counts as unset. See [A keys file of your own](docs/key-stores.md#a-keys-file-of-your-own). sopsy still goes on:
 >   - when a keychain or 1Password key is listed beside the named file;
 >   - when `SOPS_AGE_KEY`, `SOPS_AGE_SSH_PRIVATE_KEY_FILE`, `SOPS_AGE_SSH_PRIVATE_KEY_CMD` or a `SOPS_AGE_KEY_CMD` of your own is set (`SOPS_AGE_KEY_FILE` does not count: `SOPSY_KEYS_FILE` wins over it);
 >   - when every encrypted file concerned also lists a PGP key, a cloud KMS or HashiCorp Vault key, or an SSH key (`ssh-…`);
 >   - when the named path is a pipe, such as `<(…)`.
-> - **A `.sopsy.sha` that cannot be read is an error.** It used to count as missing, so the edit it would have shown went unnoticed.
-> - **`sopsy init` stops at a `.sopsy.yml` it cannot read,** or one that fails its checksum, instead of replacing it without a word. Correct the file, or run `sopsy doctor` to accept an edit made by hand.
-> - **`sopsy init` in a repository that has members makes no key and admits nobody.** It used to replace the member list with a new admin, whose key could not open the existing files. Use `sopsy join` or `sopsy recipient rotate`. Existing members and settings now stay; a flag changes only its own setting.
-> - **`sopsy init --overwrite` lists what will be lost and asks.** Without a terminal it now needs `-y`.
-> - **`sopsy recipient ci` no longer writes `ci.private` and `ci.public`,** and its `-o`/`--output` and `--overwrite` flags are gone. A script that read the file must pass the command that stores the key: `sopsy recipient ci --pipe-to 'gh secret set SOPS_AGE_KEY'`. Without a terminal that flag is now required, and `SOPSY_ASSUME_YES` does not replace it. The command gets only the `AGE-SECRET-KEY-…` line, without the comments the file had. `recipient break-glass` still writes its files.
-> - **The break-glass ceremony waits for the word `stored`,** not for ENTER, in `sopsy recipient break-glass` and in `sopsy init`. Standard input must be a terminal: a script that piped a newline in must set `SOPSY_ASSUME_YES`, which works as before. `sopsy init` with other input at a terminal needs `--no-emergency-keys`. If the private file changed or was moved meanwhile, sopsy registers nothing.
+> - **`--store auto` stops on a Mac whose Secure Enclave needs `age-plugin-se` installed by hand,** instead of using the keychain: Apple Silicon on macOS 13 to 15, Intel Macs with a T2 chip, and virtual Macs such as CI runners. [Install the plugin](docs/key-stores.md#installing-the-plugin-by-hand), or pass `--store keychain`, also next to `sopsy init -y --allow-stores any`.
+> - **`key_policy.allowed: software` now also allows the new `1password` store.** To keep members to the OS keychain, list `keychain` instead.
+> - **A repository that uses `1password` needs sopsy 2.4.0 for every member,** once `.sopsy.yml` records such a key or lists the store. Upgrade everyone first.
+> - **An `age1tag1…` or `age1tagpq1…` key made elsewhere may need `--store enclave` or `--store yubikey`** on `join -p`, `recipient add -p` and `init -p`, since both make such keys. It does unless the repository allows both stores. `approve` refuses a request that does not say: run `sopsy recipient remove NAME`, and that person joins again with `--store`. Members who are already recorded with a store are not affected.
+>
+> **`init` and the configuration files**
+>
+> - **`sopsy init` in a repository that has members makes no key and lets nobody in.** It used to replace the member list with a new admin. Use `sopsy join`, or `sopsy recipient rotate` for a new key. Members and settings stay, and a flag changes only its own setting.
+> - **`sopsy init --overwrite` lists what will be lost and asks.** In a script, add `-y`.
+> - **A damaged `.sopsy.yml` or `.sopsy.sha` stops more commands.** Correct the file, or run `sopsy doctor` to accept an edit made by hand. `decrypt` and `run` still work.
+>   - `init` and `recipient keygen` stop when `.sopsy.yml` does not load. `init` used to replace it, and `keygen` ignored its key policy.
+>   - A setting given twice in one section, or a whole number beyond 64 bits, is an error even where sopsy does not know the setting.
+>   - A `.sopsy.sha` that cannot be read is an error. It used to count as missing.
+>
+> **Tools and scripts**
+>
+> - **`-y`/`--yes` and `SOPSY_ASSUME_YES` now also upgrade `age`, `age-plugin-yubikey` and `age-plugin-se`,** not only `sops`, when they are too old for the key at hand. Homebrew does it, or Cargo for an `age-plugin-yubikey` it installed, which compiles for minutes. To keep your versions, leave both out: `SOPSY_ASSUME_YES=0` counts as a yes too. See [Outdated tools](docs/key-stores.md#outdated-tools).
+> - **`sopsy deps` and `init` install a missing `age-plugin-yubikey` with Cargo** when Cargo's `bin` comes before Homebrew's on `PATH`. To avoid compiling it, run `brew install age-plugin-yubikey` first.
+> - **`sopsy deps --check` can fail where it passed:** on Linux without `age-plugin-se`, and wherever a tool is missing or too old for a key the repository lists. Run `sopsy deps` first.
+> - **`sopsy deps --dry-run` exits non-zero where the real run would fail,** for example without Homebrew.
+> - **Ctrl-C or Esc at an upgrade prompt ends the command.** It used to count as a no. Answer no to go on with the older tool.
 >
 > **Breaking changes between 2.2.0 → 2.3.0**
 >
@@ -158,7 +166,7 @@ Each member's private key lives in one of four **key stores**, strongest first. 
 
 | Store      | Where the key lives                                  | Unlocked by                     | Details                                                                |
 | ---------- | ---------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------- |
-| `enclave`  | The Secure Enclave of an Apple Silicon Mac           | Touch ID (or none, if chosen)   | [Secure Enclave](docs/key-stores.md#the-secure-enclave-security-model) |
+| `enclave`  | The Secure Enclave of a Mac: Apple Silicon, or Intel with a T2 chip | Touch ID (or none, if chosen)   | [Secure Enclave](docs/key-stores.md#the-secure-enclave-security-model) |
 | `yubikey`  | A PIV slot on a YubiKey (works on Intel Macs, Linux) | PIN once per session, a touch   | [YubiKey keys](docs/key-stores.md#yubikey-keys)                        |
 | `keychain` | The macOS Keychain or the Linux Secret Service       | Your login session              | [Keychain keys](docs/key-stores.md#keychain-keys)                      |
 | `1password` | Your own 1Password vault. Only `--store 1password` picks it, never `auto`. Not yet tried on a real account | The 1Password app (Touch ID)  | [1Password keys](docs/key-stores.md#1password-keys)                    |
@@ -217,7 +225,7 @@ brew install sops age age-plugin-se age-plugin-yubikey ykman   # age-plugin-se: 
 
 > [!TIP]
 >
-> If you installed sopsy via `brew install kigster/tap/sopsy`, these are pulled in automatically - you can skip this section.
+> If you installed sopsy via `brew install kigster/tap/sopsy`, these are pulled in automatically - you can skip this section. On Linux, run `sopsy deps` once: it adds `age-plugin-se`, which encrypts to a teammate's `age1se1…` key, if it is missing.
 
 | Tool                 | Purpose                                                          |
 | -------------------- | ---------------------------------------------------------------- |
@@ -232,7 +240,7 @@ brew install sops age age-plugin-se age-plugin-yubikey ykman   # age-plugin-se: 
 >
 > Your private key lives in a **key store**: the Secure Enclave, a YubiKey, the OS keychain or 1Password. `--store auto` (the default) picks the first store your repository allows and your machine supports; `sopsy doctor` shows which one that is. Details: [How sopsy picks a key store](docs/key-stores.md#how-sopsy-picks-a-key-store).
 
-New software and portable keys are post-quantum, and every member needs **sops 3.12.0 or newer** to encrypt, edit or re-key a file that lists one. sopsy checks the installed sops before every command except `doctor`, `deps` and `completion`, and offers to upgrade it when Homebrew installed it. Details: [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
+New software and portable keys are post-quantum, and every member needs **sops 3.12.0 or newer** to encrypt, edit or re-key a file that lists one. sopsy checks the installed sops before every command except `doctor`, `deps`, `keys` and `completion`, and offers to upgrade it when Homebrew installed it. Details: [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
 
 > [!TIP]
 >
@@ -246,7 +254,7 @@ New software and portable keys are post-quantum, and every member needs **sops 3
 brew install kigster/tap/sopsy
 ```
 
-This is the simplest path: it installs a **prebuilt binary** (no Rust toolchain required) **and** pulls the tools sopsy orchestrates - `sops`, `age`, and, on macOS, `age-plugin-se` - automatically, on macOS and on Linux (Homebrew on Linux). You can skip the [Prerequisites](#prerequisites) step entirely; Homebrew handles them.
+This is the simplest path: it installs a **prebuilt binary** (no Rust toolchain required) **and** pulls the tools sopsy orchestrates - `sops`, `age`, `age-plugin-yubikey`, `ykman` and, on macOS 26 or newer, `age-plugin-se` - automatically, on macOS and on Linux (Homebrew on Linux). You can skip the [Prerequisites](#prerequisites) step on a Mac; on Linux, `sopsy deps` adds `age-plugin-se` if it is missing.
 
 > [!IMPORTANT]
 >
@@ -362,7 +370,7 @@ ______________________________________________________________________
 
 ## Scope and roadmap
 
-`sopsy` runs on macOS and Linux, and `sopsy check` and CI decryption via `recipient ci` work on any Linux runner. Members can keep their key in the Secure Enclave, a YubiKey or the OS keychain (macOS Keychain or Linux Secret Service), and a repository restricts which of those it accepts (`key_policy.allowed`; hardware only by default). Deliberately **out of scope** until requested: TPM, KMS, 1Password/Vault integration, a native-Rust SOPS, and a Ratatui TUI.
+`sopsy` runs on macOS and Linux, and `sopsy check` and CI decryption via `recipient ci` work on any Linux runner. Members can keep their key in the Secure Enclave, a YubiKey, the OS keychain (macOS Keychain or Linux Secret Service) or 1Password, and a repository restricts which of those it accepts (`key_policy.allowed`; hardware only by default). Deliberately **out of scope** until requested: TPM, KMS, HashiCorp Vault, a native-Rust SOPS, and a Ratatui TUI.
 
 ## Further reading
 

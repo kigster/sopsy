@@ -38,7 +38,7 @@ The allow list is a soft guardrail: it lives in `.sopsy.yml` like everything els
 
 ## The Secure Enclave security model
 
-Each developer owns an individual key pair. On macOS Apple Silicon the private key is generated *inside* the Secure Enclave and is bound to that hardware - it cannot be read, copied, or exported by anyone or anything. Only the **public recipient** is ever shared or committed.
+Each developer owns an individual key pair. On a Mac with a Secure Enclave (Apple Silicon, or Intel with a T2 chip) the private key is generated *inside* it and is bound to that hardware - it cannot be read, copied, or exported by anyone or anything. Only the **public recipient** is ever shared or committed.
 
 ![enclave-model](enclave-security-model.png)
 
@@ -388,7 +388,7 @@ $ sopsy join "Alex Example"        # illustrative output, in a repository that a
 
 ## Moving off the `file` store
 
-sopsy 2.3.0 and older had a fourth store, `file`: the private key in plaintext in your `keys.txt`, where every program running as you, and every backup, can read it. sopsy makes no such key any more. The only private keys it ever writes to a file are the portable [break-glass](#break-glass-keys) and CI keys, and only until you have stored them.
+sopsy 2.3.0 and older had a fourth store, `file`: the private key in plaintext in your `keys.txt`, where every program running as you, and every backup, can read it. sopsy makes no such key any more. The only private key it ever writes to a file is the portable [break-glass](#break-glass-keys) one, and only until you have stored it.
 
 A key you already have there **keeps decrypting**. `sopsy doctor` says when there is one, by file and line, and never prints it:
 
@@ -466,7 +466,7 @@ To add one, run `sopsy recipient break-glass`. Or add a YubiKey: `sopsy recipien
 
 Since age 1.4.0, `age-keygen` makes **post-quantum hybrid** keys (ML-KEM-768 + X25519) by default: an `age1pq1…` public key and an `AGE-SECRET-KEY-PQ-1…` private key. sops reads them from **3.12.0** on; an older sops fails to encrypt, edit or re-key a file with such a recipient.
 
-sopsy checks the installed sops before every command except `doctor` and `deps`, which report it, and `completion` (one `sops --version`, about 10 ms, no network):
+sopsy checks the installed sops before every command except `doctor` and `deps`, which report it, `keys` and `completion`, which do not use it (one `sops --version`, about 10 ms, no network):
 
 - **Homebrew installed sops:** sopsy offers to upgrade it with `brew upgrade` (see [Outdated tools](#outdated-tools)). It asks at a terminal, and upgrades without asking only under `-y`/`--yes` (or `SOPSY_ASSUME_YES=1`). Without a terminal and without `-y` (a pipe, direnv, a git hook) it never upgrades. The upgrade's output goes to stderr, so the output of `sopsy decrypt` stays clean for whatever reads it.
 - **sops came from elsewhere, you decline, or there is no terminal and no `-y`:** sopsy warns on stderr and carries on. New `keychain`, break-glass and CI keys are then **classic X25519** (`age-keygen -pq=false`), which every sops reads. If the repository's `.sops.yaml` already lists a post-quantum recipient, the warning says what will fail.

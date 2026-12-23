@@ -115,7 +115,7 @@ Any active member checks out your branch and runs `sopsy approve alice`. That ad
 
 > [!IMPORTANT]
 >
-> Approve promptly: your request expires after the repo's `join_request_ttl` (default 72h). If it goes stale, the approver can pass `--allow-expired` (`sopsy approve alice --allow-expired`), or remove the pending entry and re-run `sopsy join` — sopsy refuses to overwrite an existing request.
+> Approve promptly: your request expires after the repo's `join_request_ttl` (default 72h). If it goes stale, the approver can pass `--allow-expired` (`sopsy approve alice --allow-expired`), or you run `sopsy recipient remove alice` and `sopsy join` again — sopsy refuses to overwrite an existing request.
 
 Once it's merged, `git pull` and you're in.
 

@@ -14,7 +14,7 @@ These apply to **every** subcommand (they are global and may appear before or af
 
 | Flag                               | Description                                                                                                                                                                                            |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `-y`, `--yes`, `--non-interactive` | Never prompt: a question that needs an answer fails with a clear error instead. Prompting is also off when stdout is not a TTY, but only the flag itself grants the consents below. For `encrypt`/`decrypt` it also allows replacing an existing output file, and for `keys restore` changing your keys file. Passed explicitly (or with `SOPSY_ASSUME_YES=1`), it also lets sopsy upgrade a `sops`, `age` or `age-plugin-yubikey` that is too old for the key at hand, without asking: with Homebrew, or with Cargo for an `age-plugin-yubikey` that Cargo installed; a piped run without it never upgrades. `SOPSY_ASSUME_YES` counts as a yes whenever it is set, `SOPSY_ASSUME_YES=0` included. It never approves a key or confirms a portable key is stored; automation sets `SOPSY_ASSUME_YES=1` for those. |
+| `-y`, `--yes`, `--non-interactive` | Never prompt: a question that needs an answer fails with a clear error instead. Prompting is also off when stdout is not a TTY, but only the flag itself grants the consents below. For `encrypt`/`decrypt` it also allows replacing an existing output file, and for `keys restore` changing your keys file. Passed explicitly (or with `SOPSY_ASSUME_YES=1`), it also lets sopsy upgrade a `sops`, `age`, `age-plugin-yubikey` or `age-plugin-se` that is too old for the key at hand, without asking: with Homebrew, or with Cargo for an `age-plugin-yubikey` that Cargo installed; a piped run without it never upgrades. `SOPSY_ASSUME_YES` counts as a yes whenever it is set, `SOPSY_ASSUME_YES=0` included. It never approves a key or confirms a portable key is stored; automation sets `SOPSY_ASSUME_YES=1` for those. |
 | `--no-color`                       | Disable colored output. Also honored via the `NO_COLOR` environment variable.                                                                                                                          |
 | `-v`, `--verbose`                  | Increase verbosity (show debug detail such as the resolved editor and file type).                                                                                                                      |
 | `-g`, `--git`                      | After a command changes files, `git add` exactly those files and print ready-to-paste `git commit` / `git push` / `gh pr create` instructions. A no-op for commands that don't modify committed files. |
@@ -37,7 +37,7 @@ These apply to **every** subcommand (they are global and may appear before or af
 
 ## `sopsy init`
 
-Bootstrap an encrypted repository. Verifies the toolchain, acquires an `age` recipient (an identity generated in your key store: Secure Enclave, YubiKey or keychain, see `--store`; or a supplied public key), and writes `.sops.yaml`, `.env.example`, an encrypted `.env.encrypted`, `.gitignore` safety rules, and `.sopsy.yml`.
+Bootstrap an encrypted repository. Verifies the toolchain, acquires an `age` recipient (an identity generated in your key store: Secure Enclave, YubiKey, keychain or 1Password, see `--store`; or a supplied public key), and writes `.sops.yaml`, `.env.example`, an encrypted `.env.encrypted`, `.gitignore` safety rules, and `.sopsy.yml`.
 
 Before anything else, `init` installs missing supporting tools (the `sopsy deps` step, with the same choice between Homebrew and Cargo): it shows the commands and asks first, or installs straight away with `-y`; it warns about a tool it cannot install and carries on. `--skip-deps` turns the step off.
 
@@ -124,7 +124,7 @@ It reports seven groups:
 - **System** - macOS version, Apple Silicon, Secure Enclave, Touch ID (macOS only; a neutral "n/a" line elsewhere).
 - **Key stores** - which stores this machine can use (Secure Enclave, YubiKey, keychain, 1Password), the `auto` order, and the store `auto` would pick. It warns about a [plaintext private key](key-stores.md#moving-off-the-file-store) in the keys file sopsy uses, by path and line.
 - **Keys file** - malformed lines (with the reason), keys listed twice, permissions that let other users in, the number and age of the [backups](key-stores.md#backups-of-your-keys-file), and temporary files a killed sopsy left behind, which may hold a copy of your keys. It never prints an identity.
-- **Tools** - where `sops`, `age`, and `git` resolve on `PATH`, and whether sops reads post-quantum keys (3.12.0 or newer; ✗ with the upgrade command otherwise).
+- **Tools** - where `sops`, `age`, `git` and the key-store plugins resolve on `PATH`, whether sops reads post-quantum keys (3.12.0 or newer; ✗ with the upgrade command otherwise), and which other tools are too old for a kind of key.
 - **Repository** - git presence, `.sops.yaml` (and whether it lists post-quantum recipients your sops cannot read), `.sopsy.yml` presence and parsing (and whether it still names the removed `file` store), [settings this sopsy does not know](how-it-works.md#settings-from-a-newer-sopsy) by name, and the `.sopsy.sha` integrity checksum. A missing or stale checksum is **repaired** here - the doctor's one write - so after a legitimate manual edit of `.sopsy.yml`, run `sopsy doctor` and commit both files.
 - **Recipients** - a loud reminder if no break-glass recipient is configured.
 - **If this machine were lost** - whether anyone could still open this project, and how many of the other projects sopsy [has seen on this machine](how-it-works.md#the-list-of-your-projects). [What counts as another way in](key-stores.md#more-than-one-way-in).
@@ -196,7 +196,7 @@ git add .sopsy.yml .sopsy.sha && git commit -m "join: request access for alice" 
 
 > [!NOTE]
 >
-> After pushing, open a pull request and ask any active member to run `sopsy approve alice`. Approve promptly - the request expires after the repo's `join_request_ttl` (default 72h); just re-run `sopsy join` to refresh it.
+> After pushing, open a pull request and ask any active member to run `sopsy approve alice`. Approve promptly - the request expires after the repo's `join_request_ttl` (default 72h). After that, the approver passes `--allow-expired`, or you run `sopsy recipient remove alice` and `sopsy join` again: sopsy does not overwrite a request.
 
 ## `sopsy approve`
 
@@ -281,7 +281,7 @@ sopsy recipient list
 
 ### `recipient keygen`
 
-Generate a fresh identity in any store (`-s enclave|yubikey|keychain|1password`) and print its public key, without changing the repository (register the key with `recipient add`, or use `recipient rotate` to swap it in). It is saved where `sops` finds it: a keychain key in the keychain, and for the Enclave and YubiKey a non-secret handle to the device in your `keys.txt`. Trailing args after `--` are forwarded to the store's plugin. `--no-pq` makes a classic X25519 key instead of a post-quantum one for the `keychain` store, and a P-256 one for [`yubikey`](key-stores.md#which-yubikey-key-types-sopsy-makes) (see [Post-quantum keys need sops 3.12.0](key-stores.md#post-quantum-keys-need-sops-3120)).
+Generate a fresh identity in any store (`-s enclave|yubikey|keychain|1password`) and print its public key, without changing the repository (register the key with `recipient add`, or use `recipient rotate` to swap it in). It is saved where `sops` finds it: a keychain or 1Password key in that vault, and for the Enclave and YubiKey a non-secret handle to the device in your `keys.txt`. Trailing args after `--` are forwarded to the store's plugin. `--no-pq` makes a classic X25519 key instead of a post-quantum one for the `keychain` and `1password` stores, and a P-256 one for [`enclave`](key-stores.md#which-secure-enclave-key-types-sopsy-makes) and [`yubikey`](key-stores.md#which-yubikey-key-types-sopsy-makes) (see [Post-quantum keys need sops 3.12.0](key-stores.md#post-quantum-keys-need-sops-3120)).
 
 ```bash
 sopsy recipient keygen

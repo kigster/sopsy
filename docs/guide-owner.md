@@ -181,7 +181,11 @@ ______________________________________________________________________
 sopsy recipient remove alice
 ```
 
-This removes alice from both config files and re-keys so her key is no longer a recipient of **future** ciphertext.
+This removes alice from both config files and re-keys, so her key opens no file from now on. The data key inside the files stays the same, and she may have kept a copy: follow with a new one.
+
+```bash
+sopsy rotate-data-key
+```
 
 > [!CAUTION]
 >
@@ -193,7 +197,7 @@ ______________________________________________________________________
 
 ## Generating a key without registering it
 
-Need a Secure Enclave identity in isolation (a second device, or a key to hand to someone)? `sopsy recipient keygen` runs `age-plugin-se keygen` and prints the public key + identity without touching any config:
+Need a key of your own before you register it, for example on a second device? `sopsy recipient keygen` makes the key in any store, saves it where `sops` finds it (for the Enclave, a handle in your `keys.txt`), and prints the public key. It does not change the repository:
 
 ```bash
 sopsy recipient keygen
