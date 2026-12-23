@@ -97,9 +97,10 @@ use macos::read_mounts;
 
 #[cfg(target_os = "linux")]
 fn read_mounts() -> io::Result<Vec<Mount>> {
-    Ok(linux::parse_mountinfo(&std::fs::read(
-        "/proc/self/mountinfo",
-    )?))
+    /// Many times what a machine with thousands of mounts needs.
+    const SIZE_LIMIT: u64 = 16 * 1024 * 1024;
+    let mountinfo = super::regular_file::read(Path::new("/proc/self/mountinfo"), SIZE_LIMIT)?;
+    Ok(linux::parse_mountinfo(&mountinfo))
 }
 
 /// Elsewhere every location is unknown.

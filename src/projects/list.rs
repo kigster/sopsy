@@ -10,11 +10,15 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::mounts::{Location, MountTable};
+use super::regular_file;
 use crate::config::CONFIG_FILE_NAME;
 use crate::git::path_from_bytes;
 use crate::user_files::{self, Record};
 
 const HEADER: &[&str] = &["first_used", "location", "mount_point", "path"];
+
+/// Room for tens of thousands of projects. A longer list is left alone.
+const SIZE_LIMIT: u64 = 4 * 1024 * 1024;
 
 /// Reads the mount table. A parameter, so tests need no real mounts.
 pub(super) type ReadMounts<'a> = &'a dyn Fn() -> io::Result<MountTable>;
@@ -102,6 +106,8 @@ impl Row {
     /// - A project on a mounted volume is gone only while that volume is
     ///   mounted. Its mount point may outlast it as an ordinary folder, so
     ///   the mount table decides, not the folder.
+    /// - A local path is taken to be local still. If one of its folders has
+    ///   since become a symlink to a share, looking may wait for that server.
     fn is_gone(&self, mounts: &Mounts) -> bool {
         match &self.location {
             Location::Local => self.lacks_config(),
@@ -122,14 +128,11 @@ impl Row {
     }
 }
 
-/// The contents of `file`, empty when it does not exist. Anything but a regular
-/// file is refused, since reading a pipe could wait forever.
+/// The contents of `file`, empty when it does not exist.
 fn read(file: &Path) -> io::Result<Vec<u8>> {
-    match std::fs::metadata(file) {
-        Ok(metadata) if metadata.is_file() => std::fs::read(file),
-        Ok(_) => Err(ErrorKind::InvalidInput.into()),
+    match regular_file::read(file, SIZE_LIMIT) {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(error),
+        result => result,
     }
 }
 

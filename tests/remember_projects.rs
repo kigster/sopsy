@@ -248,6 +248,33 @@ fn a_list_that_cannot_be_kept_changes_nothing() {
     set_mode(0o700);
 }
 
+/// A command that did its work must not wait for a pipe afterwards.
+#[test]
+fn a_pipe_in_place_of_a_git_file_does_not_hang_the_command() {
+    let decrypt = |project: &Project| {
+        let mut command = project.sopsy();
+        assert_plain_decrypt(
+            &command
+                .args(["decrypt", ".env.encrypted"])
+                .output()
+                .unwrap(),
+        );
+        assert!(!project.list().exists());
+    };
+    let git_entry = |project: &Project| project.dir.path().join(".git");
+
+    let project = Project::new();
+    std::fs::remove_dir_all(git_entry(&project)).unwrap();
+    make_fifo(&git_entry(&project));
+    decrypt(&project);
+
+    let project = Project::new();
+    std::fs::rename(git_entry(&project), project.dir.path().join("moved")).unwrap();
+    std::fs::write(git_entry(&project), "gitdir: moved\n").unwrap();
+    make_fifo(&project.dir.path().join("moved/commondir"));
+    decrypt(&project);
+}
+
 /// `XDG_CONFIG_HOME` is used, and `HOME` when it is unset, on macOS too.
 #[test]
 fn the_list_is_in_the_users_config_directory_by_default() {

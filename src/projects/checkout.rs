@@ -6,7 +6,11 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use super::regular_file;
 use crate::git::path_from_bytes;
+
+/// Far more than the one path a `.git` file or `commondir` holds.
+const SIZE_LIMIT: u64 = 64 * 1024;
 
 /// The root of the main checkout of the repository that holds `start`, an
 /// absolute path. In a linked worktree that is the checkout it was added from.
@@ -32,9 +36,9 @@ pub(super) fn main_checkout(start: &Path) -> Option<PathBuf> {
 /// git directory. Only a linked worktree's git directory has a `commondir`; a
 /// submodule or a `--separate-git-dir` checkout is its own main checkout.
 fn main_checkout_of_git_file(directory: &Path, git_file: &Path) -> Option<PathBuf> {
-    let contents = std::fs::read(git_file).ok()?;
+    let contents = regular_file::read(git_file, SIZE_LIMIT).ok()?;
     let git_directory = directory.join(path_line(contents.strip_prefix(b"gitdir: ")?));
-    match std::fs::read(git_directory.join("commondir")) {
+    match regular_file::read(&git_directory.join("commondir"), SIZE_LIMIT) {
         Ok(common) => {
             let common = std::fs::canonicalize(git_directory.join(path_line(&common))).ok()?;
             let root = common.parent()?;
@@ -134,6 +138,31 @@ mod tests {
         let main = repository(&root, "main");
         git(&main, &["submodule", "--quiet", "add", "../library", "lib"]);
         assert_eq!(main_checkout(&main.join("lib")), Some(main.join("lib")));
+    }
+
+    /// Reading one of these as a file would wait forever, or never end.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_or_device_in_place_of_a_git_file_is_not_waited_for() {
+        use regular_file::tests::{in_time, make_fifo};
+        let (_dir, root) = sandbox();
+        let project = |name: &str| {
+            let path = root.join(name);
+            std::fs::create_dir(&path).unwrap();
+            path
+        };
+        let piped = project("piped");
+        make_fifo(&piped.join(".git"));
+        let endless = project("endless");
+        std::os::unix::fs::symlink("/dev/zero", endless.join(".git")).unwrap();
+        let linked = project("linked");
+        make_fifo(&project("git-directory").join("commondir"));
+        std::fs::write(linked.join(".git"), "gitdir: ../git-directory\n").unwrap();
+        for path in [piped, endless, linked] {
+            let name = path.clone();
+            let found = in_time(move || main_checkout(&path));
+            assert_eq!(found, None, "{}", name.display());
+        }
     }
 
     #[test]
