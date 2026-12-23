@@ -206,7 +206,7 @@ creation_rules:
 
 ## The list of your projects
 
-sopsy remembers which projects you use it in, so that `sopsy doctor` can tell you which of them [only this machine can open](key-stores.md#more-than-one-way-in), and a later release can rotate your key in all of them at once. After a command succeeds in a git repository with a `.sopsy.yml`, sopsy checks that the repository is on the list and adds it if it is not.
+sopsy remembers which projects you use it in, so that `sopsy doctor` can count those [only this machine can open](key-stores.md#more-than-one-way-in), and a later release can rotate your key in all of them at once. After a command succeeds in a git repository with a `.sopsy.yml`, sopsy checks that the repository is on the list and adds it if it is not.
 
 **Where:** `projects.csv` in `$XDG_CONFIG_HOME/sopsy/`, or in `~/.config/sopsy/` when that variable is unset, on macOS too. `SOPSY_CONFIG_DIR` names another directory. Only you can read it (mode 0600). It may be a symlink, for example into your dotfiles.
 

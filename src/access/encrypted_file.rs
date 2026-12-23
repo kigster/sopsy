@@ -7,21 +7,42 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_yaml_ng::Value;
 
+use crate::keystore::canonical_public_key;
+
 /// As large as the largest secrets file that is still read. A binary file is
 /// encrypted as a whole, so this leaves room for one.
-const SIZE_LIMIT: u64 = 64 << 20;
+pub(super) const SIZE_LIMIT: u64 = 64 << 20;
 
 /// The key kinds of `sops` besides age, as its metadata names them:
 /// <https://github.com/getsops/sops/blob/v3.13.0/stores/stores.go>.
-const OTHER_KINDS: [&str; 6] = ["kms", "gcp_kms", "hckms", "azure_kv", "hc_vault", "pgp"];
+const OTHER_KINDS: [&str; 6] = ["kms", "gcp_kms", "hckms", "azure_kv", "hc_vault", PGP];
+
+/// The one kind whose private keys may be on this machine alone.
+const PGP: &str = "pgp";
+
+/// A key that is not an age key.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct OtherKey {
+    kind: &'static str,
+    /// Tells it from the others of its kind in the file.
+    id: String,
+}
+
+impl OtherKey {
+    /// Whether a service keeps it, such as a cloud KMS, and no machine of the
+    /// user's.
+    pub(crate) fn is_kept_by_a_service(&self) -> bool {
+        self.kind != PGP
+    }
+}
 
 /// An encrypted file, read but not decrypted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct EncryptedFile {
     /// The age public keys it is encrypted for.
     pub(crate) recipients: BTreeSet<String>,
-    /// Whether a key of another kind opens it too, such as a cloud KMS key.
-    pub(crate) has_other_key: bool,
+    /// The keys of another kind that open it too, such as a cloud KMS key.
+    pub(crate) other_keys: BTreeSet<OtherKey>,
     /// Whether it has several groups of keys and needs keys from more than one
     /// (Shamir secret sharing). Its recipients then do not say who can open it.
     pub(crate) has_key_groups: bool,
@@ -49,9 +70,14 @@ impl EncryptedFile {
         (file.key_count() > 0).then_some(file)
     }
 
-    /// How many keys open it. Several of another kind count as one.
+    /// How many keys open it. A hardware key with two names is one key.
     pub(crate) fn key_count(&self) -> usize {
-        self.recipients.len() + usize::from(self.has_other_key)
+        let age_keys: BTreeSet<String> = self
+            .recipients
+            .iter()
+            .map(|key| canonical_public_key(key))
+            .collect();
+        age_keys.len() + self.other_keys.len()
     }
 
     fn from_dotenv(text: &str) -> Self {
@@ -85,6 +111,7 @@ impl EncryptedFile {
             let Some((list, field)) = name.trim().rsplit_once("__map_") else {
                 continue;
             };
+            let id = list;
             let Some((list, _)) = list.rsplit_once("__list_") else {
                 continue;
             };
@@ -92,7 +119,10 @@ impl EncryptedFile {
             if kind == "age" && field == "recipient" {
                 file.recipients.insert(value.trim().to_string());
             }
-            file.has_other_key |= OTHER_KINDS.contains(&kind);
+            if let Some(kind) = OTHER_KINDS.into_iter().find(|&other| other == kind) {
+                let id = id.to_string();
+                file.other_keys.insert(OtherKey { kind, id });
+            }
         }
         file
     }
@@ -119,9 +149,12 @@ impl EncryptedFile {
                 .filter_map(|key| key.get("recipient")?.as_str())
                 .map(String::from),
         );
-        self.has_other_key |= OTHER_KINDS
-            .iter()
-            .any(|kind| list(kind).is_some_and(|keys| !keys.is_empty()));
+        for kind in OTHER_KINDS {
+            for key in list(kind).into_iter().flatten() {
+                let id = serde_yaml_ng::to_string(key).unwrap_or_default();
+                self.other_keys.insert(OtherKey { kind, id });
+            }
+        }
         let groups = list("key_groups").map_or(&[][..], Vec::as_slice);
         self.has_key_groups |= groups.len() > 1;
         for group in groups {
@@ -165,7 +198,10 @@ mod tests {
         for text in [ini, yaml, &two, json] {
             let file = EncryptedFile::parse(text).unwrap();
             assert_eq!(recipients(&file), ["age1one"], "{text}");
-            assert!(file.variables.is_none() && !file.has_other_key, "{text}");
+            assert!(
+                file.variables.is_none() && file.other_keys.is_empty(),
+                "{text}"
+            );
         }
     }
 
@@ -178,8 +214,24 @@ mod tests {
         ] {
             let file = EncryptedFile::parse(text).unwrap();
             assert_eq!(recipients(&file), ["age1one"], "{text}");
-            assert!(file.has_other_key, "{text}");
             assert_eq!(file.key_count(), 2);
+        }
+    }
+
+    #[test]
+    fn each_key_of_another_kind_counts() {
+        let dotenv = "A=ENC[x]\nsops_kms__list_0__map_arn=one\nsops_kms__list_0__map_enc=x\n\
+                      sops_kms__list_1__map_arn=two\nsops_pgp__list_0__map_fp=F\nsops_mac=x\n";
+        let yaml =
+            "a: ENC[x]\nsops:\n  kms:\n    - arn: one\n    - arn: two\n  pgp:\n    - fp: F\n";
+        for text in [dotenv, yaml, &format!("{yaml}---\n{yaml}")] {
+            let file = EncryptedFile::parse(text).unwrap();
+            assert_eq!(file.key_count(), 3, "{text}");
+            let kept = file
+                .other_keys
+                .iter()
+                .filter(|key| key.is_kept_by_a_service());
+            assert_eq!(kept.count(), 2, "{text}");
         }
     }
 

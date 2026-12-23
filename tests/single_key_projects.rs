@@ -17,6 +17,10 @@ const ALSO_HERE: &str = "age1se1qalsohere";
 const YUBIKEY: &str = "age1yubikey1qmine";
 const OTHER_MAC: &str = "age1se1qother";
 const BREAK_GLASS: &str = "age1qbreakglass";
+const UNDECLARED: &str = "age1qwho";
+
+const SAFE: &str = "✔ this project: a key outside this machine opens every encrypted file";
+const CANNOT_TELL: &str = "⚠ this project: cannot tell whether 1 file can be opened";
 
 /// A home with a keys file for two Enclave keys and a YubiKey.
 struct Home {
@@ -55,8 +59,9 @@ impl Home {
         write(
             ".sopsy.yml",
             format!(
-                "recipients:\n  - name: ada\n    public_key: {HERE}\n  - name: break-glass\n    \
-                 public_key: {BREAK_GLASS}\n    break_glass: true\n"
+                "recipients:\n  - name: ada\n    public_key: {HERE}\n    username: ada\n  \
+                 - name: bob\n    public_key: {OTHER_MAC}\n    username: bob\n    store: enclave\n  \
+                 - name: break-glass\n    public_key: {BREAK_GLASS}\n    break_glass: true\n"
             ),
         );
         write(
@@ -78,9 +83,24 @@ impl Home {
             .env("SOPSY_KEYS_FILE", self.dir.path().join("keys.txt"))
             .env("SOPSY_CONFIG_DIR", self.dir.path().join("config"))
             .env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew")
+            .env("USER", "ada")
+            .timeout(std::time::Duration::from_secs(60))
             .env_remove("CI")
             .env_remove("SOPSY_REMEMBER_PROJECTS");
         command
+    }
+
+    /// Let sopsy know `projects`, each `(location, mount point, path)`.
+    fn list_projects(&self, projects: &[(&str, &str, &Path)]) {
+        let mut list = "first_used,location,mount_point,path\n".to_string();
+        for (location, point, path) in projects {
+            list.push_str(&format!(
+                "2026-01-02T03:04:05Z,{location},{point},\"{}\"\n",
+                path.display()
+            ));
+        }
+        std::fs::create_dir_all(self.dir.path().join("config")).unwrap();
+        std::fs::write(self.dir.path().join("config/projects.csv"), list).unwrap();
     }
 
     /// What the doctor says about lost machines when run in `project`.
@@ -130,17 +150,45 @@ fn keys_of_one_machine_are_one_way_in() {
 }
 
 #[test]
-fn a_key_that_would_survive_is_another_way_in() {
+fn a_key_known_to_be_elsewhere_is_another_way_in() {
     let home = Home::new();
-    for other in [YUBIKEY, OTHER_MAC, BREAK_GLASS] {
+    for (other, expected) in [
+        (YUBIKEY, SAFE),
+        (OTHER_MAC, SAFE),
+        (BREAK_GLASS, SAFE),
+        (UNDECLARED, CANNOT_TELL),
+    ] {
         let project = home.project("safe", &["APP_TOKEN"], &[HERE, other]);
         let report = home.doctor(&project, &[]);
-        assert!(
-            report.contains("✔ this project: another key can open it"),
-            "{other}: {report}"
-        );
+        assert!(report.contains(expected), "{other}: {report}");
         assert!(!report.contains("nobody"), "{other}: {report}");
+        assert_eq!(report.contains('✔'), expected == SAFE, "{other}: {report}");
     }
+}
+
+/// The keys file in use may hide the one with this machine's own keys.
+#[test]
+fn keys_in_the_default_keys_file_are_seen_too() {
+    let home = Home::new();
+    let project = home.project("real", &["APP_TOKEN"], &[HERE, "age1qkeychain"]);
+    let user_home = home.dir.path().join("home");
+    for directory in ["Library/Application Support/sops/age", ".config/sops/age"] {
+        let directory = user_home.join(directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::copy(home.dir.path().join("keys.txt"), directory.join("keys.txt")).unwrap();
+        std::fs::write(directory.join("sopsy-keychain.txt"), "age1qkeychain\n").unwrap();
+    }
+    home.write_keys("");
+    let run = |home_directory: &Path| {
+        home.sopsy(&project)
+            .env("HOME", home_directory)
+            .env_remove("XDG_CONFIG_HOME")
+            .arg("doctor")
+            .assert()
+            .success()
+    };
+    run(&user_home).stdout(contains("✗ this project: nobody could open it again"));
+    run(&home.dir.path().join("empty")).stdout(contains("none is on this machine"));
 }
 
 /// The names are printed only for someone who asks, and never a value.
@@ -195,17 +243,14 @@ fn a_file_with_key_groups_is_not_judged() {
     std::fs::write(project.join("app.encrypted"), &grouped).unwrap();
     let report = home.doctor(&project, &[]);
     assert!(
-        report.contains("cannot judge 1 file, which needs keys from several key groups"),
+        report.contains("cannot tell whether 1 file can be opened without this machine: keys from"),
         "{report}"
     );
-    assert!(
-        report.contains("another key can open its other files"),
-        "{report}"
-    );
+    assert!(!report.contains('✔'), "{report}");
     std::fs::write(project.join(".env.encrypted"), &grouped).unwrap();
     let report = home.doctor(&project, &[]);
-    assert!(report.contains("cannot judge 2 files"), "{report}");
-    assert!(!report.contains("another key can open"), "{report}");
+    assert!(report.contains("cannot tell whether 2 files"), "{report}");
+    assert!(!report.contains('✔'), "{report}");
 }
 
 #[test]
@@ -233,41 +278,68 @@ fn files_are_judged_one_by_one() {
     );
 }
 
+/// People paste the report, so the other projects are only counted.
 #[test]
-fn every_other_project_within_reach_is_checked() {
+fn other_projects_are_counted_and_named_only_on_request() {
     let home = Home::new();
     let current = home.project("current", &["HELLO"], &[HERE, YUBIKEY]);
     let real = home.project("real", &["APP_TOKEN"], &[HERE]);
+    let trial = home.project("trial", &["HELLO"], &[HERE]);
+    let safe = home.project("safe", &["APP_TOKEN"], &[HERE, YUBIKEY]);
+    let empty = home.project("empty", &["APP_TOKEN"], &[HERE]);
+    std::fs::remove_file(empty.join(".env.encrypted")).unwrap();
+    std::fs::write(
+        safe.join(".sops.yaml"),
+        "creation_rules:\n  - age: age1qx\n",
+    )
+    .unwrap();
+    let unknown = home.project("unknown", &["APP_TOKEN"], &[HERE, UNDECLARED]);
     let gone = home.dir.path().join("gone");
     let broken = home.project("broken", &["APP_TOKEN"], &[HERE]);
     std::fs::write(broken.join(".sopsy.yml"), "recipients: 1\n").unwrap();
-    std::fs::create_dir_all(home.dir.path().join("config")).unwrap();
-    let mut list = "first_used,location,mount_point,path\n".to_string();
-    for (location, point, path) in [
-        ("local", "", current.as_path()),
+    home.list_projects(&[
+        ("local", "", &current),
         ("local", "", &real),
+        ("local", "", &trial),
+        ("local", "", &safe),
+        ("local", "", &empty),
+        ("local", "", &unknown),
         ("local", "", &gone),
         ("local", "", &broken),
         ("network", "/net/share", Path::new("/net/share/app")),
         ("mounted", "/Volumes/None", Path::new("/Volumes/None/app")),
         ("unknown", "", Path::new("/somewhere/app")),
-    ] {
-        list.push_str(&format!(
-            "2026-01-02T03:04:05Z,{location},{point},{}\n",
-            path.display()
-        ));
-    }
-    std::fs::write(home.dir.path().join("config/projects.csv"), list).unwrap();
+    ]);
 
     let report = home.doctor(&current, &[]);
     for expected in [
-        "✔ this project: another key can open it".to_string(),
+        SAFE,
+        "✗ 1 other project can be opened in full only by this machine: run `sopsy doctor -v`",
+        "ℹ 1 other project can be opened in full only by this machine, but may be trials",
+        "⚠ 2 other projects: cannot tell",
+        "✔ 1 other project can be opened with a key outside this machine",
+        "1 other project without encrypted files",
+        "1 other project with files encrypted for other keys",
+        "1 other project skipped: on a network drive",
+        "1 other project skipped: on a volume that is not mounted",
+        "1 other project skipped: sopsy cannot tell what drive",
+        "only the projects sopsy has seen on this machine",
+    ] {
+        assert!(report.contains(expected), "{expected}: {report}");
+    }
+    assert!(!report.contains('/'), "a path is in {report}");
+    let whole = home.sopsy(&current).arg("doctor").assert().success();
+    let whole = String::from_utf8(whole.get_output().stdout.clone()).unwrap();
+    assert!(!whole.contains(current.to_str().unwrap()), "{whole}");
+
+    let report = home.doctor(&current, &["-v"]);
+    for expected in [
+        "name your other projects".to_string(),
         format!("✗ {}: nobody could open it again", real.display()),
-        format!("⚠ {}: cannot be checked", broken.display()),
-        "/net/share/app: skipped, it is on a network drive".into(),
-        "/Volumes/None/app: skipped, its volume is not mounted".into(),
-        "/somewhere/app: skipped, sopsy cannot tell".into(),
-        "only the projects sopsy has seen on this machine".into(),
+        format!("✔ {}: a key outside this machine", safe.display()),
+        format!("⚠ {}: cannot tell whether 1 file", unknown.display()),
+        format!("⚠ {}: cannot be checked: ", broken.display()),
+        "/net/share/app: skipped, on a network drive".into(),
     ] {
         assert!(report.contains(&expected), "{expected}: {report}");
     }
@@ -282,20 +354,157 @@ fn every_other_project_within_reach_is_checked() {
         .arg("doctor")
         .assert()
         .success()
-        .stdout(contains("this project:").and(contains("/net/share").not()));
+        .stdout(contains("this project:").and(contains("other project").not()));
+}
+
+/// Whatever sopsy did not look at may be a file only this machine opens.
+#[test]
+fn a_file_sopsy_did_not_look_at_leaves_no_good_news() {
+    type Hide = fn(&Path);
+    let one_way = |path: &Path| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, encrypted(&["APP_TOKEN"], &[HERE])).unwrap();
+    };
+    let cases: [(&str, &str, Hide); 7] = [
+        ("symlink", "`link.encrypted`: it is a symlink", |root| {
+            std::os::unix::fs::symlink(".env.encrypted", root.join("link.encrypted")).unwrap();
+        }),
+        (
+            "hard link",
+            "`twin.encrypted`: it has other hard links",
+            |root| {
+                std::fs::hard_link(root.join("a/one.encrypted"), root.join("twin.encrypted"))
+                    .unwrap();
+            },
+        ),
+        ("rules", "uses regex syntax sopsy cannot follow", |root| {
+            let rules = "creation_rules:\n  - path_regex: (a|b)?\\.encrypted$\n    age: age1qx\n";
+            std::fs::write(root.join(".sops.yaml"), rules).unwrap();
+        }),
+        (
+            "missing",
+            "`gone.encrypted` is tracked but missing",
+            |root| {
+                std::fs::copy(root.join(".env.encrypted"), root.join("gone.encrypted")).unwrap();
+                let git = std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(root)
+                    .args(["add", "gone.encrypted"])
+                    .status();
+                assert!(git.unwrap().success());
+                std::fs::remove_file(root.join("gone.encrypted")).unwrap();
+            },
+        ),
+        ("glob", "`../*.encrypted` climbs out", |root| {
+            let path = root.join(".sopsy.yml");
+            let config = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(path, config + "encrypted_globs: ['../*.encrypted']\n").unwrap();
+        }),
+        ("huge", "`huge.encrypted`: it is too large", |root| {
+            let file = std::fs::File::create(root.join("huge.encrypted")).unwrap();
+            file.set_len(100 << 30).unwrap();
+        }),
+        ("pipe", "`.gitignore`", |root| {
+            std::fs::remove_file(root.join(".gitignore")).unwrap();
+            make_fifo(&root.join(".gitignore"));
+        }),
+    ];
+    for (name, expected, hide) in cases {
+        let home = Home::new();
+        let project = home.project("hiding", &["APP_TOKEN"], &[HERE, YUBIKEY]);
+        assert!(home.doctor(&project, &[]).contains(SAFE), "{name}");
+        if name == "hard link" {
+            one_way(&project.join("a/one.encrypted"));
+        }
+        hide(&project);
+        let report = home.doctor(&project, &[]);
+        let expected = if name == "pipe" {
+            "took more than"
+        } else {
+            expected
+        };
+        assert!(
+            report.contains("did not look at every file"),
+            "{name}: {report}"
+        );
+        assert!(report.contains(expected), "{name}: {report}");
+        assert!(!report.contains('✔'), "{name}: {report}");
+    }
+}
+
+/// A pipe has no end until someone writes to it.
+#[test]
+fn a_pipe_in_a_project_hangs_nothing() {
+    for name in [".sopsy.yml", ".sops.yaml", ".gitignore", ".env.encrypted"] {
+        let home = Home::new();
+        let current = home.project("current", &["HELLO"], &[HERE, YUBIKEY]);
+        let other = home.project("other", &["APP_TOKEN"], &[HERE, YUBIKEY]);
+        home.list_projects(&[("local", "", &other)]);
+        for root in [&other, &current] {
+            std::fs::remove_file(root.join(name)).unwrap();
+            make_fifo(&root.join(name));
+            let report = home.doctor(&current, &[]);
+            assert!(!report.contains("✔ 1 other project"), "{name}: {report}");
+        }
+    }
+}
+
+fn make_fifo(path: &Path) {
+    let status = std::process::Command::new("mkfifo").arg(path).status();
+    assert!(status.unwrap().success());
+}
+
+/// A cloned project must not clear or rewrite the report on the others.
+#[test]
+fn control_characters_from_a_project_are_escaped() {
+    let home = Home::new();
+    let evil = "\u{1b}[2J\u{1b}[31mEVIL";
+    let current = home.project("current", &["APP_TOKEN"], &[HERE]);
+    let folder = home.project(&format!("a{evil}"), &[evil, "APP_TOKEN"], &[HERE]);
+    std::fs::rename(
+        folder.join(".env.encrypted"),
+        folder.join(format!("{evil}.encrypted")),
+    )
+    .unwrap();
+    let error = home.project("error", &["APP_TOKEN"], &[HERE]);
+    let config = "recipients:\n  - name: ada\n    public_key: age1q\n    \
+                  state: \"\\e[2J\\e[31mEVIL\"\n";
+    std::fs::write(error.join(".sopsy.yml"), config).unwrap();
+    home.list_projects(&[("local", "", &folder), ("local", "", &error)]);
+    for (project, options) in [
+        (&current, &["-v"][..]),
+        (&folder, &["-v"]),
+        (&error, &[]),
+        (&error, &["-v"]),
+    ] {
+        let run = home.sopsy(project).arg("doctor").args(options).assert();
+        let output = run.success().get_output().clone();
+        let shown = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(shown.contains("EVIL"), "{shown}");
+        assert!(!output.stdout.contains(&0x1b), "{shown:?}");
+        assert!(!output.stderr.contains(&0x1b), "{shown:?}");
+    }
 }
 
 #[test]
 fn a_key_without_a_noted_public_key_leaves_a_doubt() {
     let home = Home::new();
     home.write_keys("AGE-PLUGIN-SE-1VESKKEFS3385X7\n");
-    let project = home.project("real", &["APP_TOKEN"], &[HERE]);
+    let project = home.project("real", &["APP_TOKEN"], &[HERE, OTHER_MAC]);
     let report = home.doctor(&project, &[]);
     assert!(report.contains("no public key is noted"), "{report}");
     assert!(report.contains("(line 1)"), "{report}");
+    assert!(
+        report.contains(CANNOT_TELL) && !report.contains('✔'),
+        "{report}"
+    );
     home.write_keys("age-encryption.org/v1\n");
     let report = home.doctor(&project, &[]);
     assert!(report.contains("encrypted with a passphrase"), "{report}");
+    assert!(
+        report.contains(CANNOT_TELL) && !report.contains('✔'),
+        "{report}"
+    );
 }
 
 #[test]

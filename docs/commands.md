@@ -117,7 +117,7 @@ That list holds only files with `.encrypted` in the name that git does not ignor
 
 ## `sopsy doctor`
 
-Print a colorful, grouped health report and **always exit 0** - it is purely informational and safe to paste into a bug report. Takes no flags. Unlike the startup check, it never upgrades sops; it only reports.
+Print a colorful, grouped health report and **always exit 0** - it is purely informational. It never prints a secret, and without `-v` it only counts your other projects, so you can paste it into a bug report. It does show where your keys file, backups and tools are, which usually includes your user name, and the name of the break-glass recipient. With `-v` it **names your projects**, their files and their variables: read that report before you share it. Unlike the startup check, it never upgrades sops; it only reports.
 
 It reports seven groups:
 
@@ -127,7 +127,12 @@ It reports seven groups:
 - **Tools** - where `sops`, `age`, and `git` resolve on `PATH`, and whether sops reads post-quantum keys (3.12.0 or newer; ✗ with the upgrade command otherwise).
 - **Repository** - git presence, `.sops.yaml` (and whether it lists post-quantum recipients your sops cannot read), `.sopsy.yml` presence and parsing (and whether it still names the removed `file` store), [settings this sopsy does not know](how-it-works.md#settings-from-a-newer-sopsy) by name, and the `.sopsy.sha` integrity checksum. A missing or stale checksum is **repaired** here - the doctor's one write - so after a legitimate manual edit of `.sopsy.yml`, run `sopsy doctor` and commit both files.
 - **Recipients** - a loud reminder if no break-glass recipient is configured.
-- **If this machine were lost** - whether anyone could still open this project, and each other project sopsy [has seen on this machine](how-it-works.md#the-list-of-your-projects). A project whose every key is on this machine gets a ✗ and the fix, or a mild note when it looks like a trial, as one straight from `sopsy init` does. It also reports files encrypted for other keys than `.sops.yaml` lists. A project on a network drive is never touched, only named as skipped. `-v` adds the names of the files and variables, never a value. [What counts as another way in](key-stores.md#more-than-one-way-in).
+- **If this machine were lost** - whether anyone could still open this project, and how many of the other projects sopsy [has seen on this machine](how-it-works.md#the-list-of-your-projects). [What counts as another way in](key-stores.md#more-than-one-way-in).
+  - ✔ a key known to be outside this machine opens every encrypted file sopsy manages.
+  - ✗ every key of a file is on this machine, with the fix. A project that looks like a trial, as one straight from `sopsy init` does, gets a mild note instead.
+  - ⚠ sopsy cannot tell: it does not know where a key is, or there is a file it did not look at. It says which.
+  - It also reports files encrypted for other keys than `.sops.yaml` lists. A project on a network drive is never touched, only counted as skipped.
+  - `-v` lists the other projects by path and adds the names of files and variables, never a value.
 
 ```bash
 sopsy doctor

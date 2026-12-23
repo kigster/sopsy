@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::admission::admit;
 use super::glob::expand_glob_into;
@@ -69,6 +70,26 @@ impl Discovery {
 ///
 /// [`verify_before_rewrite`]: super::verify_before_rewrite
 pub(crate) fn discover_encrypted_files(repo: &Path, globs: &[String]) -> Discovery {
+    discover(repo, globs, None)
+}
+
+/// How much work a survey does before it gives up on a file or on git.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Limits {
+    /// The size of the largest file to look at, in bytes.
+    pub(crate) file_size: u64,
+    /// How long git may take to list the files.
+    pub(crate) git_time: Duration,
+}
+
+/// [`discover_encrypted_files`] for a command that changes nothing and may look
+/// at a project the user is not in: a broken one must not hang it. What the
+/// `limits` leave out is reported like everything else discovery leaves alone.
+pub(crate) fn survey_encrypted_files(repo: &Path, globs: &[String], limits: Limits) -> Discovery {
+    discover(repo, globs, Some(limits))
+}
+
+fn discover(repo: &Path, globs: &[String], limits: Option<Limits>) -> Discovery {
     let mut skipped = Vec::new();
     let mut links = Vec::new();
     let mut candidates = Vec::new();
@@ -79,7 +100,7 @@ pub(crate) fn discover_encrypted_files(repo: &Path, globs: &[String]) -> Discove
         candidates.extend(expand_glob_into(repo, pattern, &mut links));
     }
     let mut warnings = Vec::new();
-    match rule_covered_paths(repo) {
+    match rule_covered_paths(repo, limits.map(|limits| limits.git_time)) {
         Ok(paths) => {
             for rel in &paths {
                 // git lists a tracked file a sparse checkout or a deletion took
@@ -105,7 +126,11 @@ pub(crate) fn discover_encrypted_files(repo: &Path, globs: &[String]) -> Discove
     }
     let mut files = BTreeSet::new();
     for candidate in candidates {
-        if let Some(file) = admit(candidate, &mut skipped) {
+        if let Some(file) = admit(
+            candidate,
+            limits.map(|limits| limits.file_size),
+            &mut skipped,
+        ) {
             files.insert(file);
         }
     }

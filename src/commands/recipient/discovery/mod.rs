@@ -37,7 +37,9 @@ mod skipped;
 #[cfg(test)]
 mod test_support;
 
-pub(crate) use discover::{Discovery, collect_encrypted_files, discover_encrypted_files};
+pub(crate) use discover::{
+    Discovery, Limits, collect_encrypted_files, discover_encrypted_files, survey_encrypted_files,
+};
 pub(crate) use fallback::{Fallback, discover_and_warn, preflight_rekey};
 pub(crate) use glob::globs_select;
 pub(crate) use links::{is_hard_linked, verify_before_rewrite};

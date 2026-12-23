@@ -47,13 +47,15 @@ mod contents;
 mod files;
 mod health;
 mod identity;
+mod public_key;
 mod restore;
 
 pub use backups::{Backup, Saved};
-pub use bound::{BoundKeys, keys_bound_to_this_machine};
+pub(crate) use bound::{LocalKeys, local_keys};
 pub use contents::Entry;
 pub use health::{Health, health};
 pub use identity::Flaw;
+pub(crate) use public_key::canonical_public_key;
 pub use restore::{Malformed, Mode as RestoreMode, Plan as RestorePlan};
 
 /// For the vault index, which deserves the same care as the keys file.
@@ -104,6 +106,24 @@ fn resolve_keys_file() -> PathBuf {
     if let Some(explicit) = std::env::var_os(SOPS_AGE_KEY_FILE_ENV) {
         return PathBuf::from(explicit);
     }
+    default_keys_file()
+}
+
+/// The [`keys_file`] in use, then the other ones that may hold keys of this
+/// machine: those an environment variable hides now.
+fn every_keys_file() -> Vec<PathBuf> {
+    let mut all = vec![keys_file()];
+    let inherited = std::env::var_os(SOPS_AGE_KEY_FILE_ENV).map(PathBuf::from);
+    for path in inherited.into_iter().chain([default_keys_file()]) {
+        crate::real_home_guard::assert_test_path(&path);
+        if !all.contains(&path) {
+            all.push(path);
+        }
+    }
+    all
+}
+
+fn default_keys_file() -> PathBuf {
     let home = home_dir().unwrap_or_else(|| PathBuf::from("."));
 
     #[cfg(target_os = "macos")]

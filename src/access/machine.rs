@@ -1,97 +1,372 @@
-//! The keys that would be lost with this machine.
+//! Where the keys of a file are: on this machine alone, or also elsewhere.
 
 use std::collections::BTreeSet;
 
-use super::EncryptedFile;
-use crate::keystore;
+use super::{EncryptedFile, WaysIn};
+use crate::commands::recipient::system_username;
+use crate::config::Recipient;
+use crate::hardware::retired::RecordedStore;
+use crate::hardware::{Store, enclave, tag, yubikey};
+use crate::keystore::{self, LocalKeys, canonical_public_key};
 
-/// The keys only this machine holds.
+/// The keys of this machine, and whose machine it is.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ThisMachine {
-    /// Their public keys.
-    keys: BTreeSet<String>,
-    /// Why some of its keys may be missing here, if they may.
-    pub(crate) doubt: Option<String>,
+    /// Keys that would be lost with it.
+    bound: BTreeSet<String>,
+    /// Keys on a YubiKey that was used here.
+    on_yubikey: BTreeSet<String>,
+    /// The name of its user, as `.sopsy.yml` records it.
+    username: Option<String>,
+    /// Why it may have more keys than these, if it may.
+    pub(crate) doubts: Vec<String>,
 }
 
 impl ThisMachine {
-    /// Read the keys file and the keychain index. A YubiKey is not part of this
-    /// machine, even though its handle is in the keys file.
+    /// Read the keys files and the keychain indexes.
     pub(crate) fn current() -> Self {
-        match keystore::keys_bound_to_this_machine() {
-            Ok(bound) => Self {
-                keys: bound.public_keys.into_iter().collect(),
-                doubt: (!bound.unnamed_lines.is_empty()).then(|| {
-                    format!(
-                        "no public key is noted above the key in {} ({}), so sopsy cannot tell \
-                         which projects only it opens",
-                        keystore::keys_file().display(),
-                        keystore::line_numbers(&bound.unnamed_lines)
-                    )
-                }),
-            },
-            Err(err) => Self {
-                keys: BTreeSet::new(),
-                doubt: Some(format!(
-                    "cannot tell which keys are on this machine alone: {err}"
-                )),
-            },
-        }
+        Self::with(keystore::local_keys(), system_username())
     }
 
-    /// Whether `file` could not be opened any more without this machine. Never
-    /// so for one with key groups, which sopsy cannot judge.
-    /// `kept_elsewhere` are public keys whose private half is stored offline.
-    pub(crate) fn is_only_way_into(
-        &self,
-        file: &EncryptedFile,
-        kept_elsewhere: &BTreeSet<String>,
-    ) -> bool {
-        !file.has_other_key
-            && !file.has_key_groups
-            && file
-                .recipients
-                .iter()
-                .all(|key| self.keys.contains(key) && !kept_elsewhere.contains(key))
-    }
-
-    #[cfg(test)]
-    pub(super) fn with_keys(keys: &[&str]) -> Self {
+    fn with(keys: LocalKeys, username: Option<String>) -> Self {
+        let canonical = |keys: Vec<String>| {
+            keys.iter()
+                .map(|key| canonical_public_key(key))
+                .collect::<BTreeSet<_>>()
+        };
         Self {
-            keys: keys.iter().map(|key| key.to_string()).collect(),
-            doubt: None,
+            bound: canonical(keys.bound),
+            on_yubikey: canonical(keys.on_yubikey),
+            username,
+            doubts: keys.doubts,
         }
     }
+
+    /// Whether `file` could be opened without this machine. `members` are the
+    /// recipients `.sopsy.yml` declares.
+    pub(crate) fn ways_into(&self, file: &EncryptedFile, members: &[Recipient]) -> WaysIn {
+        // Any one key of such a file is not enough.
+        if file.has_key_groups {
+            return WaysIn::CannotTell;
+        }
+        let age_keys = file
+            .recipients
+            .iter()
+            .map(|key| self.place_of(key, members));
+        let other_keys = file.other_keys.iter().map(|key| {
+            if key.is_kept_by_a_service() {
+                WaysIn::Elsewhere
+            } else {
+                WaysIn::CannotTell
+            }
+        });
+        // One good key is enough, so a file is as good as its best key.
+        age_keys
+            .chain(other_keys)
+            .min()
+            .unwrap_or(WaysIn::CannotTell)
+    }
+
+    /// Whether this machine has a key for `file`.
+    pub(crate) fn has_key_for(&self, file: &EncryptedFile) -> bool {
+        file.recipients.iter().any(|key| {
+            let key = canonical_public_key(key);
+            self.bound.contains(&key) || self.on_yubikey.contains(&key)
+        })
+    }
+
+    /// Where `public_key` is. What sopsy sees on this machine comes before what
+    /// `.sopsy.yml` declares, which anyone can write, and which counts for
+    /// nothing while this machine may have keys sopsy does not see.
+    fn place_of(&self, public_key: &str, members: &[Recipient]) -> WaysIn {
+        let key = canonical_public_key(public_key);
+        let declared: Vec<&Recipient> = members
+            .iter()
+            .filter(|member| canonical_public_key(&member.public_key) == key)
+            .collect();
+        if self.bound.contains(&key) {
+            // A break-glass key has a copy offline, if the mark is right. That
+            // cannot be so for a key in the Secure Enclave.
+            let may_have_a_copy =
+                !is_hardware_key(public_key) && declared.iter().any(|member| member.break_glass);
+            return if may_have_a_copy {
+                WaysIn::CannotTell
+            } else {
+                WaysIn::OnlyThisMachine
+            };
+        }
+        if self.on_yubikey.contains(&key)
+            || public_key.starts_with(yubikey::LEGACY_RECIPIENT_PREFIX)
+        {
+            return WaysIn::Elsewhere;
+        }
+        let is_elsewhere = self.doubts.is_empty()
+            && !declared.is_empty()
+            && declared
+                .iter()
+                .all(|member| self.is_declared_elsewhere(member));
+        if is_elsewhere {
+            WaysIn::Elsewhere
+        } else {
+            WaysIn::CannotTell
+        }
+    }
+
+    /// Whether `member` is declared as a break-glass key, a YubiKey, or the key
+    /// of another person. A portable key that is not break-glass may be a CI
+    /// key, which CI does not give back, whoever made it.
+    fn is_declared_elsewhere(&self, member: &Recipient) -> bool {
+        let is_hardware = is_hardware_key(&member.public_key);
+        if member.break_glass && !is_hardware {
+            return true;
+        }
+        if member.store == Some(RecordedStore::Usable(Store::YubiKey)) {
+            return true;
+        }
+        let is_someone_elses = match (&member.username, &self.username) {
+            (Some(theirs), Some(mine)) => theirs != mine,
+            _ => false,
+        };
+        is_someone_elses && (is_hardware || member.store.is_some())
+    }
+}
+
+/// Whether the private half of `public_key` cannot leave the hardware it is in.
+fn is_hardware_key(public_key: &str) -> bool {
+    public_key.starts_with(enclave::RECIPIENT_PREFIX)
+        || public_key.starts_with(yubikey::LEGACY_RECIPIENT_PREFIX)
+        || tag::is_recipient(public_key)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use WaysIn::{CannotTell, Elsewhere, OnlyThisMachine};
+
+    const ENCLAVE: &str = "age1se1qhere";
+    const KEYCHAIN: &str = "age1qkeychain";
+    const YUBIKEY_TAG: &str = "age1tag1qmine";
+    /// One key as `age1se1…` and as `age1tag1…`.
+    const TWO_NAMES: [&str; 2] = [
+        "age1se1qt8lw0ual6avlwmwatk888yqnmdamm7xfd0wak53ut6elz5c4swx2g8m3hv",
+        "age1tag1qt8lw0ual6avlwmwatk888yqnmdamm7xfd0wak53ut6elz5c4swx2yqdj4e",
+    ];
+
+    fn machine(doubts: &[&str]) -> ThisMachine {
+        let owned = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect();
+        ThisMachine::with(
+            LocalKeys {
+                bound: owned(&[ENCLAVE, KEYCHAIN, TWO_NAMES[1]]),
+                on_yubikey: owned(&[YUBIKEY_TAG]),
+                doubts: owned(doubts),
+            },
+            Some("ada".into()),
+        )
+    }
+
+    fn file(keys: &[&str]) -> EncryptedFile {
+        EncryptedFile {
+            recipients: keys.iter().map(|key| key.to_string()).collect(),
+            ..EncryptedFile::default()
+        }
+    }
+
+    /// `(user name, store, break-glass)` as `.sopsy.yml` declares them.
+    type Declared = (Option<&'static str>, Option<Store>, bool);
+
+    fn member(public_key: &str, (username, store, break_glass): Declared) -> Recipient {
+        Recipient {
+            username: username.map(String::from),
+            break_glass,
+            store: store.map(RecordedStore::from),
+            ..Recipient::new("someone", public_key)
+        }
+    }
+
+    /// Every kind of second key, next to an Enclave key of this machine: what
+    /// the file is worth when sopsy sees all keys here, and when it may not.
+    #[test]
+    fn a_way_in_needs_evidence() {
+        let enclave = Some(Store::Enclave);
+        let keychain = Some(Store::Keychain);
+        let yubikey = Some(Store::YubiKey);
+        let (me, bob) = (Some("ada"), Some("bob"));
+        let undeclared: Option<Declared> = None;
+        for (what, key, declared, seen, in_doubt) in [
+            // Keys of this machine.
+            (
+                "own keychain key",
+                KEYCHAIN,
+                Some((me, keychain, false)),
+                OnlyThisMachine,
+                OnlyThisMachine,
+            ),
+            (
+                "own key under another's name",
+                KEYCHAIN,
+                Some((bob, keychain, false)),
+                OnlyThisMachine,
+                OnlyThisMachine,
+            ),
+            (
+                "own Enclave key marked break-glass",
+                ENCLAVE,
+                Some((None, None, true)),
+                OnlyThisMachine,
+                OnlyThisMachine,
+            ),
+            (
+                "own keychain key marked break-glass",
+                KEYCHAIN,
+                Some((None, None, true)),
+                CannotTell,
+                CannotTell,
+            ),
+            (
+                "own key by its other name",
+                TWO_NAMES[0],
+                undeclared,
+                OnlyThisMachine,
+                OnlyThisMachine,
+            ),
+            // A YubiKey shows what it is.
+            ("YubiKey", "age1yubikey1q", undeclared, Elsewhere, Elsewhere),
+            (
+                "YubiKey used here",
+                YUBIKEY_TAG,
+                undeclared,
+                Elsewhere,
+                Elsewhere,
+            ),
+            (
+                "YubiKey by its store",
+                "age1tag1qother",
+                Some((me, yubikey, false)),
+                Elsewhere,
+                CannotTell,
+            ),
+            // Declared, and nothing here says otherwise.
+            (
+                "break-glass key",
+                "age1qvault",
+                Some((None, None, true)),
+                Elsewhere,
+                CannotTell,
+            ),
+            (
+                "another's Enclave key",
+                "age1se1qbob",
+                Some((bob, enclave, false)),
+                Elsewhere,
+                CannotTell,
+            ),
+            (
+                "another's keychain key",
+                "age1qbob",
+                Some((bob, keychain, false)),
+                Elsewhere,
+                CannotTell,
+            ),
+            // Not enough to go by.
+            (
+                "unknown key",
+                "age1qwho",
+                undeclared,
+                CannotTell,
+                CannotTell,
+            ),
+            (
+                "own keychain key that is not in the index",
+                "age1qlost",
+                Some((me, keychain, false)),
+                CannotTell,
+                CannotTell,
+            ),
+            (
+                "own Enclave key that is not here",
+                "age1se1qlost",
+                Some((me, enclave, false)),
+                CannotTell,
+                CannotTell,
+            ),
+            (
+                "Enclave key marked break-glass",
+                "age1se1qlost",
+                Some((None, None, true)),
+                CannotTell,
+                CannotTell,
+            ),
+            (
+                "member without a user name",
+                "age1se1qwho",
+                Some((None, enclave, false)),
+                CannotTell,
+                CannotTell,
+            ),
+            (
+                "CI key",
+                "age1qci",
+                Some((None, None, false)),
+                CannotTell,
+                CannotTell,
+            ),
+            (
+                "CI key another made",
+                "age1qci",
+                Some((bob, None, false)),
+                CannotTell,
+                CannotTell,
+            ),
+        ] {
+            let members: Vec<Recipient> = declared
+                .into_iter()
+                .map(|declared| member(key, declared))
+                .collect();
+            let file = file(&[ENCLAVE, key]);
+            for (doubts, expected) in [(&[][..], seen), (&["a doubt"], in_doubt)] {
+                let machine = machine(doubts);
+                assert_eq!(
+                    machine.ways_into(&file, &members),
+                    expected,
+                    "{what} {doubts:?}"
+                );
+            }
+        }
+    }
 
     #[test]
-    fn only_keys_of_this_machine_make_it_the_only_way_in() {
-        let machine = ThisMachine::with_keys(&["age1se1mac", "age1se1second"]);
-        let offline = BTreeSet::from(["age1second".to_string()]);
-        let file = |keys: &[&str], has_other_key| EncryptedFile {
-            recipients: keys.iter().map(|key| key.to_string()).collect(),
-            has_other_key,
-            ..EncryptedFile::default()
+    fn declarations_must_agree() {
+        let file = file(&["age1se1qbob"]);
+        let bob = member("age1se1qbob", (Some("bob"), None, false));
+        let ada = member("age1se1qbob", (Some("ada"), None, false));
+        let ways_in = |members: &[Recipient]| machine(&[]).ways_into(&file, members);
+        assert_eq!(ways_in(std::slice::from_ref(&bob)), Elsewhere);
+        assert_eq!(ways_in(&[bob, ada]), CannotTell);
+        assert!(!machine(&[]).has_key_for(&file));
+    }
+
+    #[test]
+    fn keys_of_other_kinds_and_key_groups() {
+        let read = |keys: &str| {
+            let text = format!("a: ENC[x]\nsops:\n  age:\n    - recipient: {ENCLAVE}\n{keys}");
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("a.yaml.encrypted");
+            std::fs::write(&path, text).unwrap();
+            EncryptedFile::read(&path).unwrap()
         };
-        for (keys, has_other_key, expected) in [
-            (&["age1se1mac"][..], false, true),
-            (&["age1se1mac", "age1se1second"], false, true),
-            (&["age1se1mac", "age1se1other"], false, false),
-            (&["age1yubikey1"], false, false),
-            (&["age1se1mac"], true, false),
+        for (keys, expected) in [
+            ("", OnlyThisMachine),
+            ("  kms:\n    - arn: one\n", Elsewhere),
+            ("  pgp:\n    - fp: F\n", CannotTell),
+            (
+                "  key_groups:\n    - age:\n        - recipient: age1yubikey1q\n    - age: []\n",
+                CannotTell,
+            ),
         ] {
-            let file = file(keys, has_other_key);
-            assert_eq!(
-                machine.is_only_way_into(&file, &offline),
-                expected,
-                "{keys:?}"
-            );
+            let file = read(keys);
+            assert_eq!(machine(&[]).ways_into(&file, &[]), expected, "{keys}");
+            assert!(machine(&[]).has_key_for(&file));
         }
-        let break_glass = BTreeSet::from(["age1se1mac".to_string()]);
-        assert!(!machine.is_only_way_into(&file(&["age1se1mac"], false), &break_glass));
+        assert_eq!(machine(&[]).ways_into(&file(&[]), &[]), CannotTell);
     }
 }

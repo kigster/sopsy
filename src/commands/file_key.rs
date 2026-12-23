@@ -32,7 +32,7 @@ pub(crate) fn warn_before_policy_check(ui: &Ui, config: &Config) {
         .recipients
         .iter()
         .filter(|r| r.has_file_key())
-        .map(|r| format!("`{}`", r.name))
+        .map(|r| format!("`{}`", crate::ui::printable(&r.name)))
         .collect();
     if !members.is_empty() {
         ui.warn(format!(

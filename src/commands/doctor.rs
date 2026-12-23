@@ -31,7 +31,7 @@ use crate::git;
 use crate::hardware::vaults::{Finding, VaultKind};
 use crate::key_command;
 use crate::tools::{self, AGE_POST_QUANTUM, Requirement, SOPS_POST_QUANTUM, Status, Tool};
-use crate::ui::Ui;
+use crate::ui::{Ui, printable};
 
 mod keys_file;
 mod ways_in;
@@ -248,7 +248,8 @@ fn recipient_tools_check(ui: &Ui, repo: &Path) {
         Ok(needed) => needed,
         Err(err) => {
             ui.warn(format!(
-                "could not check which tools the recipients need: {err}"
+                "could not check which tools the recipients need: {}",
+                printable(err)
             ));
             return;
         }
@@ -258,7 +259,7 @@ fn recipient_tools_check(ui: &Ui, repo: &Path) {
         if let Some(problem) = requirement.problem(&status) {
             ui.failure(format!(
                 ".sops.yaml lists a recipient this machine cannot serve: {}",
-                with_remedy(&problem, &status)
+                printable(with_remedy(&problem, &status))
             ));
         }
     }
@@ -425,7 +426,8 @@ fn repo_checks(ui: &Ui) {
 
     let root = match git::repo_root(&cwd) {
         Ok(root) => {
-            ui.success(format!("inside a git repository ({})", root.display()));
+            ui.success("inside a git repository");
+            ui.debug(format!("    {}", printable(root.display())));
             root
         }
         Err(Error::NotAGitRepo) => {
@@ -433,7 +435,10 @@ fn repo_checks(ui: &Ui) {
             return;
         }
         Err(err) => {
-            ui.failure(format!("git cannot read the repository: {err}"));
+            ui.failure(format!(
+                "git cannot read the repository: {}",
+                printable(err)
+            ));
             return;
         }
     };
@@ -456,7 +461,10 @@ fn repo_checks(ui: &Ui) {
                 }
                 recipient_tools_check(ui, &root);
             }
-            Err(err) => ui.failure(format!(".sops.yaml present but failed to parse: {err}")),
+            Err(err) => ui.failure(format!(
+                ".sops.yaml present but failed to parse: {}",
+                printable(err)
+            )),
         }
     } else {
         ui.failure(".sops.yaml missing (run `sopsy init`)");
@@ -479,8 +487,10 @@ fn repo_checks(ui: &Ui) {
                 recipient_checks(ui, &config);
             }
             Err(err) => {
+                let folder = format!("{}/", root.display());
                 ui.failure(format!(
-                    "{CONFIG_FILE_NAME} present but failed to parse: {err}"
+                    "{CONFIG_FILE_NAME} present but failed to parse: {}",
+                    printable(err.to_string().replace(&folder, ""))
                 ));
             }
         }
@@ -527,7 +537,7 @@ fn checksum_check(ui: &Ui, config_path: &Path, config: &Config, raw: &str) {
         ui.failure(err.to_string());
         return;
     }
-    let stored = std::fs::read_to_string(&sha_path).ok();
+    let stored = crate::regular_file::read_text(&sha_path).ok();
     if stored.as_deref().map(str::trim) == Some(expected.as_str()) {
         ui.success(format!("{CHECKSUM_FILE_NAME} integrity checksum verified"));
         return;
@@ -550,7 +560,7 @@ fn checksum_check(ui: &Ui, config_path: &Path, config: &Config, raw: &str) {
 
 /// Verify that the file at `path` is syntactically valid YAML.
 fn parse_yaml(path: &Path) -> Result<()> {
-    let raw = std::fs::read_to_string(path)?;
+    let raw = crate::regular_file::read_text(path)?;
     let _: serde_yaml_ng::Value = serde_yaml_ng::from_str(&raw)?;
     Ok(())
 }
@@ -575,7 +585,7 @@ fn recipient_checks(ui: &Ui, config: &Config) {
         Some(recipient) => {
             ui.success(format!(
                 "break-glass recipient configured: {}",
-                recipient.name
+                printable(&recipient.name)
             ));
         }
         None => {

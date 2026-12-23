@@ -430,10 +430,16 @@ Two keys are not always two ways in: a Secure Enclave key and a keychain key of 
 
 | Key | Another way in? |
 | --- | --- |
-| Secure Enclave, keychain or plaintext key of this machine | No |
+| Secure Enclave, keychain or plaintext key of this machine | No, also when an Enclave key is marked break-glass |
 | YubiKey, also when you use it on this machine | Yes |
-| Key of a teammate, or of your other Mac | Yes |
-| Break-glass key or CI key | Yes |
+| Break-glass key | Yes |
+| Key of a teammate: `.sopsy.yml` has another `username` and, unless it is a hardware key, a `store` | Yes |
+| Key in a cloud KMS or Vault | Yes |
+| CI key: CI does not show a secret again | Cannot tell |
+| Your own key that is not on this machine: it may be on your other Mac, or lost | Cannot tell |
+| PGP key, or any key sopsy knows nothing about | Cannot tell |
+
+`.sopsy.yml` is what members say about their keys, not proof. sopsy believes it only when it can see every key on this machine: a keys file with a passphrase, or an entry without its public key, turns those answers into "cannot tell".
 
 To add one, run `sopsy recipient break-glass`. Or add a YubiKey: `sopsy recipient keygen --store yubikey`, then `sopsy recipient add` with the public key it prints.
 

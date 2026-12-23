@@ -7,12 +7,17 @@ A project whose every key is on one machine is lost with that machine. sopsy war
 "If this machine died, could anyone still open this project?" It is not "how many keys are there?".
 
 - **Keys of this machine are one way in, however many there are:** the Secure Enclave and plaintext keys in its keys file, and its keychain keys.
-- **Another way in** is a break-glass key, a YubiKey, an Enclave key that is not in this keys file, a CI key, or a key of another kind `sops` supports, such as a cloud KMS key.
-- A YubiKey counts even when its handle is in this keys file: it can be plugged in elsewhere.
+- **There are three answers:** a key elsewhere opens it, only this machine opens it, or sopsy cannot tell. A ✔ needs evidence of a key elsewhere, and "cannot tell" never comes with one. A project is as good as its worst file.
+- **What sopsy sees comes first.** A key found on this machine is lost with it, whatever `.sopsy.yml` says. A YubiKey counts as elsewhere even when its handle is in this keys file, since it can be plugged in elsewhere. So does a key kept by a service, such as a cloud KMS.
+- **Then what `.sopsy.yml` declares**, which nobody checks: a break-glass key, a key in the `yubikey` store, or a key of a member with another `username`. It counts only when sopsy can see every key of this machine.
+- **Not evidence:** a key nobody declared, a member without a `username`, the user's own key that is not on this machine, a PGP key, and a portable key without a store. The last may be a CI key, and CI does not show a secret again.
+- An Enclave key cannot be stored offline, so a break-glass mark on one is ignored. A keychain or plaintext key of this machine with that mark is "cannot tell".
+- One hardware key can have several public keys (`age1se1…`, `age1tag1…`, `age1tagpq1…`). They hold the same P-256 point, so sopsy compares that.
+- sopsy reads the default keys file and keychain index as well as those an environment variable selects.
+- **What sopsy did not look at** makes the answer "cannot tell", and is named: a symlink, a hard link, a file missing from the working tree or larger than 64 MiB, and rules or globs it cannot follow.
 - Each encrypted file is judged on its own, since files of one project may have different keys.
 - **Recipients come from the encrypted files**, not from `.sops.yaml`, which only says what the next encryption would use. When the two differ, sopsy says so. The advice names `sops updatekeys FILE`, because no sopsy command re-keys a file without a change of members; `sopsy rotate-data-key` keeps the file's recipients.
-- A file that needs keys from several key groups (Shamir secret sharing) is not judged, and sopsy says so.
-- When a key in the keys file has no public key noted above it, sopsy says that it cannot tell.
+- A file that needs keys from several key groups (Shamir secret sharing) is "cannot tell".
 
 ## Real use or a trial
 
@@ -29,4 +34,5 @@ A file with no variable but those of the example `sopsy init` writes says nothin
 - **`sopsy doctor`** checks the current project, then the others in `projects.csv`. A real project gets a red line, a trial a mild note, each with the fix. The exit code stays 0.
 - It never touches a project on a network drive, on a volume that is not mounted, or in an unknown place. It says that it skipped it, and that the list holds only what sopsy has seen on this machine.
 - **`sopsy check`** runs in CI, where there is no keys file, so it cannot answer the question. It only counts: it warns, without failing, when one key alone opens a file of a project in real use.
-- **Folders and counts only.** The names of files and variables need `--verbose`. Values are never read into the report.
+- **The report is made to be pasted.** The current project is "this project", without its path, and the others are only counted. `--verbose` names projects, files and variables, and says so. Values are never read into the report.
+- **Another project cannot harm the report.** Control characters in its paths, names and errors are escaped. Its files are read without waiting and up to a limit, and git gets ten seconds, so a pipe or a huge file cannot hang `doctor`.

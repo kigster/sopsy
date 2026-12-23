@@ -13,6 +13,23 @@ const CHECKSUM_LENGTH: usize = 6;
 ///
 /// The bytes themselves are not returned, since they may be a private key.
 pub(super) fn decode(text: &str) -> Option<(&str, usize)> {
+    let (prefix, payload) = decode_values(text)?;
+    Some((prefix, byte_length(&payload)?))
+}
+
+/// The human-readable part of the public key `text`, and its bytes.
+pub(super) fn decode_public(text: &str) -> Option<(&str, Vec<u8>)> {
+    let (prefix, payload) = decode_values(text)?;
+    let length = byte_length(&payload)?;
+    let bit = |at: usize| payload[at / 5] >> (4 - at % 5) & 1;
+    let bytes = (0..length)
+        .map(|byte| (0..8).fold(0, |sum, at| sum << 1 | bit(byte * 8 + at)))
+        .collect();
+    Some((prefix, bytes))
+}
+
+/// The human-readable part of `text`, and its data in groups of five bits.
+fn decode_values(text: &str) -> Option<(&str, Vec<u8>)> {
     let is_mixed_case = text.bytes().any(|byte| byte.is_ascii_lowercase())
         && text.bytes().any(|byte| byte.is_ascii_uppercase());
     let (prefix, data) = text.rsplit_once('1')?;
@@ -33,8 +50,8 @@ pub(super) fn decode(text: &str) -> Option<(&str, usize)> {
     if checksum_of(&prefix.to_ascii_lowercase(), &values) != 1 {
         return None;
     }
-    let payload = &values[..values.len() - CHECKSUM_LENGTH];
-    Some((prefix, byte_length(payload)?))
+    let payload = values[..values.len() - CHECKSUM_LENGTH].to_vec();
+    Some((prefix, payload))
 }
 
 /// How many bytes the five-bit `values` hold. The bits left over must be fewer
@@ -162,6 +179,8 @@ mod tests {
         for length in 0..40 {
             let text = encode("AGE-PLUGIN-SE-", &vec![0xa5; length]);
             assert_eq!(decode(&text), Some(("AGE-PLUGIN-SE-", length)));
+            let bytes = vec![0xa5; length];
+            assert_eq!(decode_public(&text), Some(("AGE-PLUGIN-SE-", bytes)));
         }
     }
 }
