@@ -67,7 +67,7 @@ impl CreationRules {
     pub(crate) fn load(repo: &Path) -> Result<Option<Self>> {
         let path = repo.join(SOPS_CONFIG_FILE);
         crate::fs_guard::require_real_repo_file(&path)?;
-        match std::fs::read_to_string(path) {
+        match crate::regular_file::read_text(&path) {
             Ok(raw) => Self::parse(&raw).map(Some),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err.into()),

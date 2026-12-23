@@ -11,16 +11,54 @@ use std::path::Path;
 /// all. The file is therefore opened without blocking, and its type is checked
 /// on the open handle, where it can no longer change.
 pub(crate) fn read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
-    let file = open_without_blocking(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(ErrorKind::InvalidInput.into());
-    }
+    let file = open_regular(path)?;
     let mut contents = Vec::new();
     file.take(limit + 1).read_to_end(&mut contents)?;
     if contents.len() as u64 > limit {
         return Err(ErrorKind::FileTooLarge.into());
     }
     Ok(contents)
+}
+
+/// A repository's `.sopsy.yml`, `.sopsy.sha` or `.sops.yaml` is far smaller.
+const TEXT_LIMIT: u64 = 4 << 20;
+
+/// The text of the small configuration file at `path`, under the rules of
+/// [`read`].
+pub(crate) fn read_text(path: &Path) -> io::Result<String> {
+    String::from_utf8(read(path, TEXT_LIMIT)?)
+        .map_err(|_| io::Error::new(ErrorKind::InvalidData, "it is not UTF-8 text"))
+}
+
+/// Whether the regular file at `path` holds `wanted`, which must not be empty.
+/// The file is read a piece at a time, so its size does not matter.
+pub(crate) fn contains(path: &Path, wanted: &[u8]) -> io::Result<bool> {
+    let mut file = open_regular(path)?;
+    let mut piece = vec![0; 64 << 10];
+    let mut seen: Vec<u8> = Vec::new();
+    loop {
+        let length = file.read(&mut piece)?;
+        if length == 0 {
+            return Ok(false);
+        }
+        seen.extend_from_slice(&piece[..length]);
+        if seen.windows(wanted.len()).any(|window| window == wanted) {
+            return Ok(true);
+        }
+        // Keep what may be the start of a match that the next piece ends.
+        seen.drain(..seen.len().saturating_sub(wanted.len() - 1));
+    }
+}
+
+fn open_regular(path: &Path) -> io::Result<File> {
+    let file = open_without_blocking(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "it is not a regular file",
+        ));
+    }
+    Ok(file)
 }
 
 fn open_without_blocking(path: &Path) -> io::Result<File> {
@@ -66,6 +104,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn text_is_found_wherever_the_pieces_meet() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("file");
+        for before in [0, 1, (64 << 10) - 2, (64 << 10) - 1, 64 << 10, 200_000] {
+            let mut contents = vec![b'E'; before];
+            contents.extend_from_slice(b"ENC[x");
+            std::fs::write(&path, &contents).unwrap();
+            assert!(contains(&path, b"ENC[").unwrap(), "{before}");
+            assert!(!contains(&path, b"ENC]").unwrap(), "{before}");
+        }
+        std::fs::write(&path, b"\xff").unwrap();
+        assert_eq!(read_text(&path).unwrap_err().kind(), ErrorKind::InvalidData);
+    }
+
+    #[test]
     #[serial_test::serial]
     fn a_pipe_a_device_and_a_directory_are_refused_at_once() {
         let dir = TempDir::new().unwrap();
@@ -73,8 +126,8 @@ pub(crate) mod tests {
         make_fifo(&fifo);
         for path in [fifo, "/dev/zero".into(), dir.path().into()] {
             let name = path.clone();
-            let result = in_time(move || read(&path, 5));
-            assert!(result.is_err(), "{}", name.display());
+            let (whole, part) = in_time(move || (read(&path, 5), contains(&path, b"x")));
+            assert!(whole.is_err() && part.is_err(), "{}", name.display());
         }
     }
 }

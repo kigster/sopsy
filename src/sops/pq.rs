@@ -120,7 +120,7 @@ pub fn read_repo_file(repo: &Path, name: &str) -> Result<Option<String>> {
         return Ok(None);
     }
     crate::fs_guard::require_real_repo_file(&path)?;
-    Ok(Some(std::fs::read_to_string(path)?))
+    Ok(Some(crate::regular_file::read_text(&path)?))
 }
 
 /// `(3, 12, 0)` → `3.12.0`.
