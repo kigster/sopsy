@@ -315,17 +315,8 @@ mod tests {
     }
 
     fn with_bin<T>(bin: &str, f: impl FnOnce() -> T) -> T {
-        let old = std::env::var_os(BIN_ENV);
-        // SAFETY: serialized.
-        unsafe { std::env::set_var(BIN_ENV, bin) };
-        let result = f();
-        unsafe {
-            match old {
-                Some(v) => std::env::set_var(BIN_ENV, v),
-                None => std::env::remove_var(BIN_ENV),
-            }
-        }
-        result
+        let _env = crate::test_support::EnvGuard::new().set(BIN_ENV, bin);
+        f()
     }
 
     #[test]
