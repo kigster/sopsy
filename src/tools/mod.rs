@@ -7,14 +7,18 @@
 //! lists a recipient that needs a newer tool. See
 //! `docs/decisions/decisions-on-tool-versions.md`.
 
+mod catalog;
 mod hidden_copy;
+mod install_choice;
 mod installer;
 mod repository;
 mod requirement;
 mod tool;
 mod upgrade;
 
+pub use catalog::Package;
 pub use hidden_copy::{HiddenCopy, newer_homebrew_copy};
+pub use install_choice::Installers;
 pub use installer::Installer;
 pub use repository::{
     encrypting_needs, own_yubikey_needs, own_yubikey_tag_keys, rekeying_needs, requirements,
@@ -81,7 +85,7 @@ pub fn ensure(ui: &Ui, requirement: &Requirement) -> Result<Outcome> {
 /// that fails here fails again in the upgrade, which reports it.
 fn warn_about_hidden_copy(tool: Tool, found: Version) {
     if let Some(path) = tool.path()
-        && let Ok(Some(hidden)) = newer_homebrew_copy(tool.name(), &path, found)
+        && let Ok(Some(hidden)) = newer_homebrew_copy(tool.package(), &path, found)
     {
         stderr::warn(hidden.message());
     }

@@ -28,18 +28,6 @@ pub fn is_available() -> bool {
     which::which(brew_bin()).is_ok()
 }
 
-/// Verify Homebrew is available, with an actionable error otherwise.
-pub fn ensure_available() -> Result<()> {
-    if is_available() {
-        return Ok(());
-    }
-    Err(Error::Validation(
-        "Homebrew (`brew`) is required to install dependencies but was not found on PATH. \
-         Install it from https://brew.sh and re-run `sopsy deps`."
-            .to_string(),
-    ))
-}
-
 /// Whether Homebrew installed `formula` and `binary` (the copy on `PATH`) is
 /// Homebrew's, so `brew upgrade <formula>` would replace it. A copy installed
 /// some other way (a downloaded release, a distribution package) is not, even
@@ -107,6 +95,24 @@ pub fn formula_prefix(formula: &str) -> Result<PathBuf> {
             String::from_utf8_lossy(&output.stderr).trim()
         ),
     })
+}
+
+/// Where Homebrew links executables: `/opt/homebrew/bin`, `/usr/local/bin` or
+/// `/home/linuxbrew/.linuxbrew/bin`. Asks `brew --prefix`, and falls back to
+/// the directory `brew` is in.
+pub fn bin_directory() -> Option<PathBuf> {
+    let printed = Command::new(brew_bin())
+        .arg("--prefix")
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .filter(|prefix| !prefix.is_empty());
+    match printed {
+        Some(prefix) => Some(PathBuf::from(prefix).join("bin")),
+        None => Some(which::which(brew_bin()).ok()?.parent()?.to_path_buf()),
+    }
 }
 
 /// Run `brew install <tools…>`, streaming Homebrew's output to the terminal.
@@ -205,6 +211,25 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
+    fn the_bin_directory_comes_from_the_prefix_or_from_brew_itself() {
+        let dir = assert_fs::TempDir::new().unwrap();
+        for (body, expected) in [
+            ("echo /opt/homebrew", PathBuf::from("/opt/homebrew/bin")),
+            ("exit 1", dir.path().to_path_buf()),
+        ] {
+            let script = crate::test_support::write_sh_script(dir.path(), "brew", body);
+            // SAFETY: serialized via `#[serial]`.
+            unsafe { std::env::set_var(BREW_BIN_ENV, script) };
+            assert_eq!(bin_directory(), Some(expected), "{body}");
+        }
+        // SAFETY: serialized via `#[serial]`.
+        unsafe { std::env::set_var(BREW_BIN_ENV, "/nonexistent/sopsy-test-brew") };
+        assert_eq!(bin_directory(), None);
+        clear();
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn the_newest_installed_version_is_reported() {
         let dir = assert_fs::TempDir::new().unwrap();
         for (listing, expected) in [
@@ -242,7 +267,6 @@ mod tests {
         // SAFETY: serialized via `#[serial]`.
         unsafe { std::env::set_var(BREW_BIN_ENV, "/nonexistent/sopsy-test-brew") };
         assert!(!is_available());
-        assert!(ensure_available().is_err());
         assert!(!manages("sops", Path::new("/opt/homebrew/bin/sops")).unwrap());
         clear();
     }

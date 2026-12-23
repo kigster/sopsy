@@ -27,6 +27,38 @@ pub fn is_available() -> bool {
     which::which(cargo_bin()).is_ok()
 }
 
+/// A crates.io crate, installed or to be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Crate {
+    /// Its name on crates.io.
+    pub name: String,
+    /// The installed version, as Cargo lists it; `None` before it is installed.
+    installed: Option<String>,
+}
+
+impl Crate {
+    /// The crate `name`, not installed yet.
+    pub fn named(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            installed: None,
+        }
+    }
+
+    /// The installed version when it is a pre-release (`6.0.0-beta.0`).
+    pub fn pre_release(&self) -> Option<&str> {
+        // Build metadata comes after a `+` and may contain a hyphen.
+        self.installed
+            .as_deref()
+            .filter(|version| version.split('+').next().is_some_and(|v| v.contains('-')))
+    }
+}
+
+/// The directory `cargo install` puts executables in.
+pub fn bin_directory() -> Option<PathBuf> {
+    install_root().map(|root| root.join("bin"))
+}
+
 /// Where `cargo install` puts its `bin` directory: `CARGO_INSTALL_ROOT`, else
 /// `CARGO_HOME`, else `~/.cargo`.
 fn install_root() -> Option<PathBuf> {
@@ -45,8 +77,8 @@ fn install_root() -> Option<PathBuf> {
 /// `cargo install --list`. `Ok(None)` when there is no Cargo, the binary is
 /// elsewhere, no crate lists it, or the crate was built from a local path or a
 /// git repository, which a crates.io build must not replace.
-pub fn crate_providing(binary: &Path) -> Result<Option<String>> {
-    let Some(bin_dir) = install_root().and_then(|root| root.join("bin").canonicalize().ok()) else {
+pub fn crate_providing(binary: &Path) -> Result<Option<Crate>> {
+    let Some(bin_dir) = bin_directory().and_then(|bin| bin.canonicalize().ok()) else {
         return Ok(None);
     };
     let Ok(binary) = binary.canonicalize() else {
@@ -70,7 +102,7 @@ pub fn crate_providing(binary: &Path) -> Result<Option<String>> {
         });
     }
     let listing = String::from_utf8_lossy(&output.stdout);
-    Ok(registry_crate_with(&listing, &name).map(String::from))
+    Ok(registry_crate_with(&listing, &name))
 }
 
 /// Run `cargo install --locked <crate_name>`, which builds the newest release
@@ -112,7 +144,7 @@ fn command() -> Command {
 /// ```
 ///
 /// A crate with a source in parentheses did not come from crates.io.
-fn registry_crate_with<'a>(listing: &'a str, binary: &str) -> Option<&'a str> {
+fn registry_crate_with(listing: &str, binary: &str) -> Option<Crate> {
     let mut current = None;
     for line in listing.lines() {
         if line.starts_with(char::is_whitespace) {
@@ -120,13 +152,22 @@ fn registry_crate_with<'a>(listing: &'a str, binary: &str) -> Option<&'a str> {
                 return current;
             }
         } else {
-            current = line
-                .split_whitespace()
-                .next()
-                .filter(|_| !line.contains('('));
+            current = listed_crate(line);
         }
     }
     None
+}
+
+/// The crate of a `ykman-cli v0.9.0:` line, unless it names another source.
+fn listed_crate(line: &str) -> Option<Crate> {
+    if line.contains('(') {
+        return None;
+    }
+    let (name, version) = line.trim_end_matches(':').split_once(' ')?;
+    Some(Crate {
+        name: name.to_string(),
+        installed: Some(version.trim_start_matches('v').to_string()),
+    })
 }
 
 #[cfg(all(test, unix))]
@@ -187,7 +228,11 @@ ykman-cli v0.9.0:
     #[serial_test::serial]
     fn the_crate_is_looked_up_from_the_binary() {
         let cargo = FakeCargo::new(0, 0);
-        let provider = |name| crate_providing(&cargo.bin(name)).unwrap();
+        let provider = |name| {
+            crate_providing(&cargo.bin(name))
+                .unwrap()
+                .map(|provider| provider.name)
+        };
         assert_eq!(
             provider("age-plugin-yubikey").as_deref(),
             Some("age-plugin-yubikey")
@@ -196,6 +241,19 @@ ykman-cli v0.9.0:
         assert_eq!(provider("unlisted"), None);
         assert_eq!(provider("my-tool"), None, "built from a local path");
         assert_eq!(provider("no-such-file"), None);
+    }
+
+    #[test]
+    fn a_pre_release_is_told_by_its_version() {
+        let installed = |version: &str| listed_crate(&format!("ykman-cli v{version}:")).unwrap();
+        assert_eq!(
+            installed("6.0.0-beta.0").pre_release(),
+            Some("6.0.0-beta.0")
+        );
+        for stable in ["6.0.0", "6.0.0+build-7"] {
+            assert_eq!(installed(stable).pre_release(), None, "{stable}");
+        }
+        assert_eq!(Crate::named("ykman-cli").pre_release(), None);
     }
 
     #[test]
@@ -220,6 +278,7 @@ ykman-cli v0.9.0:
         assert_eq!(
             crate_providing(&other.path().join("bin/ykman"))
                 .unwrap()
+                .map(|provider| provider.name)
                 .as_deref(),
             Some("ykman-cli")
         );

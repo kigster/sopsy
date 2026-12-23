@@ -218,6 +218,7 @@ mod tests {
                 Command::Deps(DepsArgs {
                     check: false,
                     dry_run: true,
+                    upgrade: false,
                 })
             )
             .is_ok()

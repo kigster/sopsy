@@ -195,6 +195,7 @@ mod tests {
         assert!(!checks_before(&Command::Deps(DepsArgs {
             check: false,
             dry_run: true,
+            upgrade: false,
         })));
         assert!(!checks_before(&Command::Completion(CompletionArgs {
             shell: clap_complete::Shell::Bash,

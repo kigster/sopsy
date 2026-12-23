@@ -141,7 +141,7 @@ pub enum Command {
     /// CI gate: verify the repo's encrypted-secrets hygiene (exit 0/1).
     Check,
 
-    /// Install sopsy's external tools with Homebrew, and upgrade outdated ones.
+    /// Install sopsy's external tools with Homebrew or Cargo, and upgrade them.
     Deps(DepsArgs),
 
     /// Generate a shell completion script (bash, zsh, fish, …).
@@ -641,6 +641,13 @@ pub struct DepsArgs {
     /// Print the install and upgrade commands that would run, without running them.
     #[arg(long)]
     pub dry_run: bool,
+
+    /// Also upgrade every installed tool to its latest release, even one that
+    /// is new enough for sopsy, with Homebrew or Cargo, whichever installed it.
+    /// The flag is the consent: it never asks. Cargo compiles from source and
+    /// can take minutes.
+    #[arg(long, conflicts_with = "check")]
+    pub upgrade: bool,
 }
 
 /// Arguments for `sopsy completion`.

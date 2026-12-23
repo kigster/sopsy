@@ -56,6 +56,22 @@ sops on this machine would fail half way, so these stop first, and name the miss
 - The version (or the helper) is checked again after the upgrade.
 - An old `age-plugin-yubikey` is upgraded only once the helpers are on `PATH`. Without them, the `age1yubikey1…` keys of 0.5.x are the only ones that work, and the upgrade would take them away.
 
+## A missing tool comes from the package manager first on `PATH`
+
+- sopsy compares where Homebrew's `bin` (`brew --prefix`) and Cargo's (`CARGO_INSTALL_ROOT`, `CARGO_HOME`, then `~/.cargo`) are on `PATH`, symlinks resolved. The first one installs, so the copy just installed is the one that runs.
+- Homebrew has every tool. Cargo is a choice only for a tool with a `crate_name` in `src/tools/catalog.rs`: today `age-plugin-yubikey`.
+- Only one of them on `PATH`, or only one installed: that one, where it has the tool. Neither on `PATH`: Homebrew.
+- `ykman` comes from Homebrew even when Cargo is first: its crate, `ykman-cli`, has only pre-releases. Flip `crate_name` once a stable one is out.
+- After installing, sopsy checks that the new copy is the one on `PATH`, and warns when it is not.
+- `init` offers the same commands.
+
+## `deps --upgrade` brings every tool to its latest release
+
+- The flag is the consent, with or without a terminal. `--check` with it is a usage error.
+- Each copy is upgraded by the table above. One failure does not stop the others; `deps` lists them and exits non-zero.
+- A Cargo pre-release is left alone. Cargo picks stable versions only, so it would fail or go backwards.
+- It upgrades `age-plugin-yubikey` even without age's helpers on `PATH`, unlike the offers: the user asked for the latest. Existing `age1yubikey1…` keys keep working.
+
 ## Consent
 
 - `-y`/`--yes` or `SOPSY_ASSUME_YES`, or a yes at a terminal (`tools::confirm`). With neither, sopsy never upgrades: a missing terminal is not consent to change the system.

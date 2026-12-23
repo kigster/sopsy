@@ -60,7 +60,7 @@ fn prompt(requirement: &Requirement, found: Version, installer: &Installer) -> S
     format!(
         "{}.{caveat} Upgrade it now with `{}`?",
         requirement.outdated_message(found),
-        installer.upgrade_command(requirement.tool)
+        installer.upgrade_command()
     )
 }
 
@@ -71,7 +71,7 @@ fn prompt(requirement: &Requirement, found: Version, installer: &Installer) -> S
 /// ends the command, where a no lets it carry on without the upgrade.
 pub fn upgrade_outdated(ui: &Ui, requirement: &Requirement, found: Version) -> Result<Upgrade> {
     let tool = requirement.tool;
-    let installer = match tool.path().map(|path| Installer::of(tool, &path)) {
+    let installer = match tool.path().map(|path| Installer::of(tool.package(), &path)) {
         Some(Ok(Some(installer))) => installer,
         Some(Ok(None)) | None => return Ok(Upgrade::NotManaged),
         Some(Err(err)) => return Ok(Upgrade::Failed(err)),
@@ -80,7 +80,7 @@ pub fn upgrade_outdated(ui: &Ui, requirement: &Requirement, found: Version) -> R
     // upgrade, not a failed command: `sopsy decrypt` must still run.
     match confirm(ui, requirement, found, &installer) {
         Ok(true) => Ok(run_upgrade(requirement, found, &installer)),
-        Ok(false) => Ok(Upgrade::Declined(installer.upgrade_command(tool))),
+        Ok(false) => Ok(Upgrade::Declined(installer.upgrade_command())),
         Err(Error::Canceled) => Err(Error::Canceled),
         Err(err) => Ok(Upgrade::Failed(err)),
     }
@@ -89,7 +89,7 @@ pub fn upgrade_outdated(ui: &Ui, requirement: &Requirement, found: Version) -> R
 /// Run `installer`'s upgrade and check `requirement` again.
 fn run_upgrade(requirement: &Requirement, found: Version, installer: &Installer) -> Upgrade {
     let tool = requirement.tool;
-    let command = installer.upgrade_command(tool);
+    let command = installer.upgrade_command();
     stderr::info(format!(
         "{}; running `{command}`",
         requirement.outdated_message(found)
@@ -97,7 +97,7 @@ fn run_upgrade(requirement: &Requirement, found: Version, installer: &Installer)
     if let Some(caveat) = installer.caveat() {
         stderr::info(caveat);
     }
-    if let Err(err) = installer.upgrade(tool) {
+    if let Err(err) = installer.upgrade() {
         return Upgrade::Failed(err);
     }
     match requirement.status() {
@@ -121,7 +121,7 @@ impl Upgrade {
             "upgrade {} yourself to {} or newer ({})",
             requirement.location(),
             display_version(requirement.minimum),
-            requirement.tool.releases()
+            requirement.tool.package().releases
         );
         let outdated = requirement.outdated_message(found);
         match self {
@@ -154,11 +154,16 @@ impl Upgrade {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cargo::Crate;
     use crate::tools::{SOPS_POST_QUANTUM, YUBIKEY_TAG};
     use crate::ui::Answer;
 
+    fn homebrew(formula: &str) -> Installer {
+        Installer::Homebrew(formula.into())
+    }
+
     fn agrees(ui: &Ui) -> bool {
-        confirm(ui, &SOPS_POST_QUANTUM, (3, 11, 0), &Installer::Homebrew).unwrap()
+        confirm(ui, &SOPS_POST_QUANTUM, (3, 11, 0), &homebrew("sops")).unwrap()
     }
 
     #[test]
@@ -176,7 +181,7 @@ mod tests {
     #[test]
     fn the_prompt_shows_the_command_and_cargos_caveat() {
         let found = (0, 5, 1);
-        let homebrew = prompt(&YUBIKEY_TAG, found, &Installer::Homebrew);
+        let homebrew = prompt(&YUBIKEY_TAG, found, &homebrew("age-plugin-yubikey"));
         assert!(
             homebrew.starts_with("age-plugin-yubikey 0.5.1 is older than 0.6.0, which"),
             "{homebrew}"
@@ -186,7 +191,11 @@ mod tests {
             "{homebrew}"
         );
         assert!(!homebrew.contains("minutes"), "{homebrew}");
-        let cargo = prompt(&YUBIKEY_TAG, found, &Installer::Cargo("some-crate".into()));
+        let cargo = prompt(
+            &YUBIKEY_TAG,
+            found,
+            &Installer::Cargo(Crate::named("some-crate")),
+        );
         assert!(
             cargo.contains("Cargo compiles it from source, which can take minutes."),
             "{cargo}"

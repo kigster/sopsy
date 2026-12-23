@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use super::catalog::Package;
 use crate::error::{Error, Result};
 use crate::hardware::yubikey;
 use crate::{age, sops};
@@ -25,8 +26,7 @@ impl Tool {
     /// Every checked tool.
     pub const ALL: [Tool; 3] = [Tool::Sops, Tool::Age, Tool::YubikeyPlugin];
 
-    /// The tool's name, which is also its Homebrew formula and its name in
-    /// `sopsy deps`.
+    /// The tool's name, as in `sopsy deps` and the catalog.
     pub fn name(self) -> &'static str {
         match self {
             Tool::Sops => sops::SOPS_BIN,
@@ -58,13 +58,9 @@ impl Tool {
         }
     }
 
-    /// Where to download a release by hand.
-    pub fn releases(self) -> &'static str {
-        match self {
-            Tool::Sops => "https://github.com/getsops/sops/releases",
-            Tool::Age => "https://github.com/FiloSottile/age/releases",
-            Tool::YubikeyPlugin => "https://github.com/str4d/age-plugin-yubikey/releases",
-        }
+    /// Its entry in the catalog of tools sopsy installs.
+    pub fn package(self) -> &'static Package {
+        Package::named(self.name()).expect("the catalog lists every checked tool")
     }
 }
 
@@ -99,6 +95,13 @@ pub fn parse_output(tool: &str, output: &std::process::Output) -> Result<Version
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_catalog_lists_every_checked_tool() {
+        for tool in Tool::ALL {
+            assert_eq!(tool.package().name, tool.name());
+        }
+    }
 
     #[test]
     fn a_version_is_read_or_the_reason_is_given() {
