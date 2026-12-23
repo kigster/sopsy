@@ -301,7 +301,7 @@ sequenceDiagram
 ```
 
 - Each decrypted file asks 1Password once. According to 1Password, one approval lasts [10 minutes of inactivity in that terminal](https://www.1password.dev/cli/app-integration-security/), so re-keying many files should not ask each time.
-- When 1Password does not answer within 2 minutes, sopsy gives up. `SOPSY_VAULT_TIMEOUT` sets another number of seconds. After a few seconds without an answer it tells you what it is waiting for.
+- When 1Password does not answer within 2 minutes, sopsy gives up. `SOPSY_VAULT_TIMEOUT` sets another number of seconds. After a few seconds without an answer it tells you what it is waiting for. It stops only the `op` it started: if that `op` has started a program that still runs, `sopsy decrypt` can wait longer. Press Ctrl-C to end them all.
 - `~/.config/sopsy/vaults.txt` lists your 1Password keys: public keys and item IDs, no secret. If you set `SOPSY_KEYS_FILE`, only the `vaults.txt` beside that file counts.
 - If you have set `SOPS_AGE_KEY_CMD` yourself, sopsy leaves it alone and says that your 1Password key is not used.
 - A hardware key and a 1Password key can be used side by side. When 1Password is locked, the other key still decrypts.
