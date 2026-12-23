@@ -836,32 +836,13 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn system_username_falls_back_to_none_when_unset() {
-        // Snapshot and clear both vars, then restore them afterwards.
-        let saved: Vec<(&str, Option<String>)> = ["USER", "LOGNAME"]
-            .iter()
-            .map(|k| (*k, std::env::var(k).ok()))
-            .collect();
-        // SAFETY: serialized via `#[serial]`.
-        unsafe {
-            std::env::remove_var("USER");
-            std::env::remove_var("LOGNAME");
-        }
+        let env = crate::test_support::EnvGuard::new()
+            .remove("USER")
+            .remove("LOGNAME");
         assert_eq!(system_username(), None);
         // An empty value is also treated as absent.
-        // SAFETY: serialized via `#[serial]`.
-        unsafe {
-            std::env::set_var("USER", "   ");
-        }
+        let _env = env.set("USER", "   ");
         assert_eq!(system_username(), None);
-        // SAFETY: restore the original environment.
-        unsafe {
-            for (k, v) in saved {
-                match v {
-                    Some(val) => std::env::set_var(k, val),
-                    None => std::env::remove_var(k),
-                }
-            }
-        }
     }
 
     #[test]
@@ -939,6 +920,7 @@ mod tests {
     /// and a symlinked one is refused with its target untouched.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn mutate_keeps_the_mode_and_refuses_a_link() {
         use std::os::unix::fs::PermissionsExt;
         let (dir, path) = sops_yaml("creation_rules:\n  - path_regex: x\n    age: age1a\n");
@@ -991,6 +973,7 @@ mod tests {
     /// mode, and refuses a link at a restored path with the target untouched.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn restore_keeps_modes_and_refuses_a_link() {
         let dir = TempDir::new().unwrap();
         let snapshot = old_snapshot(dir.path());
@@ -1013,6 +996,7 @@ mod tests {
     /// following a link swapped in after their own checks.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn sops_yaml_writes_refuse_a_link_swapped_in_before_the_open() {
         use crate::fs_guard::race::swap_in_link;
         let (dir, path) = sops_yaml("creation_rules:\n  - path_regex: x\n    age: age1a\n");
