@@ -20,7 +20,6 @@ mod support;
 use std::path::Path;
 use std::process::Command as StdCommand;
 
-use assert_cmd::Command;
 use assert_fs::TempDir;
 use predicates::prelude::*;
 
@@ -117,7 +116,11 @@ impl Sandbox {
     }
 
     fn sopsy(&self, args: &[&str]) -> assert_cmd::assert::Assert {
-        let mut command = Command::cargo_bin("sopsy").unwrap();
+        self.command(args).assert()
+    }
+
+    fn command(&self, args: &[&str]) -> assert_cmd::Command {
+        let mut command = support::sopsy();
         command
             .current_dir(self.path())
             .args(args)
@@ -132,7 +135,7 @@ impl Sandbox {
             )
             .env_remove("SOPSY_PRIVATE_KEY_STORE_PRIORITY")
             .env_remove("SOPS_AGE_KEY");
-        command.assert()
+        command
     }
 
     fn read(&self, name: &str) -> String {
@@ -394,4 +397,26 @@ fn a_pending_tag_key_without_a_store_still_loads() {
         .sopsy(&["approve", "carol", "--allow-expired"])
         .success();
     assert!(sandbox.read(".sops.yaml").contains(TAG));
+}
+
+/// A debug build will not save a key in the developer's own keys file, so it
+/// must not make one either: a YubiKey slot would hold a key nobody can use.
+/// The "developer's" file here is in Cargo's target directory.
+#[test]
+fn a_debug_build_refuses_before_a_slot_is_used() {
+    let config = support::private_home::path().join("moved-config");
+    let sandbox = Sandbox::new(&[]);
+    sandbox.install_plugin("0.6.0");
+    sandbox
+        .command(&["recipient", "keygen", "--store", "yubikey"])
+        // Without `HOME`, an `XDG_CONFIG_HOME` counts as the developer's.
+        .env_remove("HOME")
+        .env("XDG_CONFIG_HOME", &config)
+        .env("SOPSY_KEYS_FILE", config.join("sops/age/keys.txt"))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("refuses to write"));
+    assert!(!config.exists());
+    let log = sandbox.read("plugin.log");
+    assert!(!log.contains("--generate"), "{log}");
 }

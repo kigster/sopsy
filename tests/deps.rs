@@ -27,7 +27,7 @@ fn present(dir: &Path, name: &str) {
 
 /// `sopsy` with a clean `SOPSY_BREW_BIN` so only the test's `PATH` decides.
 fn sopsy() -> Command {
-    let mut cmd = Command::cargo_bin("sopsy").unwrap();
+    let mut cmd = support::sopsy();
     cmd.env_remove("SOPSY_BREW_BIN");
     cmd
 }
@@ -117,8 +117,7 @@ fn honors_brew_bin_override() {
         &format!("#!/bin/sh\necho \"$@\" >> {log:?}\nexit 0\n"),
     );
 
-    Command::cargo_bin("sopsy")
-        .unwrap()
+    support::sopsy()
         .args(["deps", "-y"])
         .env("PATH", bin.path())
         .env("SOPSY_BREW_BIN", brew_dir.path().join("fake-brew"))

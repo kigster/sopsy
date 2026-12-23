@@ -7,6 +7,8 @@
 //! CI runner as well as on macOS. The doctor is informational and must always
 //! exit 0, which every test asserts.
 
+mod support;
+
 use std::path::Path;
 use std::process::Command as StdCommand;
 
@@ -17,7 +19,7 @@ use predicates::prelude::*;
 /// Build a `Command` for the compiled `sopsy` binary, running non-interactively
 /// in `dir`.
 fn sopsy_in(dir: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("sopsy").expect("binary `sopsy` should build");
+    let mut cmd = support::sopsy();
     cmd.env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew"); // never run a real `brew` from tests
     cmd.current_dir(dir).args(["--non-interactive", "doctor"]);
     cmd

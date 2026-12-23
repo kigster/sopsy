@@ -30,7 +30,7 @@ fn fake_sops(dir: &Path) -> PathBuf {
 /// `sopsy decrypt` of a dummy file, with the fake sops and a private HOME.
 fn decrypt(dir: &Path) -> Command {
     std::fs::write(dir.join(".env.encrypted"), "dummy\n").unwrap();
-    let mut cmd = Command::cargo_bin("sopsy").unwrap();
+    let mut cmd = support::sopsy();
     cmd.current_dir(dir)
         .env("HOME", dir)
         .env("XDG_CONFIG_HOME", dir.join("config"))

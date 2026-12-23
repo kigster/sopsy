@@ -1,10 +1,12 @@
 //! Integration tests for `sopsy completion`.
 
+mod support;
+
 use assert_cmd::Command;
 use predicates::prelude::*;
 
 fn sopsy() -> Command {
-    let mut cmd = Command::cargo_bin("sopsy").unwrap();
+    let mut cmd = support::sopsy();
     cmd.env("SOPSY_BREW_BIN", "/nonexistent/sopsy-test-brew"); // never run a real `brew` from tests
     cmd
 }

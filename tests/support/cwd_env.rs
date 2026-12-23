@@ -5,6 +5,8 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::thread;
 
+use super::private_home::{self, KEY_VARIABLES};
+
 /// Changes the working directory and environment variables of the test process
 /// and puts both back when dropped, so a panicking test cannot strand the next.
 ///
@@ -29,10 +31,19 @@ pub struct CwdEnvGuard {
 
 impl CwdEnvGuard {
     pub fn new() -> Self {
-        Self {
+        let mut guard = Self {
             original_cwd: env::current_dir().expect("the working directory should exist"),
             original_vars: Vec::new(),
+        };
+        // sopsy runs in this process here, so it must not see the developer's
+        // own keys either.
+        for name in KEY_VARIABLES {
+            guard.remove_var(name);
         }
+        for (name, value) in private_home::variables() {
+            guard.set_var(name, value);
+        }
+        guard
     }
 
     #[track_caller]

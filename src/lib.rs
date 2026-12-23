@@ -33,6 +33,7 @@ pub mod help;
 pub mod keystore;
 pub(crate) mod platform;
 pub(crate) mod preflight;
+pub(crate) mod real_home_guard;
 pub mod sops;
 #[cfg(test)]
 pub(crate) mod test_support;
