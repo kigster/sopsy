@@ -33,6 +33,7 @@ use crate::error::{Error, Result};
 
 mod checklist;
 mod fatal;
+pub(crate) mod secret_screen;
 pub mod stderr;
 
 pub use fatal::{print_fatal, set_color_flag};

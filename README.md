@@ -87,6 +87,7 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 > - **`sopsy init` stops at a `.sopsy.yml` it cannot read,** or one that fails its checksum, instead of replacing it without a word. Correct the file, or run `sopsy doctor` to accept an edit made by hand.
 > - **`sopsy init` in a repository that has members makes no key and admits nobody.** It used to replace the member list with a new admin, whose key could not open the existing files. Use `sopsy join` or `sopsy recipient rotate`. Existing members and settings now stay; a flag changes only its own setting.
 > - **`sopsy init --overwrite` lists what will be lost and asks.** Without a terminal it now needs `-y`.
+> - **`sopsy recipient ci` no longer writes `ci.private` and `ci.public`,** and its `-o`/`--output` and `--overwrite` flags are gone. A script that read the file must pass the command that stores the key: `sopsy recipient ci --pipe-to 'gh secret set SOPS_AGE_KEY'`. Without a terminal that flag is now required, and `SOPSY_ASSUME_YES` does not replace it. The command gets only the `AGE-SECRET-KEY-…` line, without the comments the file had. `recipient break-glass` still writes its files.
 >
 > **Breaking changes between 2.2.0 → 2.3.0**
 >
@@ -179,7 +180,7 @@ Secrets reach your programs without a plaintext file: `sopsy run` puts them in o
 - **Post-quantum keys by default** - new `keychain`, `1password`, break-glass and CI keys are hybrid ML-KEM-768 + X25519 (`--pq` insists, `--no-pq` makes a classic key). They need sops 3.12.0+, which sopsy checks before most commands and can upgrade with `brew upgrade sops`.
 - **One-value edits and data-key rotation** - `sopsy set` / `unset` change one value without an editor (the value travels on stdin); `sopsy rotate-data-key` re-encrypts every file under a new data key.
 - **Break-glass ceremony** - `sopsy recipient break-glass` generates a portable emergency key, hands it off for offline storage, then deletes the local copy.
-- **CI decryption ceremony** - `sopsy recipient ci` runs the same guided flow to give your pipeline a portable decryption key: one CI secret (`SOPS_AGE_KEY`) and your workflows can decrypt - [CI setup guide](docs/ci.md).
+- **CI decryption ceremony** - `sopsy recipient ci` gives your pipeline a portable decryption key: one CI secret (`SOPS_AGE_KEY`) and your workflows can decrypt. The key goes straight into your CI's secret store (`--pipe-to 'gh secret set SOPS_AGE_KEY'`), never to disk - [CI setup guide](docs/ci.md).
 - **Config integrity checksum** - `.sopsy.sha` (SHA-256 of `.sopsy.yml` + the admin public key) is refreshed on every write and verified on every read, so hand edits are surfaced instead of silently trusted; `sopsy doctor` repairs it.
 - **SOPS key rotation** - every membership change re-wraps the existing secrets via `sops updatekeys`.
 - **Safe defaults & a CI gate** - `sopsy check` enforces nine hygiene invariants and exits non-zero on any violation.

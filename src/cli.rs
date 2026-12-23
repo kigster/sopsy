@@ -344,7 +344,7 @@ Examples:
 
   # CI never runs `init`: runners have no Enclave or YubiKey. After init,
   # give CI its own portable key, stored as the `SOPS_AGE_KEY` CI secret
-  sopsy recipient ci
+  sopsy recipient ci --pipe-to 'gh secret set SOPS_AGE_KEY'
 
   # Emergency key: interactive runs create it; after an unattended run, do it here
   sopsy recipient break-glass";
@@ -768,8 +768,9 @@ pub enum RecipientCommand {
     /// Generate a portable break-glass emergency key for offline storage.
     BreakGlass(RecipientBreakGlassArgs),
 
-    /// Generate a portable CI decryption key and register it as a recipient
-    /// (store the private half as a CI secret named `SOPS_AGE_KEY`).
+    /// Generate a portable CI decryption key, hand it to your CI's secret store
+    /// (as `SOPS_AGE_KEY`), and register it as a recipient. The private key is
+    /// never written to disk.
     Ci(RecipientCiArgs),
 }
 
@@ -862,20 +863,23 @@ pub struct RecipientBreakGlassArgs {
 
 /// Arguments for `sopsy recipient ci`.
 #[derive(Debug, Args)]
+#[command(after_help = "\
+Examples:
+  # GitHub Actions, with the GitHub CLI
+  sopsy recipient ci --pipe-to 'gh secret set SOPS_AGE_KEY'
+
+  # Any other CI: copy the key off the screen into its secret store
+  sopsy recipient ci")]
 pub struct RecipientCiArgs {
-    /// Output path prefix; writes `<output>.private` and `<output>.public`.
-    /// Both files are deleted from disk after you confirm the private key is
-    /// stored in your CI provider's secret store.
-    #[arg(short = 'o', long = "output", default_value = "ci")]
-    pub output: PathBuf,
+    /// Send the private key to this command's standard input, on one line, and
+    /// register it only if the command succeeds. sopsy runs it with `sh`.
+    /// Required without a terminal; without it, the key is shown once.
+    #[arg(long = "pipe-to", value_name = "COMMAND")]
+    pub pipe_to: Option<String>,
 
     /// Recipient name to record (defaults to `ci`).
     #[arg(long = "name")]
     pub name: Option<String>,
-
-    /// Overwrite the `<output>.private` / `<output>.public` files if they exist.
-    #[arg(long)]
-    pub overwrite: bool,
 
     /// Skip running `sops updatekeys` after editing `.sops.yaml`.
     #[arg(long)]

@@ -325,20 +325,31 @@ sopsy recipient break-glass -o break-glass
 
 ### `recipient ci`
 
-Give your CI pipeline decryption access, in the same guided ceremony as break-glass: generate a **portable** age key (CI runners have no Secure Enclave), write `<output>.private` / `<output>.public`, walk you through storing the key as a CI secret, wait for ENTER, then delete the local files and register the key as an ordinary recipient (re-keying every secret). Only **one** CI secret is needed - `SOPS_AGE_KEY`, holding the *private* half (that's the variable `sops` reads identities from, and sopsy never overrides it). The public half needs no secret: it isn't sensitive, and the ceremony commits it to `.sopsy.yml` / `.sops.yaml` as the recipient.
+Give your CI pipeline decryption access: generate a **portable** age key (CI runners have no Secure Enclave), hand its private half to your CI's secret store, then register its public half as an ordinary recipient and re-key every secret. Only **one** CI secret is needed, `SOPS_AGE_KEY`: that is the variable `sops` reads identities from, and sopsy never overrides it. The public half needs no secret: it is committed to `.sopsy.yml` / `.sops.yaml` as the recipient.
 
-| Argument / Flag       | Description                                                                  |
-| --------------------- | ---------------------------------------------------------------------------- |
-| `-o, --output <FILE>` | Output prefix (default `ci`); writes `<output>.private` / `<output>.public`. |
-| `--name <NAME>`       | Recipient name to record (defaults to `ci`).                                 |
-| `--overwrite`         | Overwrite the `.private` / `.public` files if they already exist.            |
-| `--no-updatekeys`     | Skip the `sops updatekeys` re-encryption step.                               |
-| `--pq` / `--no-pq`    | A post-quantum key (the default) or a classic X25519 one: use `--no-pq` while CI pins a sops older than 3.12.0. |
+The private key is **never written to disk**. There are two ways to store it:
+
+- **`--pipe-to '<command>'`** sends it to the command's standard input, on one line. sopsy runs the command with `sh`, and it works without a terminal too. The key is never in an argument, an environment variable or sopsy's output.
+- **At a terminal, without the flag,** sopsy shows it once, waits for ENTER, then clears it from the screen. Your terminal's scrollback, tmux or a session recording may still hold it, so prefer `--pipe-to`. `SOPSY_ASSUME_YES` does not skip the wait.
+
+Without a terminal and without `--pipe-to`, the command refuses before it makes a key.
+
+| Argument / Flag         | Description                                                                  |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| `--pipe-to <COMMAND>`   | Send the private key to this command's standard input.                       |
+| `--name <NAME>`         | Recipient name to record (defaults to `ci`).                                 |
+| `--no-updatekeys`       | Skip the `sops updatekeys` re-encryption step.                               |
+| `--pq` / `--no-pq`      | A post-quantum key (the default) or a classic X25519 one: use `--no-pq` while CI pins a sops older than 3.12.0. |
 
 ```bash
-sopsy recipient ci                                  # ceremony: generate → store → delete → register
-gh secret set SOPS_AGE_KEY < ci.private             # (the ceremony prints this for you)
+sopsy recipient ci --pipe-to 'gh secret set SOPS_AGE_KEY'   # GitHub, with its CLI
+sopsy recipient ci                                          # any CI: copy it off the screen
 ```
+
+The recipient is registered only after the key was stored:
+
+- **The command fails, or ends without reading the key:** nothing is registered and no file changes. In a pipeline such as `a | b`, only the exit status of the last command counts.
+- **Re-keying fails after the key was stored:** sopsy puts the repository files back and says so. The stored key then decrypts nothing. Fix the cause and run the command again: it makes a new key, which must replace the stored one.
 
 A workflow can then decrypt with nothing but `sops` installed - no `age`, no `age-plugin-se`, and it works on Linux runners:
 
@@ -722,4 +733,4 @@ eval "$(sopsy completion zsh)"
 | `SOPSY_AGE_KEYGEN_BIN`             | Override the `age-keygen` binary path (used by break-glass; for testing).                                                             |
 | `SOPSY_BREW_BIN`                   | Override the `brew` binary that `sopsy deps`, `init` and the tool checks run (for testing). |
 | `SOPSY_CARGO_BIN`                  | Override the `cargo` binary that upgrades a tool installed with Cargo (for testing). |
-| `SOPSY_ASSUME_YES`                 | Assume interactive confirmations (break-glass press-ENTER, `approve` vouch, upgrading an outdated tool). Any value counts, `0` included; unset it to be asked. For automation/CI only. |
+| `SOPSY_ASSUME_YES`                 | Assume interactive confirmations (break-glass press-ENTER, but not the one of `recipient ci`; `approve` vouch, upgrading an outdated tool). Any value counts, `0` included; unset it to be asked. For automation/CI only. |

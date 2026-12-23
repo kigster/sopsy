@@ -44,6 +44,7 @@ pub(crate) mod preflight;
 pub(crate) mod projects;
 pub(crate) mod real_home_guard;
 pub(crate) mod regular_file;
+pub(crate) mod secret_memory;
 pub mod sops;
 #[cfg(test)]
 pub(crate) mod test_support;

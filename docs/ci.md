@@ -37,21 +37,20 @@ exec sopsy check
 One-time setup, performed by **any active member** (someone who can already decrypt):
 
 ```bash
-# 1. Run the guided ceremony. It generates a portable age key, walks you
-#    through storing it as a CI secret, then deletes the local files and
-#    registers the key as the `ci` recipient (re-keying every secret).
-sopsy recipient ci
+# 1. Generate a portable age key and store its private half as ONE CI secret,
+#    under the name `sops` reads identities from. sopsy sends the key to the
+#    command's standard input and never writes it to disk. Then it registers
+#    the key as the `ci` recipient (re-keying every secret).
+sopsy recipient ci --pipe-to 'gh secret set SOPS_AGE_KEY'
 
-# 2. When prompted, add ONE secret to your CI provider - the private half,
-#    under the name `sops` actually reads identities from:
-gh secret set SOPS_AGE_KEY < ci.private
-#    (or GitHub UI: Settings → Secrets and variables → Actions → New repository secret)
+#    Without a command for your CI's secret store, run `sopsy recipient ci` at
+#    a terminal: it shows the key once for you to copy, and clears it on ENTER.
+#    (GitHub UI: Settings → Secrets and variables → Actions → New repository secret)
 
-# 3. Press ENTER - sopsy deletes ci.private / ci.public locally.
 #    The public half needs no secret: it is committed to .sopsy.yml/.sops.yaml
 #    as the recipient.
 
-# 4. Commit the registration and the re-wrapped secrets.
+# 2. Commit the registration and the re-wrapped secrets.
 git add .sopsy.yml .sopsy.sha .sops.yaml *.encrypted
 git commit -m "Add CI recipient"
 ```

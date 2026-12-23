@@ -198,7 +198,7 @@ fn person(directory: &Path, name: &str) -> Person {
     let keys_file = directory.join(format!("{name}.txt"));
     std::fs::write(&keys_file, &pair.identity).unwrap();
     Person {
-        public_key: pair.public_key,
+        public_key: pair.public_key.clone(),
         keys_file,
     }
 }

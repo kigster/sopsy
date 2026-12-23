@@ -43,6 +43,13 @@ Decided 2026-12-23, issue #109. The owner's rule: "The only plaintext keys ever 
 - **Migration is `sopsy recipient rotate`**, not a new command. It never edits or deletes the old secret, because other repositories and unmerged branches may need it. It says where the secret is and when removing it is safe.
 - **A machine where no store works gets an error before a key is made**, with each store's reason. On headless Linux that leaves 1Password with a service account.
 
+## Portable keys
+
+- Only a break-glass key is written to disk, because the owner stores those files by hand. `recipient break-glass` deletes them once their storage is confirmed.
+- `recipient ci` keeps the private key in memory. It goes to a command's standard input (`--pipe-to`), or onto the screen once. Never an argument, an environment variable or a file, which other programs can read.
+- A public key is registered only after the private key was stored. For `--pipe-to` that means exit status 0 and all of the input read. `SOPSY_ASSUME_YES` cannot stand in for reading the key off the screen.
+- Clearing the screen is best effort, and sopsy says that scrollback may still hold the key.
+
 ## `init` flag help
 
 - `--store` on `init` applies to the admin only; members choose theirs with `sopsy join --store`.

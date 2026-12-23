@@ -28,7 +28,10 @@ use crate::{age, git, sops};
 
 /// Conventional name of the `sops` configuration file.
 mod ceremony;
+mod ci_key;
 mod discovery;
+mod key_pipe;
+mod portable_key;
 mod rotate;
 
 pub(crate) use ceremony::break_glass_in_init;
@@ -69,7 +72,7 @@ pub fn run(ui: &Ui, command: &RecipientCommand) -> Result<()> {
         RecipientCommand::Keygen(args) => keygen(ui, args),
         RecipientCommand::Rotate(args) => rotate::rotate(ui, args),
         RecipientCommand::BreakGlass(args) => ceremony::break_glass(ui, args),
-        RecipientCommand::Ci(args) => ceremony::ci(ui, args),
+        RecipientCommand::Ci(args) => ci_key::ci(ui, args),
     }
 }
 
@@ -365,6 +368,14 @@ pub(crate) struct ConfigSnapshot {
     encrypted: Vec<(PathBuf, Vec<u8>)>,
 }
 
+/// The outcome of [`ConfigSnapshot::undo`].
+struct Undone {
+    /// The error to report.
+    error: Error,
+    /// Whether every file is as it was.
+    restored: bool,
+}
+
 impl ConfigSnapshot {
     /// Capture the current bytes of the config files (`None` if absent) —
     /// `.sopsy.yml`, its `.sopsy.sha` integrity sidecar, and `.sops.yaml` — plus
@@ -397,8 +408,14 @@ impl ConfigSnapshot {
     /// Undo a failed re-key and return the error to report. When the restore
     /// fails too, the error carries both causes, so neither is lost.
     pub(crate) fn roll_back(&self, ui: &Ui, cause: Error, what_was_undone: &str) -> Error {
-        let cause = rewrap_error(cause);
-        match self.restore() {
+        self.undo(ui, rewrap_error(cause), what_was_undone).error
+    }
+
+    /// [`Self::roll_back`] for any failure, saying whether it restored the files.
+    fn undo(&self, ui: &Ui, cause: Error, what_was_undone: &str) -> Undone {
+        let restored = self.restore();
+        let unchanged = restored.is_ok();
+        let error = match restored {
             Ok(()) => {
                 ui.warn(format!(
                     "rolled back configuration changes — {what_was_undone}"
@@ -410,6 +427,10 @@ impl ConfigSnapshot {
                  {SOPS_CONFIG_FILE_NAME} or the encrypted files may be half-updated. \
                  Inspect them with `git status` and restore them with `git checkout`."
             )),
+        };
+        Undone {
+            error,
+            restored: unchanged,
         }
     }
 

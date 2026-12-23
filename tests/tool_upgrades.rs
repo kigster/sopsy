@@ -328,7 +328,7 @@ fn approving_and_adding_a_tag_key_are_refused_before_any_change() {
 fn every_rekeying_command_is_refused_while_a_teammate_has_a_tag_key() {
     let machine = team_without_helpers("age1tag1qmine", "age1yubikey1qcarol");
     refused_without_changes(&machine, &["recipient", "remove", "other"]);
-    refused_without_changes(&machine, &["recipient", "ci"]);
+    refused_without_changes(&machine, &["recipient", "ci", "--pipe-to", "cat > stored"]);
     refused_without_changes(&machine, &["approve", "carol", "--allow-expired"]);
 }
 

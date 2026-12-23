@@ -90,7 +90,7 @@ fn every_command_that_rewrites_the_file_keeps_them() {
     let sandbox = newer_repository();
     let public_key = |name: &str| {
         let pair = sopsy::age::generate_keypair_for(sopsy::age::KeyType::Classic, true);
-        (name.to_string(), pair.unwrap().public_key)
+        (name.to_string(), pair.unwrap().public_key.clone())
     };
     let (joan, joans_key) = public_key("joan");
     let steps: [&[&str]; 7] = [
@@ -115,7 +115,7 @@ fn every_command_that_rewrites_the_file_keeps_them() {
             "keychain",
         ],
         &["recipient", "break-glass", "-o", "emergency"],
-        &["recipient", "ci", "-o", "pipeline"],
+        &["recipient", "ci", "--pipe-to", "cat > /dev/null"],
     ];
     for step in steps {
         let before = sandbox.read(".sopsy.yml");
