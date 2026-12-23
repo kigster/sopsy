@@ -53,6 +53,7 @@ mod public_key;
 mod restore;
 #[cfg(test)]
 pub(crate) mod samples;
+mod sops_default;
 mod sources;
 mod used_first;
 
@@ -353,10 +354,12 @@ fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
 /// already supplied a literal key.
 ///
 /// - `SOPS_AGE_KEY_FILE` is set to the [`keys_file`] (hardware handles, and
-///   any secret key an older sopsy left there) when it exists, which removes any ambiguity about the
-///   platform default path across `sops`/`age` versions. Since [`keys_file`]
-///   prefers [`KEYS_FILE_ENV`], `SOPSY_KEYS_FILE` replaces an inherited
-///   `SOPS_AGE_KEY_FILE`.
+///   any secret key an older sopsy left there) when it exists. Since
+///   [`keys_file`] prefers [`KEYS_FILE_ENV`], `SOPSY_KEYS_FILE` replaces an
+///   inherited `SOPS_AGE_KEY_FILE`.
+/// - A [`keys_file`] that `sops` reads anyway, its default one, is not named to
+///   it, and an inherited variable is removed: `sops` would offer every
+///   identity in it twice.
 /// - A `SOPSY_KEYS_FILE` that does not exist is still handed to `sops`, unless a
 ///   key listed beside that path comes from a vault: then the inherited variable
 ///   is removed. `sops` alone would not fail over such a path, so
@@ -400,7 +403,9 @@ pub fn configure_sops_env(cmd: &mut Command) {
         return;
     }
     let explicit = is_keys_file_named();
-    if path.exists() || (explicit && !has_vault_key) {
+    if sops_default::is_surely_read_by_sops(&path) {
+        cmd.env_remove(SOPS_AGE_KEY_FILE_ENV);
+    } else if path.exists() || (explicit && !has_vault_key) {
         cmd.env(SOPS_AGE_KEY_FILE_ENV, &path);
     } else if explicit {
         cmd.env_remove(SOPS_AGE_KEY_FILE_ENV);
