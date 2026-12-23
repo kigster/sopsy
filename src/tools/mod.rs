@@ -29,7 +29,7 @@ pub use requirement::{
     AGE_POST_QUANTUM, AGE_TAG_HELPERS, Requirement, SOPS_POST_QUANTUM, Status, YUBIKEY_TAG,
     tag_helpers_for,
 };
-pub use tool::{Tool, Version, parse_output, version_at, version_of};
+pub use tool::{Tool, Version, version_at, version_of};
 pub use upgrade::{Upgrade, confirm, upgrade_outdated};
 
 use crate::error::Result;

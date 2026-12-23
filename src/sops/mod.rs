@@ -26,7 +26,6 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::error::{Error, Result};
-use crate::tool_version::parse_version;
 
 mod linked_config;
 mod pq;
@@ -320,19 +319,18 @@ pub const SET_VALUE_STDIN_SINCE: (u32, u32, u32) = (3, 11, 0);
 
 /// The installed sops version, from `sops --version`.
 pub fn version() -> Result<(u32, u32, u32)> {
-    // Without this, sops asks GitHub for the latest release on every call.
-    let output = Command::new(sops_bin())
-        .arg("--version")
-        .env("SOPS_DISABLE_VERSION_CHECK", "1")
-        .output()?;
-    check_status(&output)?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    parse_version(&text).ok_or_else(|| {
-        Error::Validation(format!(
-            "could not read the sops version from `{}`",
-            text.lines().next().unwrap_or("").trim()
-        ))
-    })
+    crate::tool_version::version_of(SOPS_BIN, &sops_bin())
+}
+
+/// The installed sops version as sops writes it (`3.13.1`, `3.14.0-rc1`);
+/// `None` when it cannot be read.
+pub(crate) fn version_text() -> Option<String> {
+    // e.g. "sops 3.13.1 (latest)" -> "3.13.1"
+    crate::tool_version::printed(SOPS_BIN, &sops_bin())
+        .ok()?
+        .split_whitespace()
+        .nth(1)
+        .map(str::to_string)
 }
 
 /// Fail with an upgrade hint unless sops is at least `min`.

@@ -1,10 +1,9 @@
 //! The external tools whose version sopsy checks.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use super::catalog::Package;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::hardware::yubikey;
 use crate::{age, sops};
 
@@ -75,32 +74,10 @@ pub fn version_at(name: &str, path: &Path) -> Result<Version> {
 /// The version `<binary> --version` prints, for a tool sopsy sets no minimum
 /// for.
 pub fn version_of(binary: &Path) -> Result<Version> {
-    let output = Command::new(binary)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .output()?;
-    parse_output(&binary.to_string_lossy(), &output)
+    crate::tool_version::version_of(&binary.to_string_lossy(), binary.as_os_str())
 }
 
-/// The version in a finished `--version` run of `tool`.
-pub fn parse_output(tool: &str, output: &std::process::Output) -> Result<Version> {
-    if !output.status.success() {
-        return Err(Error::ProcessFailed {
-            tool: tool.to_string(),
-            code: output.status.code().unwrap_or(-1),
-            message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        });
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    crate::tool_version::parse_version(&text).ok_or_else(|| {
-        Error::Validation(format!(
-            "could not read the {tool} version from `{}`",
-            text.lines().next().unwrap_or("").trim()
-        ))
-    })
-}
-
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -109,27 +86,5 @@ mod tests {
         for tool in Tool::ALL {
             assert_eq!(tool.package().name, tool.name());
         }
-    }
-
-    #[test]
-    fn a_version_is_read_or_the_reason_is_given() {
-        let dir = tempfile::tempdir().unwrap();
-        let read = |body: &str| {
-            version_of(&crate::test_support::write_sh_script(
-                dir.path(),
-                "tool",
-                body,
-            ))
-        };
-        assert_eq!(read("echo 'tool v1.2.3'").unwrap(), (1, 2, 3));
-        let failed = read("echo broken >&2; exit 3").unwrap_err();
-        assert!(
-            matches!(&failed, Error::ProcessFailed { code: 3, message, .. } if message == "broken")
-        );
-        let garbled = read("echo nothing useful").unwrap_err();
-        assert!(
-            garbled.to_string().contains("`nothing useful`"),
-            "{garbled}"
-        );
     }
 }

@@ -27,7 +27,6 @@ use std::process::{Command, Output, Stdio};
 use super::{Availability, GeneratedIdentity, Store, tag};
 use crate::age::KeyType;
 use crate::error::{Error, Result};
-use crate::tool_version::parse_version;
 
 /// The default name of the external binary this module drives.
 pub const PLUGIN_BIN: &str = "age-plugin-yubikey";
@@ -265,14 +264,7 @@ pub fn resolved_path() -> Option<std::path::PathBuf> {
 /// installed, and with [`Error::Validation`] when it prints no version.
 pub fn version() -> Result<(u32, u32, u32)> {
     ensure_available()?;
-    let output = run(&["--version".to_string()])?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    parse_version(&text).ok_or_else(|| {
-        Error::Validation(format!(
-            "could not read the {PLUGIN_BIN} version from `{}`",
-            text.lines().next().unwrap_or("").trim()
-        ))
-    })
+    crate::tool_version::version_of(PLUGIN_BIN, &plugin_bin())
 }
 
 /// Whether the installed plugin makes tag recipients, post-quantum ones
