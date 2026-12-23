@@ -170,10 +170,15 @@ mod tests {
     use super::*;
 
     /// A shell in a directory that always exists. Started in a working directory
-    /// that another test is deleting, it writes a complaint to stderr.
+    /// that another test is deleting, it writes a complaint to stderr. It has a
+    /// `PATH` of its own, since another test may change this process's while it
+    /// starts, and `sleep` must be found.
     fn shell(script: &str) -> Command {
         let mut command = Command::new("/bin/sh");
-        command.args(["-c", script]).current_dir("/");
+        command
+            .args(["-c", script])
+            .current_dir("/")
+            .env("PATH", "/usr/bin:/bin");
         command
     }
 
@@ -230,7 +235,8 @@ mod tests {
 
     #[test]
     fn a_slow_command_is_explained_once_and_a_quick_one_never() {
-        for (script, limit, explained) in [("exec sleep 60", 300, 1), ("exit 0", 30_000, 0)] {
+        // Far apart, so a busy machine cannot reach the limit before telling.
+        for (script, limit, explained) in [("exec sleep 60", 2_000, 1), ("exit 0", 30_000, 0)] {
             let count = Cell::new(0);
             let tell = || count.set(count.get() + 1);
             let after = Duration::from_millis(if explained == 1 { 20 } else { 20_000 });
