@@ -53,7 +53,7 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
 /// `${XDG_CONFIG_HOME:-~/.config}/sops/age/keys.txt` elsewhere.
 pub fn keys_file() -> PathBuf {
     let path = resolve_keys_file();
-    crate::real_home_guard::assert_not_real(&path);
+    crate::real_home_guard::assert_test_path(&path);
     path
 }
 
@@ -210,21 +210,57 @@ fn restrict(path: &Path, mode: u32) {
 mod tests {
     use super::*;
 
+    /// Points the keys file at `path` through `SOPS_AGE_KEY_FILE`, and back when
+    /// dropped. An inherited `SOPSY_KEYS_FILE` would win and take a test's
+    /// writes to someone's real keys file, so it is cleared meanwhile.
+    struct KeysFileEnv([(&'static str, Option<std::ffi::OsString>); 2]);
+
+    impl KeysFileEnv {
+        fn at(path: &Path) -> Self {
+            let saved =
+                [KEYS_FILE_ENV, SOPS_AGE_KEY_FILE_ENV].map(|name| (name, std::env::var_os(name)));
+            // SAFETY: every test that uses this is `#[serial]`.
+            unsafe {
+                std::env::remove_var(KEYS_FILE_ENV);
+                std::env::set_var(SOPS_AGE_KEY_FILE_ENV, path);
+            }
+            Self(saved)
+        }
+    }
+
+    impl Drop for KeysFileEnv {
+        fn drop(&mut self) {
+            for (name, value) in &self.0 {
+                // SAFETY: as above.
+                unsafe {
+                    match value {
+                        Some(value) => std::env::set_var(name, value),
+                        None => std::env::remove_var(name),
+                    }
+                }
+            }
+        }
+    }
+
     /// `keys_file` honors an explicit `SOPS_AGE_KEY_FILE`.
-    ///
-    /// Mutates a process-global env var, so it is `#[serial]` to avoid racing
-    /// the other env-touching test.
     #[serial_test::serial]
     #[test]
     fn keys_file_honors_explicit_override() {
-        // SAFETY: single-threaded test mutating then restoring the var.
-        let prev = std::env::var_os(SOPS_AGE_KEY_FILE_ENV);
-        unsafe { std::env::set_var(SOPS_AGE_KEY_FILE_ENV, "/tmp/custom/keys.txt") };
-        assert_eq!(keys_file(), PathBuf::from("/tmp/custom/keys.txt"));
-        match prev {
-            Some(v) => unsafe { std::env::set_var(SOPS_AGE_KEY_FILE_ENV, v) },
-            None => unsafe { std::env::remove_var(SOPS_AGE_KEY_FILE_ENV) },
-        }
+        let dir = assert_fs::TempDir::new().unwrap();
+        let keys = dir.path().join("custom/keys.txt");
+        let _env = KeysFileEnv::at(&keys);
+        assert_eq!(keys_file(), keys);
+    }
+
+    /// The developer may have exported their own keys file.
+    #[serial_test::serial]
+    #[test]
+    fn a_unit_test_never_gets_an_exported_keys_file() {
+        let _restore = KeysFileEnv::at(Path::new("/unused"));
+        // SAFETY: serialized; `_restore` puts it back.
+        unsafe { std::env::set_var(KEYS_FILE_ENV, "/custom/exported/keys.txt") };
+        assert!(std::panic::catch_unwind(keys_file).is_err());
+        assert!(std::panic::catch_unwind(keychain_index).is_err());
     }
 
     #[test]
@@ -239,9 +275,7 @@ mod tests {
     fn store_identity_appends_once() {
         let dir = assert_fs::TempDir::new().unwrap();
         let keys = dir.path().join("keys.txt");
-        // SAFETY: single-threaded test; restored below.
-        let prev = std::env::var_os(SOPS_AGE_KEY_FILE_ENV);
-        unsafe { std::env::set_var(SOPS_AGE_KEY_FILE_ENV, &keys) };
+        let _env = KeysFileEnv::at(&keys);
 
         let id = "AGE-PLUGIN-SE-1QXAMPLE";
         store_identity("admin", "age1se1abc", id).unwrap();
@@ -254,10 +288,5 @@ mod tests {
             "identity written exactly once"
         );
         assert!(contents.contains("# public key: age1se1abc"));
-
-        match prev {
-            Some(v) => unsafe { std::env::set_var(SOPS_AGE_KEY_FILE_ENV, v) },
-            None => unsafe { std::env::remove_var(SOPS_AGE_KEY_FILE_ENV) },
-        }
     }
 }
