@@ -111,9 +111,10 @@ pub(super) fn register(label: &str, entry: &IndexEntry) -> Result<PathBuf> {
 }
 
 /// Fail when [`register`] could not add a key in `vault`. Goes as far as
-/// writing a temporary file beside the list, and changes nothing.
+/// writing a temporary file beside the list. It may create the directory, or
+/// repair one its owner cannot use, and changes nothing else.
 pub(super) fn ensure_can_register(vault: VaultKind) -> Result<()> {
-    let (_, target) = prepare_list_of(vault)?;
+    let (_, target) = prepare_list_of(vault, keystore::make_directory_usable)?;
     let current = read_or_empty(&target)?;
     Replacement::write(&target, current.as_bytes()).map_err(|err| {
         Error::Validation(format!(
@@ -125,8 +126,12 @@ pub(super) fn ensure_can_register(vault: VaultKind) -> Result<()> {
 }
 
 /// The path of the list for `vault`, and the file at the end of the symlinks
-/// there, in a directory that exists.
-fn prepare_list_of(vault: VaultKind) -> Result<(PathBuf, PathBuf)> {
+/// there, in a directory that exists. `prepare_beside_keys_file` does that for a
+/// list beside the keys file, whose directory may not be sopsy's own.
+fn prepare_list_of(
+    vault: VaultKind,
+    prepare_beside_keys_file: impl Fn(&Path) -> Result<()>,
+) -> Result<(PathBuf, PathBuf)> {
     let path = list_of(vault).ok_or_else(|| {
         Error::Validation(
             "no home directory to keep sopsy's list of vault keys in: set SOPSY_CONFIG_DIR to an \
@@ -135,7 +140,7 @@ fn prepare_list_of(vault: VaultKind) -> Result<(PathBuf, PathBuf)> {
         )
     })?;
     if path.parent() == keys_file().parent() {
-        keystore::prepare_directory_of(&path)?;
+        prepare_beside_keys_file(&path)?;
     } else {
         user_files::prepare_directory_of(&path)?;
     }
@@ -151,7 +156,7 @@ fn prepare_list_of(vault: VaultKind) -> Result<(PathBuf, PathBuf)> {
 /// `change` starts again when a program that takes no lock, such as an editor
 /// or sopsy 2.3, wrote to the file meanwhile.
 fn update(vault: VaultKind, change: impl Fn(&mut String)) -> Result<PathBuf> {
-    let (path, target) = prepare_list_of(vault)?;
+    let (path, target) = prepare_list_of(vault, keystore::prepare_directory_of)?;
     // The directory itself is locked, so no lock file is left beside the
     // user's keys file. Some network file systems cannot do that; the check
     // before the replacement still holds there.

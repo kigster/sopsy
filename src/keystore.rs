@@ -488,7 +488,8 @@ pub(crate) fn prepare_directory_of(path: &Path) -> Result<()> {
 
 /// Create the directory of `path` if it is missing, and give its owner access
 /// if they have none. Others keep the access they have: they may share it.
-fn make_directory_usable(path: &Path) -> Result<()> {
+/// For a check before a key is made; saving one uses [`prepare_directory_of`].
+pub(crate) fn make_directory_usable(path: &Path) -> Result<()> {
     let is_new = path.parent().is_some_and(|parent| !parent.exists());
     let Some(directory) = create_directory_of(path)? else {
         return Ok(());

@@ -9,7 +9,7 @@ The keys file (`keys.txt`) lists a member's own age identities. A Secure Enclave
 - **Two runs at once lose nothing.** sopsy takes a lock in the backups directory, not beside `keys.txt`, which belongs to `sops`. An editor or a plugin takes no lock, so sopsy also compares the file just before the rename and starts again when it changed.
 - **sopsy checks that it can add to the file before it makes a hardware key.** Otherwise a file it refuses (encrypted, too large, a pipe, one it cannot write) would cost a YubiKey slot on every try. The check takes the steps of the save: it creates the folder, and writes an empty temporary file there. When the plugin then fails, a new folder stays behind, empty. That is harmless, and the next try uses it. A name with a line break is refused before any kind of key is made.
 - **The check runs only when a new key is about to be made.** A key reused from the YubiKey may already be in a `keys.txt` that is read-only, for example a link into a dotfiles folder, and then nothing is written.
-- **The check never takes access from others.** `SOPSY_KEYS_FILE` may be in a shared folder. The check adds the owner's own access where it is missing (mode 000), and leaves the change to 0700 to the save.
+- **The check never takes access from others.** `SOPSY_KEYS_FILE` may be in a shared folder. The check adds the owner's own access where it is missing (mode 000), and leaves the change to 0700 to the save. The same check for a list of vault keys, kept beside the keys file, follows this rule too.
 - **Only a regular file of up to 1 MiB is read.** Reading a pipe would take the keys away from `sops`.
 
 ## Backups
