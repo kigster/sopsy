@@ -128,7 +128,7 @@ It reports seven groups:
 - **Repository** - git presence, `.sops.yaml` (and whether it lists post-quantum recipients your sops cannot read), `.sopsy.yml` presence and parsing (and whether it still names the removed `file` store), [settings this sopsy does not know](how-it-works.md#settings-from-a-newer-sopsy) by name, and the `.sopsy.sha` integrity checksum. A missing or stale checksum is **repaired** here - the doctor's one write - so after a legitimate manual edit of `.sopsy.yml`, run `sopsy doctor` and commit both files.
 - **Recipients** - a loud reminder if no break-glass recipient is configured.
 - **If this machine were lost** - whether anyone could still open this project, and how many of the other projects sopsy [has seen on this machine](how-it-works.md#the-list-of-your-projects). [What counts as another way in](key-stores.md#more-than-one-way-in).
-  - ✔ a key known to be outside this machine opens every encrypted file sopsy manages.
+  - ✔ a key known to be outside this machine opens every encrypted file sopsy manages. When that rests only on a key in 1Password, the line says "as long as the item is still in 1Password", since sopsy does not check.
   - ✗ every key of a file is on this machine, with the fix. A project that looks like a trial, as one straight from `sopsy init` does, gets a mild note instead.
   - ⚠ sopsy cannot tell: it does not know where a key is, or there is a file it did not look at. It says which.
   - It also reports files encrypted for other keys than `.sops.yaml` lists. A project on a network drive is never touched, only counted as skipped.
