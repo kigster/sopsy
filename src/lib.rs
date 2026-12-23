@@ -243,6 +243,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn dispatch_encrypt_decrypt_shorthands_route_to_secrets() {
         // Both arms route through `commands::secrets::run`; a nonexistent
         // input file proves the arm is taken and the shared validation

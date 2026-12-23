@@ -444,6 +444,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn gather_unions_tracked_and_on_disk_files() {
         let dir = assert_fs::TempDir::new().unwrap();
         let repo = dir.path();
@@ -486,6 +487,7 @@ mod tests {
     /// covered or not, but nothing else, so a catch-all rule does not flag
     /// every file.
     #[test]
+    #[serial_test::serial]
     fn gather_adds_every_nested_encrypted_path_git_lists() {
         let dir = assert_fs::TempDir::new().unwrap();
         let repo = dir.path();

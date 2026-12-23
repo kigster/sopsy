@@ -144,6 +144,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn a_symlinked_sops_yaml_is_refused() {
         let dir = assert_fs::TempDir::new().unwrap();
         let real = dir.path().join("real.yaml");

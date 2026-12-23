@@ -510,6 +510,7 @@ mod tests {
     /// Issue #95: a symlinked `.sops.yaml` is refused, not followed.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn load_refuses_a_symlinked_sops_yaml() {
         let dir = assert_fs::TempDir::new().unwrap();
         std::fs::write(
