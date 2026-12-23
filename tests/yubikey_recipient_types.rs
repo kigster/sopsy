@@ -360,7 +360,9 @@ fn an_undeclared_tag_key_is_refused_where_the_store_decides() {
                 let how = predicate::str::contains("--store enclave or --store yubikey");
                 let entry = predicate::str::contains("set `store:` on their .sopsy.yml entry");
                 if command == "approve" {
-                    run.failure().stderr(how.and(entry));
+                    // `join` refuses a name that is still on file.
+                    let first = predicate::str::contains("`sopsy recipient remove \"carol\"`");
+                    run.failure().stderr(first.and(how).and(entry));
                 } else {
                     run.failure().stderr(how.and(entry.not()));
                     assert!(!sandbox.read(".sopsy.yml").contains(key));
