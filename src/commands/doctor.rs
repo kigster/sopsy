@@ -330,11 +330,11 @@ fn store_checks(ui: &Ui) {
         );
         match store.probe() {
             Availability::Ready => ui.success(format!("{label}: available")),
-            Availability::MissingTool { install } => {
-                ui.failure(format!("{label}: hardware present, run `{install}`"))
-            }
+            Availability::MissingTool { install } => ui.failure(format!(
+                "{label}: its tool is not installed, run `{install}`"
+            )),
             Availability::NeedsManualInstall { how } => {
-                ui.failure(format!("{label}: hardware present. {how}"))
+                ui.failure(format!("{label}: its tool is not installed. {how}"))
             }
             Availability::Unavailable { reason } => ui.info(format!("{label}: {reason}")),
         }

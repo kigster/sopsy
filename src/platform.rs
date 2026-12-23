@@ -42,8 +42,17 @@ const SYSTEM_PROFILER: &str = "/usr/sbin/system_profiler";
 pub(crate) fn mac_has_secure_enclave() -> bool {
     static ANSWER: OnceLock<bool> = OnceLock::new();
     *ANSWER.get_or_init(|| {
-        is_apple_silicon(&printed_by(SYSCTL, &["-n", "hw.optional.arm64"]))
+        is_one(&printed_by(SYSCTL, &["-n", "hw.optional.arm64"]))
             || names_a_t2_chip(&printed_by(SYSTEM_PROFILER, &["SPiBridgeDataType"]))
+    })
+}
+
+/// Whether this Mac is a virtual machine, whose Secure Enclave may be missing
+/// or unusable. Read once per process.
+pub(crate) fn is_virtual_mac() -> bool {
+    static ANSWER: OnceLock<bool> = OnceLock::new();
+    *ANSWER.get_or_init(|| {
+        cfg!(target_os = "macos") && is_one(&printed_by(SYSCTL, &["-n", "kern.hv_vmm_present"]))
     })
 }
 
@@ -56,9 +65,9 @@ fn printed_by(tool: &str, args: &[&str]) -> String {
         .unwrap_or_default()
 }
 
-/// Reads `hw.optional.arm64`, which is 1 on Apple Silicon, under Rosetta too,
-/// and unknown to an Intel Mac.
-fn is_apple_silicon(sysctl: &str) -> bool {
+/// Reads a yes from `sysctl -n`. An Intel Mac does not know `hw.optional.arm64`,
+/// which is 1 on Apple Silicon, under Rosetta too.
+fn is_one(sysctl: &str) -> bool {
     sysctl.trim() == "1"
 }
 
@@ -99,8 +108,8 @@ mod tests {
             "Controller:\n\n      Model Name: Apple T1 Security Chip\n"
         ));
         assert!(!names_a_t2_chip(""));
-        assert!(is_apple_silicon("1\n"));
-        assert!(!is_apple_silicon("0\n") && !is_apple_silicon(""));
+        assert!(is_one("1\n"));
+        assert!(!is_one("0\n") && !is_one(""));
         assert_eq!(printed_by("/nonexistent/sysctl", &[]), "");
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             assert!(mac_has_secure_enclave());

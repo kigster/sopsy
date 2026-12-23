@@ -2,8 +2,9 @@
 //! say so and offer to install it, before `auto` settles for another store.
 
 use crate::error::{Error, Result};
-use crate::hardware::enclave::PLUGIN_BIN;
+use crate::hardware::enclave::{PLUGIN_BIN, presence};
 use crate::hardware::{Availability, Store, StoreKind};
+use crate::platform::is_virtual_mac;
 use crate::ui::Ui;
 
 /// The answer that makes no key. It comes first, so ENTER alone never picks a
@@ -32,8 +33,8 @@ pub(crate) fn enclave_or_another(
         return Ok(None);
     }
     ui.warn(format!(
-        "This Mac has a Secure Enclave, which can hold your key in hardware, but {PLUGIN_BIN}, \
-         the tool sopsy needs for it, is not installed."
+        "{}. Keeping your key there needs {PLUGIN_BIN}, which is not installed.",
+        presence(is_virtual_mac())
     ));
     let installed = install().map_err(|err| match err {
         Error::Canceled => Error::Canceled,

@@ -284,6 +284,20 @@ fn first_post_quantum_notice(
 /// Resolve the store: explicit `--store`, else the ready stores in priority
 /// order (prompting when interactive and there is a real choice).
 fn choose_store(ui: &Ui, key: &StoreArgs, allowed: Option<&[Store]>) -> Result<Store> {
+    choose_store_on(ui, key, allowed, Store::probe, || {
+        deps::offer_install_of(ui, hardware::enclave::PLUGIN_BIN)
+    })
+}
+
+/// [`choose_store`] on a machine described by `probe`, where `install` offers to
+/// install the Enclave plugin, so every machine's prompts are testable anywhere.
+fn choose_store_on(
+    ui: &Ui,
+    key: &StoreArgs,
+    allowed: Option<&[Store]>,
+    probe: impl Fn(Store) -> Availability,
+    install: impl FnOnce() -> Result<bool>,
+) -> Result<Store> {
     if key.store.store() == Some(Store::YubiKey) && ui.is_interactive() {
         wait_for_yubikey(
             ui,
@@ -298,8 +312,7 @@ fn choose_store(ui: &Ui, key: &StoreArgs, allowed: Option<&[Store]>) -> Result<S
             .copied()
             .filter(|s| allowed.is_none_or(|a| a.contains(s)))
             .collect();
-        let install = || deps::offer_install_of(ui, hardware::enclave::PLUGIN_BIN);
-        if let Some(store) = enclave_or_another(ui, &order, Store::probe, install)? {
+        if let Some(store) = enclave_or_another(ui, &order, &probe, install)? {
             if store == Store::YubiKey {
                 wait_for_yubikey(
                     ui,
@@ -307,13 +320,12 @@ fn choose_store(ui: &Ui, key: &StoreArgs, allowed: Option<&[Store]>) -> Result<S
                     "pick another store with --store",
                 )?;
             }
-            return Ok(hardware::candidates(Some(store), allowed, &priority, Store::probe)?[0]);
+            return Ok(hardware::candidates(Some(store), allowed, &priority, &probe)?[0]);
         }
-        if let Some(fallback) = missing_yubikey_fallback(&order, Store::probe) {
+        if let Some(fallback) = missing_yubikey_fallback(&order, &probe) {
             // Only the YubiKey can still work: say why before waiting for it.
             if fallback.is_none() {
-                for reason in
-                    unused_reasons(|s| s != Store::YubiKey && order.contains(&s), Store::probe)
+                for reason in unused_reasons(|s| s != Store::YubiKey && order.contains(&s), &probe)
                 {
                     ui.warn(reason);
                 }
@@ -321,7 +333,7 @@ fn choose_store(ui: &Ui, key: &StoreArgs, allowed: Option<&[Store]>) -> Result<S
             return insert_yubikey_or(ui, fallback, yubikey::device_present);
         }
     }
-    let ready = hardware::candidates(key.store.store(), allowed, &priority, Store::probe)?;
+    let ready = hardware::candidates(key.store.store(), allowed, &priority, &probe)?;
     if ready.len() == 1 || !ui.is_interactive() {
         return Ok(ready[0]);
     }
@@ -1287,6 +1299,79 @@ esac"
         let ui = Ui::scripted(vec![Answer::Yes(false)]);
         let err = choose_store(&ui, &StoreArgs::default(), None).unwrap_err();
         assert!(err.to_string().contains("no YubiKey plugged in"), "{err}");
+    }
+
+    /// The user's own order would change which store comes first.
+    fn default_order() -> crate::test_support::EnvGuard {
+        crate::test_support::EnvGuard::new().remove(hardware::PRIORITY_ENV)
+    }
+
+    /// `auto` at a terminal without a YubiKey, where the keychain works and the
+    /// Enclave is in the state `enclave`.
+    fn auto_with(
+        ui: &Ui,
+        enclave: impl Fn() -> Availability,
+        install: impl FnOnce() -> Result<bool>,
+    ) -> Result<Store> {
+        let probe = |store| match store {
+            Store::Enclave => enclave(),
+            Store::YubiKey => Availability::Unavailable {
+                reason: "unplugged".into(),
+            },
+            _ => Availability::Ready,
+        };
+        choose_store_on(ui, &StoreArgs::default(), None, probe, install)
+    }
+
+    fn plugin_missing() -> Availability {
+        Availability::MissingTool {
+            install: "brew install age-plugin-se".into(),
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn a_missing_enclave_plugin_is_offered_before_any_other_store() {
+        let _env = default_order();
+        // The scripted answers fit no other prompt: the one for a YubiKey or the
+        // keychain would take the menu's keys for a wrong answer and panic.
+        let installed = std::cell::Cell::new(false);
+        let enclave = || {
+            if installed.get() {
+                Availability::Ready
+            } else {
+                plugin_missing()
+            }
+        };
+        let install = || {
+            installed.set(true);
+            Ok(true)
+        };
+        let store = auto_with(&Ui::scripted(vec![]), enclave, install).unwrap();
+        assert_eq!(store, Store::Enclave);
+
+        let after_a_no = |down| {
+            let ui = Ui::scripted(vec![pick(down)]);
+            auto_with(&ui, plugin_missing, || Ok(false))
+        };
+        let err = after_a_no(0).unwrap_err().to_string();
+        assert!(err.contains("no key was made"), "{err}");
+        assert_eq!(after_a_no(2).unwrap(), Store::Keychain);
+    }
+
+    #[test]
+    #[serial]
+    fn a_plugin_to_install_by_hand_stops_a_terminal_run_too() {
+        let _env = default_order();
+        let by_hand = || Availability::NeedsManualInstall {
+            how: "fetch it".into(),
+        };
+        let install = || panic!("offered an install that cannot work");
+        let err = auto_with(&Ui::scripted(vec![]), by_hand, install)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("fetch it"), "{err}");
+        assert!(err.contains("--store keychain"), "{err}");
     }
 
     #[test]

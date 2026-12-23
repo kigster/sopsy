@@ -421,7 +421,7 @@ pub fn candidates(
             Availability::Ready => ready.push(store),
             Availability::MissingTool { install } if ready.is_empty() => {
                 return Err(Error::ToolNotFound(format!(
-                    "the {} store is available on this machine but its tool is missing; \
+                    "the {} is preferred here, but its tool is not installed; \
                      run `{install}` (or pick another store with --store){}",
                     store.display_name(),
                     if skipped.is_empty() {
@@ -473,8 +473,7 @@ pub fn candidates(
 /// other stores work, and the software stores among `ready` already do.
 fn manual_install_needed(store: Store, how: &str, remedies: &[&str], ready: &[Store]) -> Error {
     let mut message = format!(
-        "the {} of this machine can hold your key, but its tool is not installed: {how}. No key \
-         was made",
+        "the {} is preferred here, but its tool is not installed: {how}. No key was made",
         store.display_name()
     );
     for remedy in remedies {

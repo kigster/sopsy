@@ -90,10 +90,12 @@ Homebrew installs `age-plugin-se` only on Apple Silicon with macOS 26 or newer. 
 | 26 or newer (Intel with a T2 chip) | [the latest](https://github.com/remko/age-plugin-se/releases/latest) |
 | 13 to 15 | [0.1.4](https://github.com/remko/age-plugin-se/releases/tag/v0.1.4); newer releases need macOS 26 |
 
-Put `age-plugin-se` on your `PATH`; `sopsy doctor` then shows the Enclave as available. Until you do, `--store auto` stops on such a Mac instead of using the keychain:
+Follow the plugin's own steps for a [pre-built binary](https://github.com/remko/age-plugin-se#pre-built-binary). The downloads are not notarized by Apple, so macOS may block the file until you do the step for trusting it. Release 0.1.4 makes `age1se1…` keys only, which is the kind sopsy uses in the Enclave.
+
+Once `age-plugin-se` is on your `PATH`, `sopsy doctor` shows the Enclave as available. Until you do, `--store auto` stops on such a Mac instead of using the keychain:
 
 - It uses a YubiKey that is plugged in, because that is a hardware store too.
-- `--store keychain` uses the keychain on purpose. To make that your default, leave `enclave` out of your own order: `export SOPSY_PRIVATE_KEY_STORE_PRIORITY=yubikey,keychain`.
+- `--store keychain` uses the keychain on purpose. CI runners and virtual machines usually need it: a virtual Mac may have no usable Secure Enclave, and sopsy cannot tell before it makes a key. To make that your default, leave `enclave` out of your own order: `export SOPSY_PRIVATE_KEY_STORE_PRIORITY=yubikey,keychain`.
 
 ### Console session, Touch ID, and one-laptop testing
 

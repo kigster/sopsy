@@ -24,6 +24,7 @@ Stores the machine cannot support (no Enclave on Linux, no YubiKey plugged in) a
 
 - `age-plugin-se` proves an Enclave on a Mac only. On Linux it is an encryption tool.
 - A Mac that has an Enclave but not the plugin never moves on to a software store by itself. Where Homebrew can install the plugin, `init`, `join`, `recipient keygen` and `recipient rotate` say so at a terminal and offer to install it. After a no, the default is to stop, and the keychain is a choice named as weaker. Ctrl-C, Esc or a failed install ends the command. Without a terminal, the error gives the command, `-y` included. Elsewhere (Apple Silicon on macOS 13 to 15, Intel with a T2 chip) it says which release to install by hand, and that `--store keychain` picks the keychain on purpose. Nothing is written before that.
+- A virtual Mac (`sysctl kern.hv_vmm_present`) stops as well, but sopsy does not claim that it has an Enclave. Whether one works there is known only once the plugin makes a key.
 - Where the plugin must be installed by hand, a plugged-in YubiKey still wins, because that is no downgrade.
 - A Mac without an Enclave, or too old for any release of the plugin (before macOS 13), moves on to the next store.
 

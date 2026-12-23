@@ -74,10 +74,14 @@ fn install_by_hand(platform: &Platform) -> String {
         _ => ("the latest release", format!("{RELEASES_URL}/latest")),
     };
     format!(
-        "Homebrew cannot install age-plugin-se here, so install it by hand: download the macOS \
-         zip of {release} ({page}) and put age-plugin-se on your PATH"
+        "Homebrew cannot install age-plugin-se here, so install it by hand: take the macOS zip of \
+         {release} ({page}), and follow the plugin's own steps for it ({INSTRUCTIONS_URL})"
     )
 }
+
+/// The plugin's own steps for a downloaded release. They include the one macOS
+/// needs to run it, which differs by macOS and is theirs to explain.
+const INSTRUCTIONS_URL: &str = "https://github.com/remko/age-plugin-se#pre-built-binary";
 
 /// The plugin's releases.
 const RELEASES_URL: &str = "https://github.com/remko/age-plugin-se/releases";
@@ -118,7 +122,32 @@ pub fn probe() -> Availability {
         which::which(plugin_bin()).is_ok(),
         std::env::var_os(PLUGIN_BIN_ENV).is_some(),
     );
-    confirm_enclave(found, &platform, crate::platform::mac_has_secure_enclave)
+    let found = confirm_enclave(found, &platform, crate::platform::mac_has_secure_enclave);
+    note_virtual_mac(found, crate::platform::is_virtual_mac)
+}
+
+/// What is known about the Enclave of this Mac, for the offer to install the
+/// plugin.
+pub(crate) fn presence(is_virtual_mac: bool) -> &'static str {
+    if is_virtual_mac {
+        VIRTUAL_MAC
+    } else {
+        "This Mac has a Secure Enclave"
+    }
+}
+
+const VIRTUAL_MAC: &str = "This Mac is a virtual machine, which may have no usable Secure Enclave";
+
+/// Installing the plugin by hand may be for nothing on a virtual Mac: say so.
+fn note_virtual_mac(found: Availability, is_virtual_mac: impl FnOnce() -> bool) -> Availability {
+    match found {
+        Availability::NeedsManualInstall { how } if is_virtual_mac() => {
+            Availability::NeedsManualInstall {
+                how: format!("{how}. {VIRTUAL_MAC}"),
+            }
+        }
+        found => found,
+    }
 }
 
 /// `found`, unless it asks to install the plugin on an Intel Mac that
@@ -334,6 +363,24 @@ mod tests {
             probe_on(&platform("macos", "aarch64", Some(12)), false, false),
             Availability::Unavailable { reason } if reason.contains("macOS 13")
         ));
+    }
+
+    #[test]
+    fn a_virtual_mac_is_not_said_to_have_an_enclave() {
+        assert!(presence(false).contains("has a Secure Enclave"));
+        assert!(presence(true).contains("may have no usable"));
+        let needed = probe_on(&platform("macos", "aarch64", Some(15)), false, false);
+        assert_eq!(note_virtual_mac(needed.clone(), || false), needed);
+        assert!(matches!(
+            note_virtual_mac(needed, || true),
+            Availability::NeedsManualInstall { how }
+                if how.contains("v0.1.4") && how.contains("may have no usable")
+        ));
+        let asked = || panic!("asked where it changes nothing");
+        assert_eq!(
+            note_virtual_mac(Availability::Ready, asked),
+            Availability::Ready
+        );
     }
 
     #[test]
