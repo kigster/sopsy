@@ -49,6 +49,7 @@ Other commands:
 - What CI runs (`.github/workflows/ci.yml`): `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --all`, and coverage with `cargo llvm-cov`.
 - A test under `tests/` that changes the working directory or environment of its own process does it through `support::cwd_env::CwdEnvGuard`, declared after the `TempDir` it enters, so a panic restores both. Every test in that file that reads or changes either one is `#[serial]`, not only those that use the guard. Prefer running `sopsy` as a child process with `.current_dir` and `.env`.
 - Tests start sopsy with `support::sopsy()`, never `cargo_bin`: it gives sopsy a private `HOME`, so no test can reach your own keys. `src/real_home_guard.rs` backs it up: a unit test that resolves a per-user file outside the temp directory panics, even one you exported in `SOPSY_KEYS_FILE`, and a debug build refuses to write where sopsy looks by default. Pass every new per-user path through it. To use your own keys, use a release build.
+- `.worktreeinclude` lists the git-ignored files Claude Code copies into the worktrees it creates. `git worktree add` does not read it, so copy them yourself there.
 - Integration tests create git repositories and commits. If your git config signs commits, run them with `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false`.
 
 ## Architecture

@@ -1,0 +1,4 @@
+# Git-ignored files Claude Code copies into each worktree it creates.
+# .gitignore syntax: https://code.claude.com/docs/en/worktrees#copy-gitignored-files-into-worktrees
+# Name each file. Never list keys, production files or build output.
+/.env
