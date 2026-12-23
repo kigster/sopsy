@@ -243,7 +243,7 @@ On a YubiKey still at factory settings, `age-plugin-yubikey` makes you choose a 
 
 With no Secure Enclave and no YubiKey, the next choice is the OS keyring: the macOS login Keychain (through `security`) or the Linux Secret Service, i.e. GNOME Keyring or KWallet (through `secret-tool`). sopsy generates a regular age key with `age-keygen` and files it under the service `sopsy`, with the public key as the account name.
 
-- The secret goes in through stdin, so it never shows up in a process list, and it is never written to disk in plaintext. An index, `~/.config/sopsy/vaults.txt`, lists only the public keys. sopsy 2.3 and older kept `sopsy-keychain.txt` beside `keys.txt`; sopsy copies its lines the first time it reads the index, and leaves the old file for an older sopsy.
+- The secret goes in through stdin, so it never shows up in a process list, and it is never written to disk in plaintext. A list beside `keys.txt`, `sopsy-keychain.txt`, holds only the public keys.
 - To decrypt, sopsy reads the key from the keyring and hands it to `sops` in the `SOPS_AGE_KEY` environment variable of that one child process.
 - No PIN or touch is asked: the keyring is unlocked with your login session.
 
@@ -292,7 +292,7 @@ sequenceDiagram
     loop each recipient of the file, until one decrypts
         O->>V: SOPS_AGE_RECIPIENT = age1…
         alt your key
-            V->>P: becomes `op read op://…`
+            V->>P: starts `op read op://…`
             P-->>O: the secret key
         else someone else's
             V-->>O: nothing, and 1Password is not asked
@@ -301,6 +301,8 @@ sequenceDiagram
 ```
 
 - Each decrypted file asks 1Password once. According to 1Password, one approval lasts [10 minutes of inactivity in that terminal](https://www.1password.dev/cli/app-integration-security/), so re-keying many files should not ask each time.
+- When 1Password does not answer within 2 minutes, sopsy gives up. `SOPSY_VAULT_TIMEOUT` sets another number of seconds. After a few seconds without an answer it tells you what it is waiting for.
+- `~/.config/sopsy/vaults.txt` lists your 1Password keys: public keys and item IDs, no secret. If you set `SOPSY_KEYS_FILE`, only the `vaults.txt` beside that file counts.
 - If you have set `SOPS_AGE_KEY_CMD` yourself, sopsy leaves it alone and says that your 1Password key is not used.
 - A hardware key and a 1Password key can be used side by side. When 1Password is locked, the other key still decrypts.
 - With several 1Password accounts, set `OP_ACCOUNT` when you make the key. sopsy records it with the key.

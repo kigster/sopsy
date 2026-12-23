@@ -692,7 +692,7 @@ eval "$(sopsy completion zsh)"
 | `NO_COLOR`                         | Disables colored output (same as `--no-color`).                                                                                       |
 | `SOPSY_POINTER`                    | One-cell glyph marking the current row in checklists (default `❯`), e.g. a Nerd Font arrow.                                           |
 | `SOPSY_PRIVATE_KEY_STORE_PRIORITY` | Your own key store order for `--store auto`, e.g. `yubikey,enclave`; overrides the repository's `--allow-stores` order, and stores left out are not used. It cannot add stores the repository does not allow. |
-| `SOPSY_KEYS_FILE`                  | Override where sopsy stores/reads the age identity (default: the per-user `sops` keys file). Wins over `SOPS_AGE_KEY_FILE`.           |
+| `SOPSY_KEYS_FILE`                  | Override where sopsy stores/reads the age identity (default: the per-user `sops` keys file). Wins over `SOPS_AGE_KEY_FILE`. It says exactly which keys to use: keys in a keychain or 1Password count only when they are listed beside this file. |
 | `SOPS_AGE_KEY_FILE`                | Standard `sops` var for the age identity file; unless `SOPSY_KEYS_FILE` is set, sopsy honors it and stores there.                     |
 | `SOPS_AGE_KEY`                     | Standard `sops` var holding a literal age identity - how CI decrypts (see [`recipient ci`](#recipient-ci)). sopsy never overrides it. |
 | `SOPSY_CONFIG_DIR`                 | The directory for sopsy's own files, such as the list of projects, the list of your 1Password keys, `deps-manifest.csv` and the backups of your keys file (default: `$XDG_CONFIG_HOME/sopsy`, else `~/.config/sopsy`). It does not move the age identity file; `SOPSY_KEYS_FILE` does. |
@@ -705,6 +705,7 @@ eval "$(sopsy completion zsh)"
 | `SOPSY_USB_LIST_BIN`               | Override the USB device listing used to count plugged-in YubiKeys (for testing).                                                      |
 | `SOPSY_KEYCHAIN_BIN`               | Override the Keychain / Secret Service tool (`security` / `secret-tool`) used by the keychain store (for testing).                    |
 | `SOPSY_OP_BIN`                     | Override the 1Password CLI (`op`) (for testing).                    |
+| `SOPSY_VAULT_TIMEOUT`              | How many seconds sopsy waits for you to answer a 1Password prompt (default: `120`). |
 | `SOPSY_PROCESS_LIST_BIN`           | Override the command that lists your running programs, one per line, where sopsy looks for the 1Password app (for testing). |
 | `SOPSY_AGE_KEYGEN_BIN`             | Override the `age-keygen` binary path (used by break-glass; for testing).                                                             |
 | `SOPSY_BREW_BIN`                   | Override the `brew` binary that `sopsy deps`, `init` and the tool checks run (for testing). |

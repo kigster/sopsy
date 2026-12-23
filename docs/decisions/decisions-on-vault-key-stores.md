@@ -5,9 +5,16 @@ Software vaults keep a member's age secret key encrypted at rest: the OS keyring
 ## One adapter per vault
 
 - A vault is one module under `src/hardware/vaults/` that implements `SecretVault`, and one `VaultKind` variant. `--store`, `--allow-stores`, the `software` group, `doctor` and the index follow from the variant.
-- `vaults.txt`, in sopsy's own directory (`~/.config/sopsy/`), lists `<vault> <public key> [<locator>]`. It holds no secret. It does not depend on `SOPSY_KEYS_FILE`, so sopsy warns when that names a missing file and only vault keys are left. Unknown vaults are kept and ignored.
-- It is changed under a lock and replaced in one step. An index that cannot be read is never written over, and a change starts again when another program wrote to the file meanwhile. sopsy only ever adds lines, so there are no backups: the keys themselves stay in the vaults, and each 1Password item names its public key.
-- sopsy 2.3's `sopsy-keychain.txt`, beside `keys.txt`, is copied into it on first read, and again when an older sopsy adds a key. The old file is not changed, so going back to an older sopsy works.
+
+## Which keys are in a vault
+
+Two lists of public keys say so. Neither holds a secret.
+
+- **`sopsy-keychain.txt`, beside the keys file, lists the keychain keys.** Older versions of sopsy read and write the same file, so versions can be mixed: each sees the keys the other makes.
+- **`vaults.txt`, in `~/.config/sopsy/`, lists the keys in every other vault:** `<vault> <public key> [<locator>]`. Vaults sopsy does not know are kept and ignored.
+- **`SOPSY_KEYS_FILE` says exactly which keys to use.** When it is set, both lists are the ones beside the file it names, for reading and for saving, and the one in `~/.config/sopsy/` is not used. A path that does not exist, with no list beside it, makes `sops` fail, so a typo never decrypts with another key.
+- sopsy only ever adds lines. A list is changed under a lock and replaced in one step. One that cannot be read is never written over, and a change starts again when another program wrote to the file meanwhile. There are no backups: the keys themselves stay in the vaults, and each 1Password item names its public key.
+- Before a key is made, sopsy checks that it can add to the list. Otherwise the key would be left in the vault for nothing.
 
 ## Choosing 1Password
 
@@ -31,11 +38,20 @@ In this order, before a key is made, and in `doctor`. The first failure is the o
 ## The secret
 
 - **Saving:** through `op`'s stdin only. sopsy reads the item back, compares it, and only then registers the public key. An error never quotes it.
-- **Decrypting:** `sops` gets `SOPS_AGE_KEY_CMD='<sopsy>' vault-key`. The hidden `vault-key` prints nothing unless `SOPS_AGE_RECIPIENT` is the user's key, and otherwise replaces itself with `op read`. The secret never enters sopsy.
+- **Decrypting:** `sops` gets `SOPS_AGE_KEY_CMD='<sopsy>' vault-key`. The hidden `vault-key` prints nothing unless `SOPS_AGE_RECIPIENT` is the user's key, and otherwise starts `op read` with its own stdout, which is the pipe to `sops`. The secret never enters sopsy.
 - That variable exists since sops 3.12.0. An older sops gets no command, and sopsy says why. Before 3.11 a failing command would also hide the user's hardware keys.
 - A `SOPS_AGE_KEY_CMD` the user has set wins, with a notice. A `SOPS_AGE_KEY` turns every other source off.
 - The keyring keeps its own path: sopsy reads the secret and passes it in `SOPS_AGE_KEY`.
 - Items are found by ID, so names never clash. A named account (`OP_ACCOUNT`) is recorded with the key.
+
+## Time limits
+
+`op` may never answer, and `sops` waits for its key command without a limit.
+
+- Calls that ask nobody (`--help`, `--version`, `whoami`) and the list of running programs get a few seconds, so `doctor` always ends.
+- Calls that may wait for a person (`vault list`, `vault get`, `item create`, `read`) get 120 seconds, or `SOPSY_VAULT_TIMEOUT`. After two seconds sopsy says what it is waiting for. While `sops` runs the key command that goes to the terminal, since `sops` drops the command's stderr.
+- `vault-key` stays while `op read` runs, instead of replacing itself with it, to be able to stop it: `op` ignores an alarm signal set before it starts.
+- When `op item create` does not answer, the item may exist. sopsy registers nothing, names the item, and asks the user to delete it before trying again.
 
 ## 1Password as a third party
 

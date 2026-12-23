@@ -141,7 +141,7 @@ Each member's private key lives in one of four **key stores**, strongest first. 
 | `enclave`  | The Secure Enclave of an Apple Silicon Mac           | Touch ID (or none, if chosen)   | [Secure Enclave](docs/key-stores.md#the-secure-enclave-security-model) |
 | `yubikey`  | A PIV slot on a YubiKey (works on Intel Macs, Linux) | PIN once per session, a touch   | [YubiKey keys](docs/key-stores.md#yubikey-keys)                        |
 | `keychain` | The macOS Keychain or the Linux Secret Service       | Your login session              | [Keychain keys](docs/key-stores.md#keychain-keys)                      |
-| `1password` | Your own 1Password vault. Only `--store 1password` picks it, never `auto` | The 1Password app (Touch ID)  | [1Password keys](docs/key-stores.md#1password-keys)                    |
+| `1password` | Your own 1Password vault. Only `--store 1password` picks it, never `auto`. Not yet tried on a real account | The 1Password app (Touch ID)  | [1Password keys](docs/key-stores.md#1password-keys)                    |
 
 The hardware stores never let the private key out, with one exception: an `age1tagpq1…` YubiKey key has a P-256 half that never leaves, but the seed of its post-quantum half can be read off the YubiKey, with the PIN, or without one if the PIN policy is `never` ([details](docs/key-stores.md#which-yubikey-key-types-sopsy-makes)). The keychain is for machines with neither, and sopsy warns when it uses it. No store writes your private key to disk in plaintext.
 
