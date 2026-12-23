@@ -228,7 +228,7 @@ fn edit_with_git_stages_the_encrypted_file() {
             "Next: commit and open a pull request",
         ))
         .stdout(predicate::str::contains(
-            "git commit -m \"Update encrypted .env.encrypted\"",
+            "git commit -m 'Update encrypted .env.encrypted'",
         ))
         .stdout(predicate::str::contains("git push -u origin main"));
 

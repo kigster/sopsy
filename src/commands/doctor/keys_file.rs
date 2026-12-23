@@ -3,7 +3,8 @@
 
 use crate::commands::keys_file::age;
 use crate::keystore::{self, Health, line_numbers};
-use crate::ui::Ui;
+use crate::shell_words;
+use crate::ui::{Ui, printable};
 
 /// Report on the keys file.
 pub(super) fn check(ui: &Ui) {
@@ -59,10 +60,13 @@ fn report(ui: &Ui, health: &Health, is_told: bool) {
     }
     for (exposed, mode) in &health.exposed {
         let private = if exposed.is_dir() { 700 } else { 600 };
+        let remedy = match shell_words::path_argument(exposed) {
+            Some(path) => format!("run `chmod {private} {path}`"),
+            None => format!("set its mode to {private}"),
+        };
         ui.failure(format!(
-            "other users can get at {} (mode {mode:o}): run `chmod {private} '{}'`",
-            exposed.display(),
-            exposed.display()
+            "other users can get at {} (mode {mode:o}): {remedy}",
+            printable(exposed.display())
         ));
     }
     for leftover in &health.leftovers {

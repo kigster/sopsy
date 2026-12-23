@@ -8,8 +8,9 @@ use super::encrypted_file_type;
 use crate::cli::{SetArgs, UnsetArgs};
 use crate::commands::keys::prompt_for_yubikey_if_needed;
 use crate::error::{Error, Result};
+use crate::shell_words;
 use crate::sops::{self, FileType};
-use crate::ui::Ui;
+use crate::ui::{Ui, printable};
 
 /// Set one value. Asks for it (hidden) when omitted at a terminal, and reads
 /// stdin without one, so secrets need not appear on the command line.
@@ -88,9 +89,13 @@ fn missing_value_source(interactive: bool, stdin_is_terminal: bool) -> ValueSour
 /// An empty value is stored only when given on the command line.
 fn non_empty_stdin_value(key: &str, value: String) -> Result<String> {
     if value.is_empty() {
+        let command = match shell_words::argument(key) {
+            Some(key) => format!("sopsy set {key} \"\""),
+            None => "sopsy set KEY \"\"".into(),
+        };
         return Err(Error::Validation(format!(
-            "no value for {key} on stdin; to store an empty value, pass it \
-             explicitly: sopsy set {key} \"\""
+            "no value for {} on stdin; to store an empty value, pass it explicitly: {command}",
+            printable(key)
         )));
     }
     Ok(value)

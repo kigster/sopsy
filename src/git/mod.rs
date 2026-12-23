@@ -10,7 +10,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use crate::error::{Error, Result};
-use crate::ui::Ui;
+use crate::shell_words;
+use crate::ui::{Ui, printable};
 
 /// The name of the external binary this module drives.
 pub const GIT_BIN: &str = "git";
@@ -313,31 +314,43 @@ pub fn stage_and_advise(
         return Ok(());
     }
     for path in &staged {
-        ui.success(format!("git add {}", relative_display(repo, path)));
+        let path = path.strip_prefix(repo).unwrap_or(path);
+        ui.success(match shell_words::path_argument(path) {
+            Some(argument) => format!("git add {argument}"),
+            None => format!("staged {}", printable(path.display())),
+        });
     }
 
     ui.header("Next: commit and open a pull request");
-    ui.command(format!("git commit -m {}", quote(commit_subject)));
-    match current_branch(repo) {
-        Some(branch) => ui.command(format!("git push -u origin {branch}")),
-        None => ui.command("git push -u origin HEAD"),
-    }
+    ui.command(commit_command(commit_subject));
+    explain_missing_subject(ui, commit_subject);
+    // A pull request chooses its branch name, which may hold `$(…)`.
+    let branch = current_branch(repo).and_then(|branch| shell_words::argument(&branch));
+    ui.command(format!(
+        "git push -u origin {}",
+        branch.as_deref().unwrap_or("HEAD")
+    ));
     ui.command("gh pr create --fill   # or open a pull request on your Git host");
     Ok(())
 }
 
-/// Display `path` relative to `repo` when possible, for tidy `git add` output.
-fn relative_display(repo: &Path, path: &Path) -> String {
-    path.strip_prefix(repo)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .into_owned()
+/// The command that commits with `subject`, to paste. A subject that cannot be
+/// shown safely is left out, and [`explain_missing_subject`] says so.
+pub(crate) fn commit_command(subject: &str) -> String {
+    match shell_words::option_value(subject) {
+        Some(subject) => format!("git commit -m {subject}"),
+        None => "git commit".into(),
+    }
 }
 
-/// Double-quote a commit subject for safe shell copy-paste, escaping `\` and `"`.
-fn quote(subject: &str) -> String {
-    let escaped = subject.replace('\\', "\\\\").replace('"', "\\\"");
-    format!("\"{escaped}\"")
+/// Say why [`commit_command`] has no message, if it has none.
+pub(crate) fn explain_missing_subject(ui: &Ui, subject: &str) {
+    if shell_words::option_value(subject).is_none() {
+        ui.info(format!(
+            "     Write the message yourself: a name in it {}.",
+            shell_words::NOT_SHOWN
+        ));
+    }
 }
 
 /// Ensure `pattern` is present in the repository's `.gitignore`, appending it if
@@ -378,23 +391,6 @@ mod tests {
     // The public `stage` / `current_branch` / `stage_and_advise` are exercised
     // against a real repo in `tests/git.rs`; here we cover only the private
     // formatting helpers, which integration tests cannot reach.
-
-    #[test]
-    fn quote_escapes_quotes_and_backslashes() {
-        assert_eq!(quote("simple"), "\"simple\"");
-        assert_eq!(quote(r#"a "b" \c"#), r#""a \"b\" \\c""#);
-    }
-
-    #[test]
-    fn relative_display_strips_the_repo_prefix() {
-        let repo = Path::new("/repo");
-        assert_eq!(
-            relative_display(repo, Path::new("/repo/.sops.yaml")),
-            ".sops.yaml"
-        );
-        // Paths outside the repo are shown verbatim.
-        assert_eq!(relative_display(repo, Path::new("/other/x")), "/other/x");
-    }
 
     /// Issue #100: `.gitignore` is committed, so editing it keeps its mode.
     #[cfg(unix)]

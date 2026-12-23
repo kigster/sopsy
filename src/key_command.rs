@@ -20,6 +20,7 @@
 
 use crate::error::{Error, Result};
 use crate::hardware::vaults;
+use crate::shell_words::quoted;
 use crate::sops::{self, display_version};
 
 /// Environment variable `sops` reads for a command that prints an identity.
@@ -71,12 +72,7 @@ pub(crate) fn for_sops() -> std::result::Result<String, String> {
     }
     let sopsy = std::env::current_exe()
         .map_err(|err| format!("sopsy cannot tell where it is installed ({err})"))?;
-    Ok(format!("{} {SUBCOMMAND}", quote(&sopsy.to_string_lossy())))
-}
-
-/// `word` as one word of a command line that `sops` splits as a shell would.
-fn quote(word: &str) -> String {
-    format!("'{}'", word.replace('\'', r"'\''"))
+    Ok(format!("{} {SUBCOMMAND}", quoted(&sopsy.to_string_lossy())))
 }
 
 /// `sopsy vault-key`: print the user's key for the recipient `sops` asks about,
@@ -96,16 +92,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_path_with_spaces_and_quotes_stays_one_word() {
-        assert_eq!(quote("/opt/my bin/sopsy"), "'/opt/my bin/sopsy'");
-        assert_eq!(quote("/o'brien/sopsy"), r"'/o'\''brien/sopsy'");
-    }
-
-    #[test]
     fn only_sopsys_own_command_is_told_apart() {
         for path in ["/opt/homebrew/bin/sopsy", "/my bin/o'brien/sopsy", "sopsy"] {
             assert!(
-                is_sopsys(&format!("{} {SUBCOMMAND}", quote(path))),
+                is_sopsys(&format!("{} {SUBCOMMAND}", quoted(path))),
                 "{path}"
             );
         }

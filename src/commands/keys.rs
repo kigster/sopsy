@@ -769,9 +769,9 @@ pub(crate) fn check_member(
         member.store.and_then(RecordedStore::usable),
         |flag| {
             format!(
-                "drop the request with `sopsy recipient remove {:?}` and ask them to run \
-                 `sopsy join` again with {flag}, or set `store:` on their .sopsy.yml entry",
-                member.name
+                "drop the request {} and ask them to run `sopsy join` again with {flag}, or set \
+                 `store:` on their .sopsy.yml entry",
+                crate::commands::recipient::how_to_remove(&member.name)
             )
         },
     )

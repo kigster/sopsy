@@ -21,13 +21,13 @@ use crate::cli::ApproveArgs;
 use crate::commands::file_key;
 use crate::commands::recipient::{
     ConfigSnapshot, Fallback, SOPS_CONFIG_FILE_NAME, add_key_to_sops_yaml, collect_encrypted_files,
-    current_repo_root, load_config, membership_paths, preflight_rekey_with_own_key, run_updatekeys,
-    sops_config_path,
+    current_repo_root, how_to_remove, load_config, membership_paths, preflight_rekey_with_own_key,
+    run_updatekeys, sops_config_path,
 };
 use crate::config::{CONFIG_FILE_NAME, Config, MemberState, Recipient};
 use crate::error::{Error, Result};
 use crate::hardware::retired::{self, RecordedStore};
-use crate::ui::Ui;
+use crate::ui::{Ui, printable};
 
 /// Run `sopsy approve`.
 ///
@@ -67,7 +67,9 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
         refuse_file_key(member)?;
         let store = crate::commands::keys::check_member(allowed.as_deref(), member).map_err(
             |err| match err {
-                Error::Validation(msg) => Error::Validation(format!("`{}`: {msg}", member.name)),
+                Error::Validation(msg) => {
+                    Error::Validation(format!("`{}`: {msg}", printable(&member.name)))
+                }
                 other => other,
             },
         )?;
@@ -91,7 +93,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
         if confirm_vouch(ui, &member.name, &member.public_key)? {
             approved.push(member.clone());
         } else if interactive {
-            ui.info(format!("skipped `{}`", member.name));
+            ui.info(format!("skipped `{}`", printable(&member.name)));
         } else {
             return Err(Error::Validation(
                 "approval cancelled — nothing changed".into(),
@@ -131,7 +133,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
     config.save_to_dir(&repo)?;
     let names = approved_names
         .iter()
-        .map(|name| format!("`{name}`"))
+        .map(|name| format!("`{}`", printable(name)))
         .collect::<Vec<_>>()
         .join(", ");
     ui.success(format!("marked {names} active in {CONFIG_FILE_NAME}"));
@@ -145,7 +147,7 @@ pub fn run(ui: &Ui, args: &ApproveArgs) -> Result<()> {
         } else {
             ui.success(format!(
                 "added `{}`'s key to {modified} creation rule(s) in {SOPS_CONFIG_FILE_NAME}",
-                member.name
+                printable(&member.name)
             ));
         }
     }
@@ -175,11 +177,12 @@ fn refuse_file_key(member: &Recipient) -> Result<()> {
     if member.store != Some(RecordedStore::File) {
         return Ok(());
     }
-    let name = &member.name;
     Err(Error::Validation(format!(
-        "`{name}`: {}. Drop the request with `sopsy recipient remove {name:?}`, and ask them to \
-         run `sopsy join` again with one of those stores",
-        retired::removed_message()
+        "`{}`: {}. Drop the request {}, and ask them to run `sopsy join` again with one of \
+         those stores",
+        printable(&member.name),
+        retired::removed_message(),
+        how_to_remove(&member.name)
     )))
 }
 
@@ -253,6 +256,8 @@ fn check_freshness(
     allow_expired: bool,
     interactive: bool,
 ) -> Result<bool> {
+    let member = name;
+    let name = printable(member);
     let Some(requested_at) = requested_at else {
         ui.warn(format!(
             "`{name}` request has no timestamp; cannot verify freshness"
@@ -274,10 +279,10 @@ fn check_freshness(
                     return Ok(false);
                 }
                 return Err(Error::Validation(format!(
-                    "`{name}`'s request is older than the allowed window ({}); drop the request with \
-                     `sopsy recipient remove {name:?}` and ask them to run `sopsy join` again, \
-                     or pass --allow-expired to approve anyway",
-                    crate::ui::duration(ttl)
+                    "`{name}`'s request is older than the allowed window ({}); drop the request {} and ask \
+                     them to run `sopsy join` again, or pass --allow-expired to approve anyway",
+                    crate::ui::duration(ttl),
+                    how_to_remove(member)
                 )));
             }
             if age > ttl {
@@ -287,7 +292,8 @@ fn check_freshness(
             }
         }
         Err(_) => ui.warn(format!(
-            "could not parse request timestamp `{requested_at}`; proceeding"
+            "could not parse request timestamp `{}`; proceeding",
+            printable(requested_at)
         )),
     }
     Ok(true)
@@ -308,9 +314,11 @@ fn request_age(requested_at: &str) -> Result<Duration> {
 /// without it is an error (there is no safe way to vouch unattended). The
 /// `--yes` / `--non-interactive` flag alone never vouches.
 fn confirm_vouch(ui: &Ui, name: &str, public_key: &str) -> Result<bool> {
+    // Both come from a pull request: an escape sequence could show others.
+    let name = printable(name);
     ui.header("Verify before you vouch");
     ui.info(format!("name: {name}"));
-    ui.info(format!("key:  {public_key}"));
+    ui.info(format!("key:  {}", printable(public_key)));
     ui.warn("Confirm out-of-band (Slack/in person) that this key is really theirs.");
 
     if ui.assumes_yes() {
@@ -342,14 +350,18 @@ fn print_next_steps(ui: &Ui, names: &[String], staged: bool) {
     if staged {
         ui.info("  1. Commit and push the staged changes (commands shown above).");
     } else {
+        let subject = format!("approve: {joined}");
         ui.info(format!(
-            "  1. Commit the changes:  git add -A && git commit -m \"approve: {joined}\""
+            "  1. Commit the changes:  git add -A && {}",
+            crate::git::commit_command(&subject)
         ));
+        crate::git::explain_missing_subject(ui, &subject);
         ui.info("     (or re-run with --git to stage them automatically)");
     }
     ui.info("  2. Push to the PR branch and merge it (rebase first if main moved).");
     ui.info(format!(
-        "{joined} then pull main and can `sopsy edit`/`sopsy decrypt` — Touch ID unlocks it."
+        "{} then pull main and can `sopsy edit`/`sopsy decrypt` — Touch ID unlocks it.",
+        printable(&joined)
     ));
 }
 

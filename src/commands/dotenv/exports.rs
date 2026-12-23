@@ -123,13 +123,8 @@ fn is_shell_identifier(name: &str) -> bool {
 /// One `export NAME='value'` line per variable.
 pub fn export_lines(vars: &[(String, String)]) -> String {
     vars.iter()
-        .map(|(name, value)| format!("export {name}={}\n", single_quote(value)))
+        .map(|(name, value)| format!("export {name}={}\n", crate::shell_words::quoted(value)))
         .collect()
-}
-
-/// `value` as one single-quoted shell word: a `'` inside becomes `'\''`.
-fn single_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', r"'\''"))
 }
 
 #[cfg(test)]

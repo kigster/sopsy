@@ -18,6 +18,7 @@
 //! - `platform` — the operating system, architecture and macOS release.
 //! - `preflight` — the startup check that sops reads post-quantum keys.
 //! - `projects` — the list of projects sopsy is used in.
+//! - `shell_words` — values as words of a command to paste.
 //! - `time_limit` — running a command that may never end.
 //! - `user_files` — sopsy's own files in the user's config directory.
 
@@ -46,6 +47,7 @@ pub(crate) mod projects;
 pub(crate) mod real_home_guard;
 pub(crate) mod regular_file;
 pub(crate) mod secret_memory;
+pub(crate) mod shell_words;
 pub(crate) mod signals;
 pub mod sops;
 #[cfg(test)]

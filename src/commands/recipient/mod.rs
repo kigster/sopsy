@@ -23,9 +23,10 @@ use crate::commands::{file_key, keys};
 use crate::config::{CONFIG_FILE_NAME, Config, MemberState, Recipient};
 use crate::error::{Error, Result};
 use crate::hardware::{StoreKind, retired};
+use crate::shell_words;
 use crate::signals::Interrupts;
 use crate::sops::parse_age_keys;
-use crate::ui::Ui;
+use crate::ui::{Ui, printable};
 use crate::{age, git, sops};
 
 /// Conventional name of the `sops` configuration file.
@@ -142,6 +143,19 @@ pub(crate) fn membership_paths(repo: &Path) -> Result<Vec<PathBuf>> {
     ];
     paths.extend(collect_encrypted_files(repo, &configured_globs(repo)?)?);
     Ok(paths)
+}
+
+/// How to remove the entry called `name`, after "drop the request" or "remove
+/// this one". The name can be someone else's, from a pull request.
+pub(crate) fn how_to_remove(name: &str) -> String {
+    match shell_words::argument(name) {
+        Some(name) => format!("with `sopsy recipient remove {name}`"),
+        None => format!(
+            "by hand (its name {}, so take the entry out of {CONFIG_FILE_NAME} and run \
+             `sopsy doctor` to accept the edit)",
+            shell_words::NOT_SHOWN
+        ),
+    }
 }
 
 /// When `--git` was passed, `git add` the membership file set and print

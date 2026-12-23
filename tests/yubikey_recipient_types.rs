@@ -361,7 +361,7 @@ fn an_undeclared_tag_key_is_refused_where_the_store_decides() {
                 let entry = predicate::str::contains("set `store:` on their .sopsy.yml entry");
                 if command == "approve" {
                     // `join` refuses a name that is still on file.
-                    let first = predicate::str::contains("`sopsy recipient remove \"carol\"`");
+                    let first = predicate::str::contains("`sopsy recipient remove carol`");
                     run.failure().stderr(first.and(how).and(entry));
                 } else {
                     run.failure().stderr(how.and(entry.not()));

@@ -46,7 +46,7 @@ fn join_prints_a_command_that_can_be_pasted() {
     let directory = repository(ALICE);
     sopsy(directory.path(), &["join", "grace h", "-p", GRACE])
         .success()
-        .stdout(predicate::str::contains("sopsy approve \"grace h\"\n"));
+        .stdout(predicate::str::contains("sopsy approve 'grace h'\n"));
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn approve_says_how_old_a_request_is() {
     let run = run.stderr(predicate::str::contains("the allowed window (3 days);"));
     // `join` refuses a name that is still on file.
     let run = run.stderr(predicate::str::contains(
-        "drop the request with `sopsy recipient remove \"grace\"` and ask them to run \
+        "drop the request with `sopsy recipient remove grace` and ask them to run \
          `sopsy join` again, or pass --allow-expired",
     ));
     run.stdout(predicate::str::is_match(r"`grace` requested \d+ years ").unwrap());
@@ -73,7 +73,7 @@ fn rotate_says_how_a_pending_member_gets_another_key() {
     sopsy(directory.path(), &["recipient", "rotate", "grace h"])
         .failure()
         .stderr(predicate::str::contains(
-            "drop the request with `sopsy recipient remove \"grace h\"` and ask them to run \
+            "drop the request with `sopsy recipient remove 'grace h'` and ask them to run \
              `sopsy join` again",
         ));
 }
@@ -86,6 +86,6 @@ fn rotate_quotes_the_name_of_a_break_glass_key() {
     sopsy(directory.path(), &["recipient", "rotate", "break glass"])
         .failure()
         .stderr(predicate::str::contains(
-            "`sopsy recipient remove \"break glass\"`",
+            "`sopsy recipient remove 'break glass'`",
         ));
 }

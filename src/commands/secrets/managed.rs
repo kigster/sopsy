@@ -14,9 +14,10 @@ use crate::commands::recipient::{globs_select, is_hard_linked};
 use crate::config::{CONFIG_FILE_NAME, Config};
 use crate::error::{Error, Result};
 use crate::git;
+use crate::shell_words;
 use crate::sops::CreationRules;
 use crate::sops::{FileType, suffix};
-use crate::ui::Ui;
+use crate::ui::{Ui, printable};
 
 /// How a destination relates to the repository's managed set.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,13 +128,16 @@ pub(super) fn warn_if_unmanaged(
     // another format, decrypting it needs --type and re-keying it fails.
     let read_as = FileType::from_path(destination);
     if read_as != file_type {
+        let held = file_type.as_sops_type();
+        let command = match shell_words::path_argument(destination) {
+            Some(path) => format!("sopsy decrypt --type {held} {path}"),
+            None => format!("sopsy decrypt --type {held}"),
+        };
         ui.info(format!(
-            "`{shown}` holds {} data but its name reads as {}: decrypt it with \
-             `sopsy decrypt --type {} {shown}`, and give it a matching extension so \
-             membership changes can re-key it",
-            file_type.as_sops_type(),
+            "`{}` holds {held} data but its name reads as {}: decrypt it with `{command}`, and \
+             give it a matching extension so membership changes can re-key it",
+            printable(shown),
             read_as.as_sops_type(),
-            file_type.as_sops_type(),
         ));
     }
     Ok(())
