@@ -18,6 +18,8 @@ Decided 2026-11-03, PR #25.
 3. The repository's `key_policy.allowed`, in the order given to `init` **within each tier**: hardware stores always come before software. Added after the security review: a committed list must not steer members onto a weaker store while a stronger one is allowed.
 4. Without a restriction: `enclave, yubikey, keychain`.
 
+`1password` is never part of the order: only `--store 1password` picks it (see [decisions on vault key stores](decisions-on-vault-key-stores.md)).
+
 Stores the machine cannot support (no Enclave on Linux, no YubiKey plugged in) are skipped at run time; the committed list is never rewritten per machine.
 
 - `age-plugin-se` proves an Enclave on a Mac only. On Linux it is an encryption tool.
@@ -29,7 +31,7 @@ Rejected: a special rule that a plugged-in YubiKey always wins. It would silentl
 
 Decided 2026-12-23, issue #109. The owner's rule: "The only plaintext keys ever created should be the 'break-glass' keys."
 
-- There is no `file` store. A member's key lives in a store that keeps it off the disk in plaintext; the `software` group is `keychain`.
+- There is no `file` store. A member's key lives in a store that keeps it off the disk in plaintext; the `software` group is `keychain` and `1password`.
 - `keystore::store_identity` writes only `AGE-PLUGIN-…` handles and refuses secret key material, so no later change can bring plaintext member keys back by accident.
 - Asking for `file` is an error that names the other stores, not an unknown value.
 - **Nobody is locked out.** A secret an older sopsy left in `keys.txt` keeps decrypting. `sopsy doctor` warns about it by path and line, never printing it.
@@ -39,7 +41,7 @@ Decided 2026-12-23, issue #109. The owner's rule: "The only plaintext keys ever 
   - A member's `store: file` is kept as recorded, so it stays visible who has a plaintext key.
   - A pending request with `store: file` is not approved. It grants nothing yet, so the member joins again.
 - **Migration is `sopsy recipient rotate`**, not a new command. It never edits or deletes the old secret, because other repositories and unmerged branches may need it. It says where the secret is and when removing it is safe.
-- **A machine where no store works gets an error before a key is made**, with each store's reason. Headless Linux has no member key store until the 1Password store (#108).
+- **A machine where no store works gets an error before a key is made**, with each store's reason. On headless Linux that leaves 1Password with a service account.
 
 ## `init` flag help
 
@@ -50,6 +52,7 @@ Decided 2026-12-23, issue #109. The owner's rule: "The only plaintext keys ever 
 ## `init` installs supporting tools
 
 - `init` runs the `sopsy deps` install step first. Interactive runs ask; `-y` installs without asking; without Homebrew it warns and carries on. `--skip-deps` turns the step off (added after review, for shared or managed machines).
+- `op`, the 1Password CLI, is installed only while the 1Password app is running.
 - `sopsy deps` installs the full set, including `age-plugin-yubikey` and `ykman`, on every platform. `age-plugin-se` is installed wherever Homebrew has a build of it: Linux, and Apple Silicon from macOS 26 on. `sops` needs it on Linux to encrypt to a teammate's Enclave key.
 
 ## Emergency (break-glass) key

@@ -107,6 +107,7 @@ fn setup_repo(guard: &mut CwdEnvGuard, dir: &Path) -> (PathBuf, KeyPair, KeyPair
     guard.set_current_dir(dir);
     // Never the keyring of whoever runs the tests.
     guard.set_var("SOPSY_KEYCHAIN_BIN", support::fake_keyring::install(dir));
+    guard.set_var("SOPSY_CONFIG_DIR", dir.join("config"));
 
     // Encrypt FOO=bar to key A (encryption needs no secret key, only `.sops.yaml`).
     let encrypted = dir.join(".env.encrypted");
@@ -2939,7 +2940,7 @@ fn rotate_args(name: &str) -> RecipientRotateArgs {
     RecipientRotateArgs {
         name: Some(name.to_string()),
         key: StoreArgs {
-            store: StoreChoice::Keychain,
+            store: StoreChoice::Vault(sopsy::hardware::vaults::VaultKind::Keychain),
             ..StoreArgs::default()
         },
         presence: Default::default(),
@@ -2949,8 +2950,7 @@ fn rotate_args(name: &str) -> RecipientRotateArgs {
     }
 }
 
-/// A member's keys file holding only `old`'s secret, as sopsy 2.3.0 left it. It
-/// has its own directory because the index of keychain keys goes beside it.
+/// A member's keys file holding only `old`'s secret, as sopsy 2.3.0 left it.
 fn member_keys_file(repo: &Path, old: &KeyPair) -> PathBuf {
     let keys = repo.join("member/keys.txt");
     std::fs::create_dir(keys.parent().unwrap()).unwrap();
@@ -2993,6 +2993,7 @@ fn rotate_swaps_the_key_and_rekeys_the_secrets() {
     let sops_yaml = std::fs::read_to_string(repo.join(".sops.yaml")).unwrap();
     let with_new = sops::decrypt(&repo.join(".env.encrypted"), FileType::Dotenv);
     guard.set_var("SOPSY_KEYS_FILE", &key_a.file);
+    guard.set_var("SOPSY_CONFIG_DIR", repo.join("no-vault-keys"));
     let with_old = sops::decrypt(&repo.join(".env.encrypted"), FileType::Dotenv);
     drop(guard);
 

@@ -31,24 +31,42 @@ pub fn is_available() -> bool {
     which::which(brew_bin()).is_ok()
 }
 
-/// Whether Homebrew installed `formula` and `binary` (the copy on `PATH`) is
-/// Homebrew's, so `brew upgrade <formula>` would replace it. A copy installed
+/// Whether Homebrew installed `package` and `binary` (the copy on `PATH`) is
+/// Homebrew's, so `brew upgrade <package>` would replace it. A copy installed
 /// some other way (a downloaded release, a distribution package) is not, even
 /// one in Homebrew's `bin` directory (`/usr/local/bin` on Intel Macs): the
-/// binary must resolve into the formula's own prefix (its `Cellar` keg).
+/// binary must resolve into the package's own directory, which is a formula's
+/// prefix (its `Cellar` keg) or a cask's `Caskroom`.
 ///
-/// No Homebrew, or a formula it does not list, is `Ok(false)`; a `brew` that
-/// cannot run or cannot name the formula's prefix is an error.
-pub fn manages(formula: &str, binary: &Path) -> Result<bool> {
-    if !is_available() || !lists(formula)? {
+/// No Homebrew, or a package it does not know, is `Ok(false)`; a `brew` that
+/// cannot run or cannot name a listed formula's prefix is an error.
+pub fn manages(package: &str, binary: &Path) -> Result<bool> {
+    if !is_available() {
         return Ok(false);
     }
-    let prefix = formula_prefix(formula)?;
+    // `brew list --versions` and `brew --prefix` know formulas only.
+    let directory = if lists(package)? {
+        Some(formula_prefix(package)?)
+    } else {
+        caskroom(package)?
+    };
     let binary = binary
         .canonicalize()
         .unwrap_or_else(|_| binary.to_path_buf());
-    let prefix = prefix.canonicalize().unwrap_or(prefix);
-    Ok(binary.starts_with(prefix))
+    Ok(directory
+        .is_some_and(|directory| binary.starts_with(directory.canonicalize().unwrap_or(directory))))
+}
+
+/// `brew --caskroom <package>`: where Homebrew keeps the cask
+/// (`/opt/homebrew/Caskroom/1password-cli`), whether or not it is installed.
+/// `None` when there is no such cask.
+fn caskroom(package: &str) -> Result<Option<PathBuf>> {
+    let output = Command::new(brew_bin())
+        .args(["--caskroom", package])
+        .stderr(Stdio::null())
+        .output()?;
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok((output.status.success() && !text.is_empty()).then(|| PathBuf::from(text)))
 }
 
 /// Whether `brew list --versions <formula>` reports it installed. Homebrew
@@ -208,6 +226,35 @@ mod tests {
 
         let _env = fake_brew(dir.path(), &prefix, false, 0);
         assert!(!manages("sops", &sops).unwrap(), "not installed with brew");
+    }
+
+    /// A cask is not in `brew list --versions` and has no `brew --prefix`.
+    #[test]
+    #[serial_test::serial]
+    fn manages_a_cask_whose_binary_is_in_its_caskroom() {
+        let dir = assert_fs::TempDir::new().unwrap();
+        let caskroom = dir.path().join("Caskroom/1password-cli");
+        std::fs::create_dir_all(caskroom.join("2.44.0")).unwrap();
+        std::fs::create_dir_all(dir.path().join("bin")).unwrap();
+        let real = caskroom.join("2.44.0/op");
+        std::fs::write(&real, "").unwrap();
+        let on_path = dir.path().join("bin/op");
+        std::os::unix::fs::symlink(&real, &on_path).unwrap();
+        let by_hand = dir.path().join("op");
+        std::fs::write(&by_hand, "").unwrap();
+        let script = crate::test_support::write_sh_script(
+            dir.path(),
+            "brew",
+            &format!(
+                "[ \"$*\" = '--caskroom 1password-cli' ] && echo '{}' && exit 0\nexit 1\n",
+                caskroom.display()
+            ),
+        );
+        let _env = EnvGuard::new().set(BREW_BIN_ENV, script);
+        assert!(manages("1password-cli", &on_path).unwrap());
+        // Homebrew names a cask's directory even when it installed none.
+        assert!(!manages("1password-cli", &by_hand).unwrap());
+        assert!(!manages("unknown", &on_path).unwrap());
     }
 
     #[test]

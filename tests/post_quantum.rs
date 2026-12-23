@@ -150,6 +150,7 @@ impl Sandbox {
             .env("SOPSY_SOPS_BIN", self.file("homebrew/bin/sops"))
             .env("SOPSY_AGE_KEYGEN_BIN", self.file("age-keygen"))
             .env("SOPSY_KEYS_FILE", self.file("age-keys.txt"))
+            .env("SOPSY_CONFIG_DIR", self.file("config"))
             .env("SOPSY_USB_LIST_BIN", self.file("no-usb"))
             .env("SOPSY_AGE_PLUGIN_SE_BIN", self.file("no-such-plugin"))
             .env("SOPSY_KEYCHAIN_BIN", self.file("fake-keyring"))

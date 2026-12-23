@@ -4,8 +4,8 @@ use std::path::Path;
 
 use crate::sops::display_version;
 use crate::tools::{
-    self, AGE_POST_QUANTUM, AGE_TAG_HELPERS, Package, Requirement, SOPS_POST_QUANTUM, Status, Tool,
-    Version, YUBIKEY_TAG,
+    self, AGE_POST_QUANTUM, AGE_TAG_HELPERS, ONE_PASSWORD_STORE, Package, Requirement,
+    SOPS_POST_QUANTUM, Status, Tool, Version, YUBIKEY_TAG,
 };
 use crate::ui::Ui;
 
@@ -53,15 +53,22 @@ pub(super) fn report_outdated(ui: &Ui) -> Vec<Outdated> {
         if matches!(status, Status::Missing | Status::Met) {
             continue;
         }
-        if let Some(problem) = requirement.problem(&status) {
-            ui.warn(problem);
-            reported.push(requirement.tool);
-        }
-        if let Status::Outdated(found) = status {
-            outdated.push(Outdated { requirement, found });
-        }
+        reported.push(requirement.tool);
+        outdated.extend(report_unmet(ui, requirement, &status));
     }
     outdated
+}
+
+/// Print a ⚠ line when `requirement` is not met, and return the tool when it is
+/// outdated.
+pub(super) fn report_unmet(ui: &Ui, requirement: Requirement, status: &Status) -> Option<Outdated> {
+    if let Some(problem) = requirement.problem(status) {
+        ui.warn(problem);
+    }
+    match *status {
+        Status::Outdated(found) => Some(Outdated { requirement, found }),
+        _ => None,
+    }
 }
 
 /// The least version of `tool` that serves every kind of key. A requirement
@@ -69,6 +76,7 @@ pub(super) fn report_outdated(ui: &Ui) -> Vec<Outdated> {
 fn minimum_version(tool: Tool) -> Option<Version> {
     KEY_REQUIREMENTS
         .iter()
+        .chain([&ONE_PASSWORD_STORE])
         .filter(|requirement| requirement.tool == tool && !requirement.is_decided_by_helpers())
         .map(|requirement| requirement.minimum)
         .max()

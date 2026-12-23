@@ -72,6 +72,12 @@ pub fn refusing_installer() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/refuse-installer.sh")
 }
 
+/// No 1Password: an `op` that refuses, and no program running.
+const NO_ONE_PASSWORD: [(&str, &str); 2] = [
+    ("SOPSY_OP_BIN", "refuse-op.sh"),
+    ("SOPSY_PROCESS_LIST_BIN", "no-programs.sh"),
+];
+
 /// The variables that move every per-user file into [`path`].
 pub fn variables() -> [(&'static str, PathBuf); 2] {
     let home = path();
@@ -93,6 +99,10 @@ pub fn sopsy() -> Command {
     }
     for name in INSTALLER_VARIABLES {
         command.env(name, refusing_installer());
+    }
+    for (name, stand_in) in NO_ONE_PASSWORD {
+        let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support");
+        command.env(name, support.join(stand_in));
     }
     command
 }

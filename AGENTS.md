@@ -48,6 +48,7 @@ Other commands:
 - **Tests must never reach a real `brew` or `cargo`:** sopsy upgrades tools with them. Debug builds run only the installer `SOPSY_BREW_BIN` or `SOPSY_CARGO_BIN` names (`src/installer_guard.rs`), and `support::sopsy()` and `.cargo/config.toml` point both at a stand-in that refuses. Never weaken any of them; a test that needs an installer sets its own fake.
 - What CI runs (`.github/workflows/ci.yml`): `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --all`, and coverage with `cargo llvm-cov`.
 - A test that changes the working directory or environment of its own process does it only through a guard that restores both when it drops, so a panic cannot break the tests after it: `test_support::EnvGuard` in `src/`, `support::cwd_env::CwdEnvGuard` under `tests/`, declared after the `TempDir` it enters. `clippy.toml` disallows `set_var`, `remove_var` and `set_current_dir` everywhere else. Such a test is `#[serial]`, or the guard panics. So is every test in the same binary that reads the working directory or a variable another test changes; running a program by its bare name reads `PATH`. Under `tests/`, prefer running `sopsy` as a child process with `.current_dir` and `.env`.
+- **Tests must never reach a real `op`** either: it could ask for Touch ID or write to a developer's 1Password vault. The same guards cover `SOPSY_OP_BIN`, and `SOPSY_PROCESS_LIST_BIN` hides the machine's running programs. Use `support::fake_op::FakeOp`.
 - Tests start sopsy with `support::sopsy()`, never `cargo_bin`: it gives sopsy a private `HOME`, so no test can reach your own keys. `src/real_home_guard.rs` backs it up: a unit test that resolves a per-user file outside the temp directory panics, even one you exported in `SOPSY_KEYS_FILE`, and a debug build refuses to write where sopsy looks by default. Pass every new per-user path through it. To use your own keys, use a release build.
 - `.worktreeinclude` lists the git-ignored files Claude Code copies into the worktrees it creates. `git worktree add` does not read it, so copy them yourself there.
 - Integration tests create git repositories and commits. If your git config signs commits, run them with `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false`.
@@ -74,9 +75,11 @@ Library crate (`src/lib.rs::run` dispatches `Command`), with a thin binary in `s
   - `restore.rs` plans `sopsy keys restore` (`commands/keys_file.rs`), `health.rs` feeds `doctor` (`commands/doctor/keys_file.rs`).
   - With a malformed line in the file, `configure_sops_env` passes the valid identities in `SOPS_AGE_KEY` instead. Never print an identity: `Entry` holds a line number, a label and a public key only.
   - See `docs/decisions/decisions-on-keys-file-backups.md`. A fake plugin in a test must print a valid identity, such as `AGE-PLUGIN-SE-1VESKKEGWFK8LM` or `AGE-PLUGIN-YUBIKEY-1VESKKEGQRTNPX`.
-- **`user_files/`** owns sopsy's per-user directory, `$XDG_CONFIG_HOME/sopsy/` or `~/.config/sopsy/` on every platform: `path` names a file there, `create_private_directory` makes a directory there, `append_row` adds a CSV row in one write, `records` reads rows back as bytes. `SOPSY_CONFIG_DIR` names another directory, and moves nothing else, so the keys file stays put. `path` and `append_row` go through `real_home_guard`, so a unit test cannot reach the real directory and a debug build does not write there.
+- **`user_files/`** owns sopsy's per-user directory, `$XDG_CONFIG_HOME/sopsy/` or `~/.config/sopsy/` on every platform: `path` names a file there, `create_private_directory` makes a directory there, `append_row` adds a CSV row in one write, `prepare_directory_of` comes before any other write, `records` reads rows back as bytes. `SOPSY_CONFIG_DIR` names another directory, and moves nothing else, so the keys file stays put. `path`, `append_row` and `prepare_directory_of` go through `real_home_guard`, so a unit test cannot reach the real directory and a debug build does not write there.
 - **`projects/`** keeps `projects.csv` there, the projects sopsy is used in. `lib.rs::run` calls `projects::remember_current` after a command succeeds; `run` and `dotenv run` call it before sopsy is replaced by the command. It is silent, starts no process and never fails the command. The usual run only reads: one file, one `lstat` per `local` project, and the mount table when a project is `mounted`. Files are read through `regular_file::read`, which never waits for a pipe or a device. Never touch the path of a `network` row, since a dead mount hangs. A `mounted` path is touched, and its row dropped, only while the mount table lists its volume. The user's view is in `docs/how-it-works.md`.
 - **Trailing arguments:** `edit` takes a file path plus `sops_args` (everything after `--`, via `#[arg(last = true)]`), forwarded to `sops`. `recipient keygen` and `join` forward trailing arguments to `age-plugin-se keygen` the same way.
+- **`hardware/vaults/`** keeps software keys: `Store::Vault(VaultKind)`, one `SecretVault` adapter per vault (`keychain.rs`, `one_password/`). A new vault is one module and one `VaultKind` variant. `index.rs` owns the two lists of which vault holds which key: `sopsy-keychain.txt` beside the keys file, which older versions share, and `vaults.txt` in `user_files/`'s directory, or beside the file `SOPSY_KEYS_FILE` names. Every call of a vault's program goes through `patience.rs`, which limits it. Nothing outside the module names an adapter's internals.
+- **`key_command.rs`**: `sops` gets a 1Password key from the hidden `sopsy vault-key` (`SOPS_AGE_KEY_CMD`), which starts `op read` with its own stdout. sopsy must never hold that key, and a secret must never be in arguments, a log, an error or a file. See `docs/decisions/decisions-on-vault-key-stores.md`.
 - **Real files only** (#95). sopsy never follows a symlink. Every file it reads or writes in a repository, or takes as an argument or `-o`/`-w` destination, goes through `fs_guard` (`require_real_file` for an argument or destination, `require_real_repo_file` for a file found by name, `create_real_file` to open a destination with `O_NOFOLLOW`, `write_real_repo_file` to rewrite a committed repository file the same way while keeping its mode), which refuses a symlink with `Error::Symlink` (or `Error::Symlinks` for several) naming the link, its target and the fix. Never downgrade either error to a warning or a default. Discovery reports the links it meets, and the re-keying commands refuse on them before changing anything (`preflight_rekey`). Hard links are real files. Files outside the repository that only the user controls may be symlinks: the per-user keys file in `keystore.rs`, the files in `user_files/`, and a `.sops.yaml` outside every repository, decided by asking git about the link's own directory (`sops::refuse_linked_config`, #99).
 - **Errors** use the `Error` / `Result` in `error.rs` (thiserror), with `color_eyre` installed in `main()`.
 - **Terminal output and prompting** all go through `ui.rs` (`owo_colors`, `inquire`, `indicatif`). `SOPSY_ASSUME_YES` bypasses interactive confirmations for automation and tests.
@@ -90,10 +93,10 @@ flowchart LR
   cmds --> ui[ui.rs]
   cmds --> config[config.rs<br/>.sopsy.yml + .sopsy.sha]
   cmds --> sops[sops/]
-  cmds --> hw[hardware/<br/>enclave · yubikey]
+  cmds --> hw[hardware/<br/>enclave · yubikey · vaults]
   cmds --> age[age.rs]
   cmds --> git[git/]
-  lib --> projects[projects/] --> files[user_files/<br/>projects.csv]
+  lib --> projects[projects/] --> files[user_files/<br/>projects.csv · vaults.txt]
   lib --> pre[preflight.rs] --> tools[tools/]
   cmds --> tools --> brew[brew.rs]
   tools --> cargo[cargo.rs]
@@ -102,7 +105,7 @@ flowchart LR
   brew -.shells out.-> BREW[(brew)]
   sops --> keystore[keystore.rs<br/>keys.txt + its backups]
   sops -.shells out.-> SOPS[(sops)]
-  hw -.shells out.-> PLUG[(age-plugin-se<br/>age-plugin-yubikey)]
+  hw -.shells out.-> PLUG[(age-plugin-se<br/>age-plugin-yubikey · op)]
   age -.shells out.-> KEYGEN[(age-keygen)]
 ```
 

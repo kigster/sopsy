@@ -44,10 +44,7 @@ pub(crate) fn records(contents: &[u8]) -> impl Iterator<Item = Record<'_>> {
 /// or a device is refused without waiting for it, and a debug build refuses the
 /// developer's own files.
 pub(crate) fn append_row(file: &Path, header: &[&str], row: &[&[u8]]) -> io::Result<()> {
-    crate::real_home_guard::refuse_write(file).map_err(io::Error::other)?;
-    if let Some(directory) = file.parent() {
-        create_private_directory(directory)?;
-    }
+    prepare_directory_of(file)?;
     let mut file = open_private(file)?;
     if !file.metadata()?.is_file() {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -170,6 +167,13 @@ fn last_byte(file: &mut File) -> io::Result<Option<u8>> {
     let mut byte = [0];
     file.read_exact(&mut byte)?;
     Ok(Some(byte[0]))
+}
+
+/// Make the directory of a per-user `file` ready to write: created with mode 0700,
+/// or left as it is. A debug build refuses the developer's own files.
+pub(crate) fn prepare_directory_of(file: &Path) -> io::Result<()> {
+    crate::real_home_guard::refuse_write(file).map_err(io::Error::other)?;
+    file.parent().map_or(Ok(()), create_private_directory)
 }
 
 /// Create `directory` and its parents with mode 0700. One that exists keeps its

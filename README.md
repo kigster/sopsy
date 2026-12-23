@@ -38,7 +38,7 @@ OPENAI_API_KEY
 ```
 
 - Private keys are created in the Secure Enclave chip of an Apple Silicon Mac, or on a YubiKey
-- Software storage, such as the macOS Keychain, is also supported
+- Software storage, such as the macOS Keychain or 1Password, is also supported
 - New software and portable keys are post-quantum (ML-KEM-768 + X25519) by default; `--no-pq` makes a classic one
 - New teammates run `sopsy join`, and any active member approves them with `sopsy approve`
 - `sopsy run` hands secrets to your app without a plaintext file on disk
@@ -71,10 +71,12 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 >
 > **Breaking changes between 2.3.0 → the next release**
 >
-> - **The plaintext `file` key store is removed.** sopsy no longer writes a member's private key to disk: `--store file`, `file` in `--allow-stores` and `file` in `SOPSY_PRIVATE_KEY_STORE_PRIORITY` are errors that name the other stores, and the `software` group means `keychain` only.
+> - **A repository that uses the new `1password` store needs sopsy 2.4.0 or newer for every member.** Once `.sopsy.yml` records a `1password` key or lists `1password` in `key_policy.allowed`, an older sopsy cannot use the file. Repositories that do not use it are not affected.
+> - **`key_policy.allowed: software` now also allows `1password`.** To keep members to the OS keychain, list `keychain` instead.
+> - **The plaintext `file` key store is removed.** sopsy no longer writes a member's private key to disk: `--store file`, `file` in `--allow-stores` and `file` in `SOPSY_PRIVATE_KEY_STORE_PRIORITY` are errors that name the other stores, and the `software` group means `keychain` and the new `1password`.
 >   - **A key already in your `keys.txt` still decrypts.** `sopsy doctor` points it out. Move off it with `sopsy recipient rotate`, then remove the old line yourself: see [Moving off the `file` store](docs/key-stores.md#moving-off-the-file-store).
 >   - **A `.sopsy.yml` that names `file` still loads, with a warning.** In a list with other stores, `file` is ignored and the others keep their meaning. A list of only `file` admits no new member key until you replace it with other stores in `key_policy.allowed`. Do not leave the list empty: that allows every store. A pending request with a `file` key cannot be approved: the member joins again.
->   - **A machine with no Secure Enclave, YubiKey or keyring** (headless Linux) has no store for a member key, and sopsy says so before making one.
+>   - **A machine with no Secure Enclave, YubiKey or keyring** (headless Linux) has no store for a member key but 1Password with a service account, and sopsy says so before making one.
 > - **`-y`/`--yes` and `SOPSY_ASSUME_YES` now also upgrade `age` and `age-plugin-yubikey`,** not only `sops`, and with Cargo as well as Homebrew. This happens only when the tool is too old for the key at hand, or in `sopsy deps`. `cargo install` compiles from source and can take minutes. Any value of the variable counts, `SOPSY_ASSUME_YES=0` included. Without them, a run with no terminal still only warns. See [Outdated tools](docs/key-stores.md#outdated-tools).
 > - **`sopsy deps --dry-run` fails where the real run would,** for example when a tool is missing and there is no Homebrew to install it with. It used to exit 0.
 > - **Ctrl-C or Esc at an upgrade prompt now ends the command** with a non-zero exit. Until 2.3.0 it counted as a no. Answer no to carry on with the older tool.
@@ -134,17 +136,18 @@ ______________________________________________________________________
 
 The killer property: the secret values live in Git in *encrypted* form, while the private key that can decrypt them stays in hardware you hold.
 
-Each member's private key lives in one of three **key stores**, strongest first. A repository lists the stores its members may use, in order of preference (`sopsy init --allow-stores`), and `--store auto` picks the first one that works on your machine (see [How sopsy picks a key store](docs/key-stores.md#how-sopsy-picks-a-key-store)). The default is hardware only (Secure Enclave, then YubiKey); to accept the weaker keychain as well, pass `--allow-stores any` or a list that adds the `software` group, such as `onchip,exthardware,software`. The list replaces the default, so `--allow-stores software` alone accepts only the keychain:
+Each member's private key lives in one of four **key stores**, strongest first. A repository lists the stores its members may use, in order of preference (`sopsy init --allow-stores`), and `--store auto` picks the first one that works on your machine (see [How sopsy picks a key store](docs/key-stores.md#how-sopsy-picks-a-key-store)). The default is hardware only (Secure Enclave, then YubiKey); to accept the weaker keychain as well, pass `--allow-stores any` or a list that adds the `software` group, such as `onchip,exthardware,software`. The list replaces the default, so `--allow-stores software` alone accepts only the keychain and 1Password:
 
 | Store      | Where the key lives                                  | Unlocked by                     | Details                                                                |
 | ---------- | ---------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------- |
 | `enclave`  | The Secure Enclave of an Apple Silicon Mac           | Touch ID (or none, if chosen)   | [Secure Enclave](docs/key-stores.md#the-secure-enclave-security-model) |
 | `yubikey`  | A PIV slot on a YubiKey (works on Intel Macs, Linux) | PIN once per session, a touch   | [YubiKey keys](docs/key-stores.md#yubikey-keys)                        |
 | `keychain` | The macOS Keychain or the Linux Secret Service       | Your login session              | [Keychain keys](docs/key-stores.md#keychain-keys)                      |
+| `1password` | Your own 1Password vault. Only `--store 1password` picks it, never `auto`. Not yet tried on a real account | The 1Password app (Touch ID)  | [1Password keys](docs/key-stores.md#1password-keys)                    |
 
 The hardware stores never let the private key out, with one exception: an `age1tagpq1…` YubiKey key has a P-256 half that never leaves, but the seed of its post-quantum half can be read off the YubiKey, with the PIN, or without one if the PIN policy is `never` ([details](docs/key-stores.md#which-yubikey-key-types-sopsy-makes)). The keychain is for machines with neither, and sopsy warns when it uses it. No store writes your private key to disk in plaintext.
 
-Software and portable keys (`keychain`, break-glass and CI) are **post-quantum** by default: hybrid ML-KEM-768 + X25519, which needs sops 3.12.0 or newer. sopsy checks sops before most commands and can upgrade it with `brew upgrade sops`; `--no-pq` makes a classic X25519 key. See [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
+Software and portable keys (`keychain`, `1password`, break-glass and CI) are **post-quantum** by default: hybrid ML-KEM-768 + X25519, which needs sops 3.12.0 or newer. sopsy checks sops before most commands and can upgrade it with `brew upgrade sops`; `--no-pq` makes a classic X25519 key. See [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
 
 Secrets reach your programs without a plaintext file: `sopsy run` puts them in one command's environment, `sopsy dotenv decrypt` prints safe `export` lines for direnv, and `sopsy dotenv run` hands them to a `/bin/sh` command line that can expand `$NAME`, with the inherited environment filtered by the allow and disallow lists in `.sopsy.yml`.
 
@@ -159,7 +162,7 @@ Secrets reach your programs without a plaintext file: `sopsy run` puts them in o
 
 - **Secure Enclave-backed identities** - on Apple Silicon Macs, the private key is bound to the chip, protected by Touch ID, and impossible to exfiltrate.
 - **YubiKey-backed identities** - the private key lives in a YubiKey PIV slot (via `age-plugin-yubikey`), works on Intel Macs and Linux, and needs your PIN and a touch to decrypt.
-- **Key stores and repo policy** - Secure Enclave, YubiKey or OS keychain; `sopsy init --allow-stores` decides which ones members may use (default: hardware only).
+- **Key stores and repo policy** - Secure Enclave, YubiKey, OS keychain or 1Password; `sopsy init --allow-stores` decides which ones members may use (default: hardware only).
 - **Repository bootstrap** - one command writes `.sops.yaml`, `.env.example`, an encrypted `.env.encrypted`, `.gitignore` safety rules, and `.sopsy.yml`.
 - **`doctor` health checks** - the platform, the external tools, which key stores this machine can use and which one `auto` would pick, repo health, and a break-glass reminder.
 - **`edit`** - open an encrypted file in your editor through SOPS, with nicer errors and automatic file-type detection (including `dotenv`).
@@ -169,7 +172,7 @@ Secrets reach your programs without a plaintext file: `sopsy run` puts them in o
 - **`encrypt`/`decrypt`** - one-shot encrypt/decrypt of `.env`/YAML/JSON/INI files to stdout (or `-o`), for scripts and process wrappers. For `direnv`, use `sopsy dotenv decrypt`.
 - **`run`** - decrypt into one command's environment, with nothing written to disk; exit codes and signals are the command's own.
 - **`dotenv`** - `sopsy dotenv decrypt` prints single-quoted `export` lines that are safe to `eval` in `.envrc`; `sopsy dotenv run` runs a `/bin/sh` command line with the values sourced, so it can expand `$NAME`, and passes on only the inherited variables `.sopsy.yml`'s allow and disallow lists permit.
-- **Post-quantum keys by default** - new `keychain`, break-glass and CI keys are hybrid ML-KEM-768 + X25519 (`--pq` insists, `--no-pq` makes a classic key). They need sops 3.12.0+, which sopsy checks before most commands and can upgrade with `brew upgrade sops`.
+- **Post-quantum keys by default** - new `keychain`, `1password`, break-glass and CI keys are hybrid ML-KEM-768 + X25519 (`--pq` insists, `--no-pq` makes a classic key). They need sops 3.12.0+, which sopsy checks before most commands and can upgrade with `brew upgrade sops`.
 - **One-value edits and data-key rotation** - `sopsy set` / `unset` change one value without an editor (the value travels on stdin); `sopsy rotate-data-key` re-encrypts every file under a new data key.
 - **Break-glass ceremony** - `sopsy recipient break-glass` generates a portable emergency key, hands it off for offline storage, then deletes the local copy.
 - **CI decryption ceremony** - `sopsy recipient ci` runs the same guided flow to give your pipeline a portable decryption key: one CI secret (`SOPS_AGE_KEY`) and your workflows can decrypt - [CI setup guide](docs/ci.md).
@@ -207,7 +210,7 @@ brew install sops age age-plugin-se age-plugin-yubikey ykman   # age-plugin-se: 
 
 > [!IMPORTANT]
 >
-> Your private key lives in a **key store**: the Secure Enclave, a YubiKey or the OS keychain. `--store auto` (the default) picks the first store your repository allows and your machine supports; `sopsy doctor` shows which one that is. Details: [How sopsy picks a key store](docs/key-stores.md#how-sopsy-picks-a-key-store).
+> Your private key lives in a **key store**: the Secure Enclave, a YubiKey, the OS keychain or 1Password. `--store auto` (the default) picks the first store your repository allows and your machine supports; `sopsy doctor` shows which one that is. Details: [How sopsy picks a key store](docs/key-stores.md#how-sopsy-picks-a-key-store).
 
 New software and portable keys are post-quantum, and every member needs **sops 3.12.0 or newer** to encrypt, edit or re-key a file that lists one. sopsy checks the installed sops before every command except `doctor`, `deps` and `completion`, and offers to upgrade it when Homebrew or Cargo installed it. Details: [Post-quantum keys need sops 3.12.0](docs/key-stores.md#post-quantum-keys-need-sops-3120).
 
@@ -327,7 +330,7 @@ The CLI is `clap`-based, so `sopsy --help` and `sopsy <command> --help` are alwa
 | Document | What it covers |
 | --- | --- |
 | [How sopsy works](docs/how-it-works.md) | The [encryption and team onboarding flow](docs/how-it-works.md#encryption--team-onboarding-flow), the architecture, the `init` bootstrap flow, how encryption flows, the files sopsy manages, the list of your projects, and why it works on real files only. |
-| [Key stores](docs/key-stores.md) | How sopsy picks a key store; Secure Enclave, YubiKey and keychain keys; moving off the old `file` store; break-glass keys; post-quantum keys. |
+| [Key stores](docs/key-stores.md) | How sopsy picks a key store; Secure Enclave, YubiKey, keychain and 1Password keys; moving off the old `file` store; break-glass keys; post-quantum keys. |
 | [Team scenarios](docs/team-scenarios.md) | One team, several key stores: the repository's store policy, and cutting down Touch ID and PIN prompts across worktrees with direnv. |
 | [Command reference](docs/commands.md) | Every command and flag, the global flags and the environment variables. |
 | [Using sopsy in CI](docs/ci.md) | The `sopsy check` gate, and decrypting secrets in a pipeline with `sopsy recipient ci`. |

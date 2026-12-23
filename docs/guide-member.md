@@ -121,14 +121,17 @@ Once it's merged, `git pull` and you're in.
 
 ### Choosing where your key lives
 
-`sopsy join` generates your key in the first **store** that works on your machine, trying them in the repository's order (`key_policy.allowed` in `.sopsy.yml`, set by `sopsy init --allow-stores`; the default is hardware only: `enclave`, then `yubikey`). Stores your machine cannot support are skipped. Without a repository restriction the order is `enclave` (Apple Silicon), `yubikey` (a plugged-in YubiKey), then `keychain` (macOS Keychain or Linux Secret Service). When none of them works, as on a headless Linux server, sopsy [says why](key-stores.md#machines-with-no-key-store) and makes no key. `SOPSY_PRIVATE_KEY_STORE_PRIORITY` sets your own order within what the repository allows. Run `sopsy doctor` to see which stores are available and which one `auto` would use. If it finds a plaintext private key that an older sopsy left in your `keys.txt`, [move off it](key-stores.md#moving-off-the-file-store).
+`sopsy join` generates your key in the first **store** that works on your machine, trying them in the repository's order (`key_policy.allowed` in `.sopsy.yml`, set by `sopsy init --allow-stores`; the default is hardware only: `enclave`, then `yubikey`). Stores your machine cannot support are skipped. Without a repository restriction the order is `enclave` (Apple Silicon), `yubikey` (a plugged-in YubiKey), then `keychain` (macOS Keychain or Linux Secret Service). `1password` is never picked for you: name it with `--store 1password`. When none of them works, as on a headless Linux server, sopsy [says why](key-stores.md#machines-with-no-key-store) and makes no key. `SOPSY_PRIVATE_KEY_STORE_PRIORITY` sets your own order within what the repository allows. Run `sopsy doctor` to see which stores are available and which one `auto` would use. If it finds a plaintext private key that an older sopsy left in your `keys.txt`, [move off it](key-stores.md#moving-off-the-file-store).
 
 ```bash
 sopsy join alice --store yubikey                     # PIN once per session, touch cached 15s
 sopsy join alice --store yubikey --yubikey-pin-policy always --yubikey-touch-policy always
 sopsy join alice --store keychain                    # software key, no hardware needed
+sopsy join alice --store 1password                   # software key in your own 1Password vault
 SOPSY_PRIVATE_KEY_STORE_PRIORITY=exthardware,software sopsy join alice
 ```
+
+With 1Password, unlock the app first; `sopsy deps` installs its command-line tool, `op`. That is also why `sopsy deps` and `sopsy init` look at the names of your running programs: `op` is wanted only while the 1Password app runs. Never put your key in a **shared** 1Password vault: everyone in it can decrypt as you, so sopsy refuses one unless you pass `--allow-shared-vault`. See [1Password keys](key-stores.md#1password-keys).
 
 With a YubiKey, the plugin asks for its PIN and, for a classic key, for a touch. On a YubiKey still at factory settings it also makes you choose a new PIN (6–8 characters) and asks for the **PUK** (PIN Unblock Key), which resets the PIN after 3 wrong tries. The factory PIN is `123456` and the factory PUK `12345678`; if your organization set the key up, ask them for the PUK. The plugin then sets the PUK to your new PIN. To keep a separate PUK, answer "Yes, set PUK separately." when sopsy asks: it changes the PUK and then the PIN with `ykman` (`brew install ykman`) before the plugin runs. Three wrong PUK entries lock it for good, and only a PIV reset (`ykman piv reset`, which erases the YubiKey's PIV keys and certificates) recovers. An existing sopsy-usable key with the same policies is reused; pass `--always-new-slot` for a fresh one. With several YubiKeys plugged in, sopsy asks which one to use. `--without-touch-id` drops the touch requirement (YubiKey) or Touch ID (Enclave).
 
@@ -196,6 +199,7 @@ flowchart TD
 | `edit` fails to decrypt (no key)           | Your key isn't in `.sops.yaml` yet — run `sopsy join` and get approved.     |
 | *keys.txt is damaged (line 5)*             | A line of your keys file is malformed. sopsy goes on with the others. `sopsy doctor` says what is wrong; `sopsy keys restore` lists the [backups](key-stores.md#backups-of-your-keys-file) to repair it from. |
 | Touch ID never prompts / decrypt hangs     | Enclave/Touch ID not enrolled. Check `sopsy doctor` **System** group.       |
+| *You keep a key in 1Password, but …*       | sops got no key from 1Password. Open and unlock the app, run `op signin` in this terminal, approve its prompt and try again. `sopsy doctor` shows what is missing. |
 | `not inside a git repository`              | Run commands from within the cloned repo (or `git init`).                   |
 | `.sopsy.yml not found — run sopsy init`    | The repo wasn't bootstrapped with sopsy; the owner should run `sopsy init`. |
 | *sops X is older than 3.12.0, which post-quantum age keys need* | Your sops cannot read post-quantum (`age1pq1…`) keys, so your new keys are classic. If `.sops.yaml` already lists an `age1pq1…` recipient, encrypting, editing and re-keying fail until you upgrade. Run `sopsy deps` (or `brew upgrade sops`). |

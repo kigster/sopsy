@@ -28,7 +28,7 @@ pub fn newer_homebrew_copy(
     version: Version,
 ) -> Result<Option<HiddenCopy>> {
     let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    if is_in_cellar(&resolved, package.formula) || !brew::is_available() {
+    if is_homebrews(&resolved, package.formula) || !brew::is_available() {
         return Ok(None);
     }
     let Some(newer) =
@@ -51,12 +51,16 @@ pub fn newer_homebrew_copy(
     }))
 }
 
-/// Whether `path` is inside `Cellar/<formula>`, where Homebrew keeps it.
-fn is_in_cellar(path: &Path, formula: &str) -> bool {
+/// Whether `path` is inside `Cellar/<package>` or `Caskroom/<package>`, where
+/// Homebrew keeps a formula or a cask.
+fn is_homebrews(path: &Path, package: &str) -> bool {
     let components: Vec<Component> = path.components().collect();
-    components
-        .windows(2)
-        .any(|pair| pair[0].as_os_str() == "Cellar" && pair[1].as_os_str() == formula)
+    components.windows(2).any(|pair| {
+        ["Cellar", "Caskroom"]
+            .iter()
+            .any(|kept| pair[0].as_os_str() == *kept)
+            && pair[1].as_os_str() == package
+    })
 }
 
 impl HiddenCopy {
@@ -83,8 +87,10 @@ mod tests {
     #[test]
     fn a_cellar_path_is_homebrews_own() {
         let keg = Path::new("/opt/homebrew/Cellar/age/1.4.0/bin/age");
-        assert!(is_in_cellar(keg, "age"));
-        assert!(!is_in_cellar(keg, "sops"));
-        assert!(!is_in_cellar(Path::new("/home/me/.cargo/bin/age"), "age"));
+        assert!(is_homebrews(keg, "age"));
+        assert!(!is_homebrews(keg, "sops"));
+        assert!(!is_homebrews(Path::new("/home/me/.cargo/bin/age"), "age"));
+        let cask = Path::new("/opt/homebrew/Caskroom/1password-cli/2.44.0/op");
+        assert!(is_homebrews(cask, "1password-cli"));
     }
 }

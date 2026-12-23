@@ -27,6 +27,8 @@ use crate::commands::file_key;
 use crate::config::{CHECKSUM_FILE_NAME, CONFIG_FILE_NAME, Config};
 use crate::error::{Error, Result};
 use crate::git;
+use crate::hardware::vaults::{Finding, VaultKind};
+use crate::key_command;
 use crate::tools::{
     self, AGE_TAG_HELPERS, Requirement, SOPS_POST_QUANTUM, Status, Tool, YUBIKEY_TAG,
 };
@@ -315,6 +317,12 @@ fn store_checks(ui: &Ui) {
 
     ui.header("Key stores");
     for store in Store::ALL {
+        if let Store::Vault(vault) = store
+            && !vault.picked_by_auto()
+        {
+            vault_checks(ui, vault);
+            continue;
+        }
         let label = format!(
             "{store} ({}, {})",
             store.display_name(),
@@ -360,6 +368,36 @@ fn store_checks(ui: &Ui) {
             }
         }
         Err(err) => ui.failure(err.to_string()),
+    }
+}
+
+/// Report each requirement of a vault that only `--store` picks. One that is
+/// not met is a warning to a member who keeps a key there, and plain
+/// information to everyone else.
+fn vault_checks(ui: &Ui, vault: VaultKind) {
+    let in_use = vault.holds_a_key();
+    ui.info(format!(
+        "{} ({}, software): {}",
+        vault.id(),
+        vault.display_name(),
+        if in_use {
+            "holds a key of yours"
+        } else {
+            "used only with --store"
+        }
+    ));
+    for finding in vault.diagnose() {
+        match finding {
+            Finding::Met(line) => ui.success(format!("  {line}")),
+            Finding::Unmet(line) if in_use => ui.warn(format!("  {line}")),
+            Finding::Unmet(line) | Finding::Note(line) => ui.info(format!("  {line}")),
+        }
+    }
+    if in_use && key_command::is_users_own() {
+        ui.warn(format!(
+            "  {} is set, so sops gets its key from that command and not from here",
+            key_command::KEY_COMMAND_ENV
+        ));
     }
 }
 
@@ -576,10 +614,7 @@ mod tests {
     #[serial_test::serial]
     fn run_is_always_ok() {
         let dir = tempfile::tempdir().unwrap();
-        let _env = crate::test_support::KeysFileEnv::set(
-            crate::keystore::KEYS_FILE_ENV,
-            &dir.path().join("keys.txt"),
-        );
+        let _env = crate::test_support::EnvGuard::with_user_files_in(dir.path());
         // The doctor is informational and must never fail, regardless of the
         // surrounding environment.
         run(&ui()).unwrap();

@@ -84,7 +84,7 @@ flowchart TD
     commands --> ui["ui.rs + help.rs<br/>output, prompts, colored help"]
     commands --> config["config.rs<br/>.sopsy.yml + .sopsy.sha"]
     commands --> sops["sops/"] --> sopsbin([sops])
-    commands --> hardware["hardware/<br/>enclave.rs · yubikey.rs · keychain.rs"]
+    commands --> hardware["hardware/<br/>enclave.rs · yubikey.rs · vaults/"]
     hardware --> sebin([age-plugin-se])
     hardware -.-> ykbin([age-plugin-yubikey])
     commands --> age["age.rs"] --> agebin([age-keygen])
@@ -101,7 +101,7 @@ flowchart TD
 | `config.rs`   | The serde model for `.sopsy.yml` (members, states, globs, TTL, …) and the `.sopsy.sha` checksum.                 |
 | `commands/`   | One module per subcommand (`init`, `join`, `approve`, `recipient`, `secrets`, `check`, `deps`, …).               |
 | `sops/`       | Wraps `sops` (`encrypt`, `decrypt`, `edit`, `updatekeys`).                                                       |
-| `hardware/`   | Private-key stores: `enclave.rs` wraps `age-plugin-se`, `yubikey.rs` wraps `age-plugin-yubikey` (and `ykman`), `keychain.rs` wraps `security` / `secret-tool`. |
+| `hardware/`   | Private-key stores: `enclave.rs` wraps `age-plugin-se`, `yubikey.rs` wraps `age-plugin-yubikey` (and `ykman`), `vaults/` holds one adapter per software vault: `keychain.rs` wraps `security` / `secret-tool`, `one_password/` wraps `op`. |
 | `keystore.rs` | The per-user `keys.txt` that holds identity handles, the `SOPS_AGE_KEY_FILE` it points `sops` at, and the [backups](key-stores.md#backups-of-your-keys-file) of it. |
 | `age.rs`      | Wraps `age-keygen` for portable keys (break-glass and CI).                                                       |
 | `projects/`   | The [list of your projects](#the-list-of-your-projects), checked after a command succeeds.                       |

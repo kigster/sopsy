@@ -150,13 +150,13 @@ struct FileState {
 
 impl Watched<'_> {
     fn copy(&self) -> Option<Copy> {
-        let name = self.package.name;
+        let executable = self.package.executable;
         let path = match &self.place {
             Place::Installed(directory) => directory
-                .map(|directory| directory.join(name))
+                .map(|directory| directory.join(executable))
                 .filter(|path| path.is_file())
-                .or_else(|| which::which(name).ok())
-                .or_else(|| self.unlinked_copy(name.as_ref())),
+                .or_else(|| self.package.on_path())
+                .or_else(|| self.unlinked_copy(executable.as_ref())),
             Place::OnPath(path) => Some(path.clone())
                 .filter(|path| path.is_file())
                 .or_else(|| self.unlinked_copy(path.file_name()?)),

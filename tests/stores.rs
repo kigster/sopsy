@@ -623,11 +623,12 @@ fn a_classic_repository_accepts_a_post_quantum_member() {
     assert!(!sb.read(".sops.yaml").contains("age1pq1"));
     sb.assert_decrypts();
 
-    // The newcomer generates a post-quantum key (the default) in their own
-    // keyring, indexed beside their own keys file.
+    // The newcomer generates a post-quantum key (the default) with
+    // their own list of vault keys.
     let grace_keys = sb.path().join("grace/keys.txt");
     sb.sopsy()
         .env("SOPSY_KEYS_FILE", &grace_keys)
+        .env("SOPSY_CONFIG_DIR", sb.path().join("grace"))
         .args(["join", "grace", "--store", "keychain"])
         .assert()
         .success();
@@ -647,6 +648,7 @@ fn a_classic_repository_accepts_a_post_quantum_member() {
     sb.assert_decrypts();
     sb.sopsy()
         .env("SOPSY_KEYS_FILE", &grace_keys)
+        .env("SOPSY_CONFIG_DIR", sb.path().join("grace"))
         .args(["secrets", "decrypt", ".env.encrypted"])
         .assert()
         .success()

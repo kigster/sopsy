@@ -558,8 +558,8 @@ fn date_only(rfc3339: &str) -> &str {
 /// Stateless with respect to the repo: it does **not** touch `.sopsy.yml` or
 /// `.sops.yaml`. Use the printed public key with `sopsy recipient add` to
 /// register it. Hardware stores print their (non-secret) identity handle;
-/// a `keychain` key goes to the keychain instead, since printing it would put a
-/// secret on the terminal. When run inside a sopsy repository, its
+/// a vault key is only in its vault, since printing it would put a secret on
+/// the terminal. When run inside a sopsy repository, its
 /// allowed key stores apply. Trailing args after `--` go to the store's plugin.
 fn keygen(ui: &Ui, args: &RecipientKeygenArgs) -> Result<()> {
     ui.header("sopsy recipient keygen");
@@ -594,16 +594,10 @@ fn keygen(ui: &Ui, args: &RecipientKeygenArgs) -> Result<()> {
     ui.animated_line(&identity.public_key);
 
     if identity.store.kind() == StoreKind::Hardware {
-        // The identity line is a non-secret handle to the device; saving it
-        // lets `sops` find the key without any manual step.
+        // The identity line is a non-secret handle to the device. A vault's is
+        // the secret itself, which never goes to the terminal.
         ui.header("Identity reference (a handle to the device, not the key)");
         println!("{}", identity.identity);
-        let location = crate::hardware::persist(&label, &identity)?;
-        ui.success(format!("Saved the identity reference in {location}."));
-    } else {
-        // A software key goes to its vault; printing it would leak the secret.
-        let location = crate::hardware::persist(&label, &identity)?;
-        ui.success(format!("Stored your identity in {location}."));
     }
 
     Ok(())
@@ -659,11 +653,10 @@ fn updatekeys_file(file: &Path) -> Result<()> {
     if output.status.success() {
         return Ok(());
     }
-    Err(Error::ProcessFailed {
-        tool: sops::SOPS_BIN.to_string(),
-        code: output.status.code().unwrap_or(-1),
-        message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-    })
+    Err(sops::failure(
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr).trim(),
+    ))
 }
 
 /// Truncate `text` to at most `max` characters for display, appending an

@@ -7,9 +7,11 @@ use crate::cli::StoreArgs;
 use crate::commands::key_tools;
 use crate::error::{Error, Result};
 use crate::hardware::retired::RecordedStore;
+use crate::hardware::vaults::{Placement, PlacementRequest};
 use crate::hardware::{
     self, Availability, GeneratedIdentity, KeyOptions, Store, StoreKind, tag, yubikey,
 };
+use crate::key_command::KEY_COMMAND_SINCE;
 use crate::ui::Ui;
 use clap::ValueEnum;
 
@@ -42,12 +44,12 @@ pub(crate) enum NextStep {
     EncryptHere,
     /// Another member's machine encrypts to it, after approving it (`join`).
     AwaitApproval,
-    /// The caller prints it and saves its identity (`recipient keygen`).
+    /// The caller prints it (`recipient keygen`).
     Print,
 }
 
-/// Choose a store, generate a key in it and, unless the caller does so itself
-/// ([`NextStep::Print`]), save the local identity. `label` names the key (recipient name).
+/// Choose a store, generate a key in it, and save the local identity. `label`
+/// names the key (recipient name).
 pub(crate) fn generate(
     ui: &Ui,
     key: &StoreArgs,
@@ -73,9 +75,11 @@ pub(crate) fn generate(
     warn_if_weak(ui, store, key.store.store().is_none(), allowed);
     // Before a key is made, or it would exist with nowhere to save its handle.
     crate::real_home_guard::refuse_write(&crate::keystore::keys_file())?;
-    if store.kind() == StoreKind::Hardware {
-        crate::keystore::ensure_can_store()?;
+    match store {
+        Store::Vault(vault) => vault.ensure_can_record()?,
+        Store::Enclave | Store::YubiKey => crate::keystore::ensure_can_store()?,
     }
+    let placement = place_in_vault(ui, key, store)?;
 
     let mut yubikey_opts = yubikey::GenerateOptions::new(format!("sopsy-{label}"));
     yubikey_opts.serial = key.yubikey_serial;
@@ -110,7 +114,7 @@ pub(crate) fn generate(
         }
     }
     let key_type = match store {
-        Store::Keychain => key_tools::portable_key_type(ui, key_type)?,
+        Store::Vault(_) => key_tools::portable_key_type(ui, key_type)?,
         Store::Enclave | Store::YubiKey => key_type,
     };
     let options = KeyOptions {
@@ -188,8 +192,12 @@ pub(crate) fn generate(
             store.display_name()
         ),
         StoreKind::Software => format!(
-            "The private key is encrypted in the {}; any program running as you can read it.",
-            store.display_name()
+            "The private key is encrypted at rest ({}); {}.",
+            store.display_name(),
+            match store {
+                Store::Vault(vault) => vault.exposure(),
+                Store::Enclave | Store::YubiKey => unreachable!("hardware stores"),
+            }
         ),
     });
 
@@ -199,11 +207,47 @@ pub(crate) fn generate(
         ui.warn(notice);
     }
 
-    if next != NextStep::Print {
-        let location = hardware::persist(label, &identity)?;
-        ui.success(format!("Stored your identity in {location}."));
-    }
+    let repository = crate::commands::recipient::current_repo_root()
+        .ok()
+        .and_then(|root| Some(root.file_name()?.to_string_lossy().into_owned()));
+    let location = hardware::persist(label, &identity, &placement, repository.as_deref())?;
+    ui.success(format!("Stored your identity in {location}."));
     Ok(identity)
+}
+
+/// Before a key is made for a vault, settle where in the vault it goes, and
+/// refuse what would leave the key unusable. Does nothing for hardware.
+fn place_in_vault(ui: &Ui, key: &StoreArgs, store: Store) -> Result<Placement> {
+    if store != Store::ONE_PASSWORD && (key.op_vault.is_some() || key.allow_shared_vault) {
+        return Err(Error::Validation(format!(
+            "--op-vault and --allow-shared-vault apply to `--store {}`, not `{store}`",
+            Store::ONE_PASSWORD
+        )));
+    }
+    let Store::Vault(vault) = store else {
+        return Ok(Placement::default());
+    };
+    if vault.hands_sops_a_command() {
+        crate::sops::ensure_available()?;
+        crate::sops::require_version(
+            KEY_COMMAND_SINCE,
+            &format!("a key in {}", vault.display_name()),
+        )?;
+    }
+    let placement = vault.prepare(&PlacementRequest {
+        vault: key.op_vault.clone(),
+        allow_shared_vault: key.allow_shared_vault,
+    })?;
+    if let Some(warning) = &placement.warning {
+        ui.banner_warn(warning);
+    }
+    if store == Store::ONE_PASSWORD {
+        ui.warn(format!(
+            "Once .sopsy.yml records a `{store}` key, every member needs sopsy 2.4.0 or newer: \
+             older ones cannot read the file."
+        ));
+    }
+    Ok(placement)
 }
 
 /// Whether the current repository's `.sops.yaml` lists a post-quantum
@@ -312,7 +356,10 @@ fn insert_yubikey_or(
     };
     let (letter, label) = match fallback {
         Store::Enclave => ('e', "the Secure Enclave hardware chip".to_string()),
-        Store::Keychain => ('k', format!("the {}", fallback.display_name())),
+        Store::Vault(vault) => (
+            vault.id().chars().next().unwrap_or('v'),
+            format!("the {}", vault.display_name()),
+        ),
         Store::YubiKey => unreachable!("the fallback comes after the YubiKey"),
     };
     let prompt = format!(
@@ -555,7 +602,7 @@ fn key_type_for_store(ui: &Ui, key: &StoreArgs, store: Store) -> Result<age::Key
             crate::sops::display_version(yubikey::version()?),
         ),
         _ => format!(
-            "--pq applies to the keychain and yubikey stores, not `{store}`, which makes \
+            "--pq applies to the other stores, not `{store}`, which makes \
              its own key type"
         ),
     };
@@ -575,7 +622,7 @@ fn warn_if_weak(ui: &Ui, store: Store, auto: bool, allowed: Option<&[Store]>) {
         return;
     }
     ui.warn(format!(
-        "Using the {}: a software key, weaker than a Secure Enclave or YubiKey.",
+        "Using {}: a software key, weaker than a Secure Enclave or YubiKey.",
         store.display_name()
     ));
     if !auto {
@@ -757,7 +804,7 @@ mod tests {
             },
             _ => Availability::Ready,
         };
-        let order = [Store::YubiKey, Store::Enclave, Store::Keychain];
+        let order = [Store::YubiKey, Store::Enclave, Store::KEYCHAIN];
         assert_eq!(
             missing_yubikey_fallback(&order, probe),
             Some(Some(Store::Enclave))
@@ -814,14 +861,14 @@ mod tests {
 
     #[test]
     fn allowed_set_admits_known_stores_only() {
-        let allowed = [Store::YubiKey, Store::Keychain];
+        let allowed = [Store::YubiKey, Store::KEYCHAIN];
         assert_eq!(
             check_allowed(Some(&allowed), "age1yubikey1qx", None).unwrap(),
             Some(Store::YubiKey)
         );
         assert_eq!(
-            check_allowed(Some(&allowed), "age1qplain", Some(Store::Keychain)).unwrap(),
-            Some(Store::Keychain)
+            check_allowed(Some(&allowed), "age1qplain", Some(Store::KEYCHAIN)).unwrap(),
+            Some(Store::KEYCHAIN)
         );
         assert!(check_allowed(Some(&allowed), "age1se1qx", None).is_err());
         assert!(check_allowed(Some(&allowed), "age1qplain", None).is_err());
@@ -847,11 +894,11 @@ mod tests {
             err.to_string()
                 .contains("enclave key (from its prefix), not a yubikey")
         );
-        assert!(check_allowed(None, "age1yubikey1qx", Some(Store::Keychain)).is_err());
+        assert!(check_allowed(None, "age1yubikey1qx", Some(Store::KEYCHAIN)).is_err());
         // Consistent declarations still pass.
         assert_eq!(
-            check_allowed(None, "age1qplain", Some(Store::Keychain)).unwrap(),
-            Some(Store::Keychain)
+            check_allowed(None, "age1qplain", Some(Store::KEYCHAIN)).unwrap(),
+            Some(Store::KEYCHAIN)
         );
         assert_eq!(
             check_allowed(None, "age1yubikey1qx", Some(Store::YubiKey)).unwrap(),
@@ -868,16 +915,16 @@ mod tests {
                     Some(declared)
                 );
             }
-            let err = check_allowed(None, key, Some(Store::Keychain)).unwrap_err();
+            let err = check_allowed(None, key, Some(Store::KEYCHAIN)).unwrap_err();
             assert!(err.to_string().contains("is a hardware key"), "{err}");
             // Undeclared: a YubiKey where it is the only hardware store.
-            for allowed in [&[Store::YubiKey][..], &[Store::YubiKey, Store::Keychain]] {
+            for allowed in [&[Store::YubiKey][..], &[Store::YubiKey, Store::KEYCHAIN]] {
                 assert_eq!(
                     check_allowed(Some(allowed), key, None).unwrap(),
                     Some(Store::YubiKey)
                 );
             }
-            for allowed in [Store::Enclave, Store::Keychain] {
+            for allowed in [Store::Enclave, Store::KEYCHAIN] {
                 assert!(check_allowed(Some(&[allowed]), key, None).is_err());
             }
             let hardware = [Store::YubiKey, Store::Enclave];
@@ -949,9 +996,9 @@ mod tests {
 {list}
 B
 ;;
-  *--identity*) printf '%s\\n' '{EXISTING}' 'AGE-PLUGIN-YUBIKEY-1QEXISTING';;
+  *--identity*) printf '%s\\n' '{EXISTING}' 'AGE-PLUGIN-YUBIKEY-1DAKXGUJ6T9F';;
   *--generate*) printf '%s\\n' '#       Serial: 19108090, Slot: 2' '#    Recipient: age1tag1qnew' \
-'# Legacy recipient: age1yubikey1qnewlegacy' 'AGE-PLUGIN-YUBIKEY-1QNEW';;
+'# Legacy recipient: age1yubikey1qnewlegacy' 'AGE-PLUGIN-YUBIKEY-1DEJHWHYHHU9';;
 esac",
                 version = dir.join("version").display()
             ),
@@ -969,9 +1016,11 @@ esac"
             ),
             None => dir.join("no-ykman").to_string_lossy().into_owned(),
         };
+        let config = dir.to_string_lossy().into_owned();
         let keys_file = dir.join("keys.txt").to_string_lossy().into_owned();
         set_env(&[
             (crate::keystore::KEYS_FILE_ENV, &keys_file),
+            (crate::user_files::CONFIG_DIR_ENV, &config),
             (yubikey::USB_LIST_BIN_ENV, &usb),
             ("SOPSY_AGE_PLUGIN_YUBIKEY_BIN", &plugin),
             (yubikey::YKMAN_BIN_ENV, &ykman),
@@ -1004,6 +1053,23 @@ esac"
         let ui = Ui::scripted(vec![pick(0), pick(0)]);
         let id = generate_with(&ui, &yubikey_args()).unwrap();
         assert_eq!(id.public_key, "age1yubikey1qexistinglegacy");
+    }
+
+    /// Each run saves the identity; the same key twice is one line.
+    #[test]
+    #[serial]
+    fn a_reused_yubikey_key_is_saved_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = fake_yubikeys(dir.path(), 1, Some("19108090"), true, 0);
+        for _ in 0..2 {
+            // The key already in the slot.
+            let ui = Ui::scripted(vec![pick(0)]);
+            let id = generate_with(&ui, &yubikey_args()).unwrap();
+            assert_eq!(id.public_key, "age1yubikey1qexistinglegacy");
+        }
+        let saved = std::fs::read_to_string(dir.path().join("keys.txt")).unwrap();
+        assert_eq!(saved.matches("AGE-PLUGIN-YUBIKEY-").count(), 1, "{saved}");
+        assert_eq!(saved.lines().count(), 3, "{saved}");
     }
 
     #[test]
@@ -1186,7 +1252,7 @@ esac"
         ]);
         let ui = Ui::scripted(vec![pick(1)]);
         let store = choose_store(&ui, &StoreArgs::default(), None).unwrap();
-        assert_eq!(store, Store::Keychain);
+        assert_eq!(store, Store::KEYCHAIN);
     }
 
     #[test]
@@ -1230,7 +1296,7 @@ esac"
             age::KeyType::PreferPostQuantum
         );
         assert_eq!(
-            key_type(&pq, Store::Keychain).unwrap(),
+            key_type(&pq, Store::KEYCHAIN).unwrap(),
             age::KeyType::PostQuantum
         );
         let named = StoreArgs {

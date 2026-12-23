@@ -1,6 +1,6 @@
 //! Installing the tools that are missing.
 
-use super::packages;
+use super::{one_password_cli, packages};
 use crate::error::{Error, Result};
 use crate::tools::{self, Installer, Installers, Package, Tool};
 use crate::ui::Ui;
@@ -181,6 +181,7 @@ pub fn offer_install(ui: &Ui) -> Result<()> {
     let missing: Vec<&'static Package> = packages()
         .into_iter()
         .filter(|tool| which::which(tool.name).is_err())
+        .chain(one_password_cli::missing())
         .collect();
     if missing.is_empty() {
         ui.success("All supporting tools are installed.");

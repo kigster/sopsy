@@ -35,6 +35,7 @@ pub mod git;
 pub mod hardware;
 pub mod help;
 pub(crate) mod installer_guard;
+pub(crate) mod key_command;
 pub mod keystore;
 pub(crate) mod platform;
 pub(crate) mod preflight;
@@ -165,6 +166,7 @@ fn dispatch(ui: &Ui, command: Command) -> Result<()> {
         Command::Unset(args) => commands::env::unset(ui, &args),
         Command::RotateDataKey(args) => commands::env::rotate_data_key(ui, &args),
         Command::Keys(cmd) => commands::keys_file::run(ui, &cmd),
+        Command::VaultKey => key_command::run(),
         Command::Yubikey(args) => crate::hardware::yubikey::passthrough(&args.args),
         Command::Enclave(args) => crate::hardware::enclave::passthrough(&args.args),
     }
@@ -204,10 +206,7 @@ mod tests {
     #[serial_test::serial]
     fn dispatch_doctor_is_ok() {
         let dir = tempfile::tempdir().unwrap();
-        let _env = crate::test_support::KeysFileEnv::set(
-            crate::keystore::KEYS_FILE_ENV,
-            &dir.path().join("keys.txt"),
-        );
+        let _env = test_support::EnvGuard::with_user_files_in(dir.path());
         assert!(dispatch(&test_ui(), Command::Doctor).is_ok());
     }
 
@@ -219,7 +218,8 @@ mod tests {
         // Homebrew it fails where a tool is missing, as the real run would.
         let dir = tempfile::tempdir().unwrap();
         let brew = crate::test_support::write_sh_script(dir.path(), "brew", "exit 0");
-        let _env = crate::test_support::EnvGuard::new().set(crate::brew::BREW_BIN_ENV, brew);
+        let _env = test_support::EnvGuard::with_user_files_in(dir.path())
+            .set(crate::brew::BREW_BIN_ENV, brew);
         assert!(
             dispatch(
                 &ui,

@@ -7,6 +7,8 @@
 //! - [`report`]: a line per tool. An outdated tool is a warning, since it still
 //!   works with other keys. `--check` fails on it only in a repository that
 //!   lists a recipient needing the newer one.
+//! - [`one_password_cli`]: `op`, which only a machine that runs the 1Password app
+//!   needs.
 //! - [`install`]: missing tools, with Homebrew or Cargo, whichever comes first
 //!   on `PATH`. `sopsy init` offers the same.
 //! - [`offers`]: upgrades for a tool too old for a kind of key sopsy makes.
@@ -18,17 +20,19 @@
 mod install;
 mod latest;
 mod offers;
+mod one_password_cli;
 mod report;
 
 use crate::cli::DepsArgs;
 use crate::error::{Error, Result};
 use crate::platform::Platform;
 use crate::sops;
-use crate::tools::{self, Package, Requirement, Status, Tool};
+use crate::tools::{self, ONE_PASSWORD_STORE, Package, Requirement, Status, Tool};
 use crate::ui::Ui;
 
 pub use crate::brew::{BREW_BIN, BREW_BIN_ENV};
 pub use install::offer_install;
+use report::Outdated;
 pub(crate) use report::report_installed;
 
 /// The external tools sopsy installs on this platform, in probe order (see
@@ -57,13 +61,14 @@ fn packages() -> Vec<&'static Package> {
 pub fn run(ui: &Ui, args: &DepsArgs) -> Result<()> {
     ui.header("sopsy deps");
 
-    let missing = report::report_and_collect_missing(ui);
-    let outdated = report::report_outdated(ui);
+    let mut missing = report::report_and_collect_missing(ui);
+    let mut outdated = report::report_outdated(ui);
+    let op = one_password_cli::report(ui, &mut missing, &mut outdated);
 
     // `--check`: report only; exit non-zero if anything is missing, or too old
     // for a recipient the repository already lists.
     if args.check {
-        return check_result(ui, &missing);
+        return check_result(ui, &missing, &outdated);
     }
 
     if missing.is_empty() && outdated.is_empty() && !args.upgrade {
@@ -75,6 +80,7 @@ pub fn run(ui: &Ui, args: &DepsArgs) -> Result<()> {
     let installed: Vec<&Package> = packages()
         .into_iter()
         .filter(|package| !missing.iter().any(|absent| absent.name == package.name))
+        .chain(op)
         .collect();
 
     // `--dry-run`: show the commands without touching the system, and fail
@@ -131,8 +137,9 @@ fn failures_as_one(mut failures: Vec<Error>) -> Result<()> {
 
 /// The `--check` verdict: fail naming what is missing, and each installed tool
 /// that cannot serve a recipient this repository lists. An outdated tool
-/// elsewhere was already reported as a warning.
-fn check_result(ui: &Ui, missing: &[&Package]) -> Result<()> {
+/// elsewhere was already reported as a warning. An outdated `op` counts once the
+/// user or the repository keeps a key in 1Password.
+fn check_result(ui: &Ui, missing: &[&Package], outdated: &[Outdated]) -> Result<()> {
     let mut problems = Vec::new();
     if !missing.is_empty() {
         problems.push(format!(
@@ -152,6 +159,11 @@ fn check_result(ui: &Ui, missing: &[&Package]) -> Result<()> {
                 "{problem}, and this repository's {} lists one",
                 sops::SOPS_CONFIG_FILE
             ));
+        }
+    }
+    for Outdated { requirement, found } in outdated {
+        if *requirement == ONE_PASSWORD_STORE && one_password_cli::is_in_use() {
+            problems.push(requirement.outdated_message(*found));
         }
     }
     if problems.is_empty() {
