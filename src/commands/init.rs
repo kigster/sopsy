@@ -543,7 +543,7 @@ fn prompt_allow_stores(ui: &Ui) -> Result<Vec<String>> {
         .iter()
         .map(|s| {
             let needs = match s {
-                Store::Enclave => "MacOS, Silicon CPU",
+                Store::Enclave => "a Mac with Apple Silicon or a T2 chip",
                 _ => s.kind().as_str(),
             };
             let label = format!("{s} — {} ({needs})", s.display_name());

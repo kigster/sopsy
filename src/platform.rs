@@ -37,13 +37,22 @@ impl Platform {
 const SYSCTL: &str = "/usr/sbin/sysctl";
 const SYSTEM_PROFILER: &str = "/usr/sbin/system_profiler";
 
-/// Whether this Mac has a Secure Enclave, asked of the hardware: an Intel build
-/// of sopsy also runs on Apple Silicon, under Rosetta. Read once per process.
-pub(crate) fn mac_has_secure_enclave() -> bool {
+/// Whether this Mac has Apple Silicon, asked of the hardware: an Intel build of
+/// sopsy also runs there, under Rosetta. Read once per process.
+pub(crate) fn is_apple_silicon() -> bool {
     static ANSWER: OnceLock<bool> = OnceLock::new();
+    *ANSWER.get_or_init(|| is_one(&printed_by(SYSCTL, &["-n", "hw.optional.arm64"])))
+}
+
+/// Whether this Mac has a Secure Enclave, asked of the hardware; `None` when it
+/// does not say. Read once per process.
+pub(crate) fn mac_has_secure_enclave() -> Option<bool> {
+    static ANSWER: OnceLock<Option<bool>> = OnceLock::new();
     *ANSWER.get_or_init(|| {
-        is_one(&printed_by(SYSCTL, &["-n", "hw.optional.arm64"]))
-            || names_a_t2_chip(&printed_by(SYSTEM_PROFILER, &["SPiBridgeDataType"]))
+        if is_apple_silicon() {
+            return Some(true);
+        }
+        has_a_t2_chip(&printed_by(SYSTEM_PROFILER, &["SPiBridgeDataType"]))
     })
 }
 
@@ -71,9 +80,10 @@ fn is_one(sysctl: &str) -> bool {
     sysctl.trim() == "1"
 }
 
-/// Reads the "Controller" section of System Information.
-fn names_a_t2_chip(profile: &str) -> bool {
-    profile.contains("Apple T2 Security Chip")
+/// Reads the "Controller" section of System Information. An empty one says
+/// nothing about the chip.
+fn has_a_t2_chip(profile: &str) -> Option<bool> {
+    (!profile.trim().is_empty()).then(|| profile.contains("Apple T2 Security Chip"))
 }
 
 /// What `<sw_vers> -productVersion` prints, or `None` if it cannot be run.
@@ -101,18 +111,21 @@ mod tests {
 
     #[test]
     fn a_t2_chip_or_apple_silicon_means_an_enclave() {
-        assert!(names_a_t2_chip(
-            "Controller:\n\n      Model Name: Apple T2 Security Chip\n"
-        ));
-        assert!(!names_a_t2_chip(
-            "Controller:\n\n      Model Name: Apple T1 Security Chip\n"
-        ));
-        assert!(!names_a_t2_chip(""));
+        let controller = |name| format!("Controller:\n\n      Model Name: {name}\n");
+        assert_eq!(
+            has_a_t2_chip(&controller("Apple T2 Security Chip")),
+            Some(true)
+        );
+        assert_eq!(
+            has_a_t2_chip(&controller("Apple T1 Security Chip")),
+            Some(false)
+        );
+        assert_eq!(has_a_t2_chip("\n"), None);
         assert!(is_one("1\n"));
         assert!(!is_one("0\n") && !is_one(""));
         assert_eq!(printed_by("/nonexistent/sysctl", &[]), "");
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            assert!(mac_has_secure_enclave());
+            assert_eq!(mac_has_secure_enclave(), Some(true));
         }
     }
 

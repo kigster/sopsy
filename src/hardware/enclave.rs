@@ -1,8 +1,8 @@
 //! Helpers for Secure Enclave-backed age identities via `age-plugin-se`.
 //!
-//! On macOS with Apple Silicon, `age-plugin-se` generates an age identity whose
-//! private key is bound to the Secure Enclave and never leaves the device.
-//! sopsy shells out to this binary.
+//! On a Mac with Apple Silicon or a T2 chip, `age-plugin-se` generates an age
+//! identity whose private key is bound to the Secure Enclave and never leaves
+//! the device. sopsy shells out to this binary.
 //!
 //! > [!IMPORTANT]
 //! > Real identity generation requires Apple hardware with a Secure Enclave, so
@@ -148,48 +148,86 @@ pub fn probe() -> Availability {
         which::which(plugin_bin()).is_ok(),
         std::env::var_os(PLUGIN_BIN_ENV).is_some(),
     );
-    let found = confirm_enclave(found, &platform, crate::platform::mac_has_secure_enclave);
-    note_virtual_mac(found, crate::platform::is_virtual_mac)
+    confirm(found, Presence::here)
 }
 
-/// What is known about the Enclave of this Mac, for the offer to install the
-/// plugin.
-pub(crate) fn presence(is_virtual_mac: bool) -> &'static str {
-    if is_virtual_mac {
-        VIRTUAL_MAC
-    } else {
-        "This Mac has a Secure Enclave"
+/// What is known about a Secure Enclave on a machine. Every message about it
+/// takes its words from here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Presence {
+    /// Apple Silicon, or an Intel Mac with a T2 chip.
+    Present,
+    /// The same, in a virtual machine: whether it works shows only when the
+    /// plugin makes a key.
+    Virtual,
+    /// An Intel Mac without a T2 chip.
+    Absent,
+    /// An Intel Mac that does not say whether it has one.
+    Unknown,
+    /// Only Macs have one.
+    NotAMac,
+}
+
+impl Presence {
+    /// On this machine.
+    pub(crate) fn here() -> Self {
+        Self::on(
+            &Platform::current(),
+            crate::platform::mac_has_secure_enclave,
+            crate::platform::is_virtual_mac,
+        )
+    }
+
+    /// On `platform`, asking `has_enclave` only where the platform does not
+    /// answer: every Apple Silicon Mac has one.
+    fn on(
+        platform: &Platform,
+        has_enclave: impl FnOnce() -> Option<bool>,
+        is_virtual_mac: impl FnOnce() -> bool,
+    ) -> Self {
+        if platform.os != "macos" {
+            return Self::NotAMac;
+        }
+        let has_enclave = if platform.arch == "aarch64" {
+            Some(true)
+        } else {
+            has_enclave()
+        };
+        match has_enclave {
+            Some(true) if is_virtual_mac() => Self::Virtual,
+            Some(true) => Self::Present,
+            Some(false) => Self::Absent,
+            None => Self::Unknown,
+        }
+    }
+
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            Self::Present => "This Mac has a Secure Enclave",
+            Self::Virtual => {
+                "This Mac is a virtual machine, which may have no usable Secure Enclave"
+            }
+            Self::Absent => "no Secure Enclave on this Mac (no Apple T2 chip)",
+            Self::Unknown => "a Secure Enclave needs Apple Silicon or an Apple T2 chip",
+            Self::NotAMac => "no Secure Enclave on this platform",
+        }
     }
 }
 
-const VIRTUAL_MAC: &str = "This Mac is a virtual machine, which may have no usable Secure Enclave";
-
-/// Installing the plugin by hand may be for nothing on a virtual Mac: say so.
-fn note_virtual_mac(found: Availability, is_virtual_mac: impl FnOnce() -> bool) -> Availability {
-    match found {
-        Availability::NeedsManualInstall { how } if is_virtual_mac() => {
-            Availability::NeedsManualInstall {
-                how: format!("{how}. {VIRTUAL_MAC}"),
-            }
-        }
-        found => found,
-    }
-}
-
-/// `found`, unless it asks to install the plugin on an Intel Mac that
-/// `has_enclave` says has no Secure Enclave. Every Apple Silicon Mac has one.
-fn confirm_enclave(
-    found: Availability,
-    platform: &Platform,
-    has_enclave: impl FnOnce() -> bool,
-) -> Availability {
-    match found {
-        Availability::NeedsManualInstall { .. } if platform.arch != "aarch64" && !has_enclave() => {
-            Availability::Unavailable {
-                reason: "no Secure Enclave on this Mac (no Apple T2 chip)".into(),
-            }
-        }
-        found => found,
+/// `found`, unless it asks to install the plugin by hand on a Mac not known to
+/// have an Enclave. On a virtual one that may be for nothing: say so.
+fn confirm(found: Availability, presence: impl FnOnce() -> Presence) -> Availability {
+    let Availability::NeedsManualInstall { how } = found else {
+        return found;
+    };
+    match presence() {
+        Presence::Present => Availability::NeedsManualInstall { how },
+        Presence::Virtual => Availability::NeedsManualInstall {
+            how: format!("{how}. {}", Presence::Virtual.text()),
+        },
+        none => Availability::Unavailable {
+            reason: none.text().into(),
+        },
     }
 }
 
@@ -202,7 +240,7 @@ pub(crate) fn probe_on(platform: &Platform, has_plugin: bool, overridden: bool) 
     }
     if platform.os != "macos" {
         return Availability::Unavailable {
-            reason: "no Secure Enclave on this platform".into(),
+            reason: Presence::NotAMac.text().into(),
         };
     }
     if homebrew_has_plugin(platform) {
@@ -408,45 +446,55 @@ mod tests {
     }
 
     #[test]
-    fn a_virtual_mac_is_not_said_to_have_an_enclave() {
-        assert!(presence(false).contains("has a Secure Enclave"));
-        assert!(presence(true).contains("may have no usable"));
-        let needed = probe_on(&platform("macos", "aarch64", Some(15)), false, false);
-        assert_eq!(note_virtual_mac(needed.clone(), || false), needed);
-        assert!(matches!(
-            note_virtual_mac(needed, || true),
-            Availability::NeedsManualInstall { how }
-                if how.contains("v0.1.4") && how.contains("may have no usable")
-        ));
-        let asked = || panic!("asked where it changes nothing");
+    fn an_enclave_is_claimed_only_where_it_is_known() {
+        let apple_silicon = platform("macos", "aarch64", Some(26));
+        let intel = platform("macos", "x86_64", Some(15));
+        let asked = || panic!("asked for the hardware of a known machine");
+        let physical = || false;
         assert_eq!(
-            note_virtual_mac(Availability::Ready, asked),
-            Availability::Ready
+            Presence::on(&apple_silicon, asked, physical),
+            Presence::Present
         );
+        assert_eq!(
+            Presence::on(&apple_silicon, asked, || true),
+            Presence::Virtual
+        );
+        for (has_enclave, presence) in [
+            (Some(true), Presence::Present),
+            (Some(false), Presence::Absent),
+            (None, Presence::Unknown),
+        ] {
+            assert_eq!(Presence::on(&intel, || has_enclave, physical), presence);
+        }
+        for arch in ["x86_64", "aarch64"] {
+            let linux = platform("linux", arch, None);
+            assert_eq!(Presence::on(&linux, asked, || true), Presence::NotAMac);
+        }
+        // Where the Mac does not say, neither does sopsy.
+        assert!(!Presence::Unknown.text().contains("this Mac"));
+        assert!(Presence::Unknown.text().contains("T2"));
     }
 
     #[test]
-    fn an_intel_mac_without_an_enclave_does_not_ask_for_the_plugin() {
-        let intel = platform("macos", "x86_64", Some(15));
-        let needed = probe_on(&intel, false, false);
-        let confirmed = |has_enclave| confirm_enclave(needed.clone(), &intel, || has_enclave);
-        assert_eq!(confirmed(true), needed);
+    fn the_plugin_is_asked_for_only_where_there_is_an_enclave() {
+        let needed = probe_on(&platform("macos", "x86_64", Some(15)), false, false);
+        let confirmed = |presence| confirm(needed.clone(), || presence);
+        assert_eq!(confirmed(Presence::Present), needed);
         assert!(matches!(
-            confirmed(false),
-            Availability::Unavailable { reason } if reason.contains("no Secure Enclave")
+            confirmed(Presence::Virtual),
+            Availability::NeedsManualInstall { how }
+                if how.contains("v0.1.4") && how.contains("may have no usable")
         ));
-        // Not asked where the answer is known, or changes nothing.
-        let asked = || panic!("asked for the Mac's hardware");
-        let apple_silicon = platform("macos", "aarch64", Some(15));
-        let needed = probe_on(&apple_silicon, false, false);
-        assert_eq!(
-            confirm_enclave(needed.clone(), &apple_silicon, asked),
-            needed
-        );
-        assert_eq!(
-            confirm_enclave(Availability::Ready, &intel, asked),
-            Availability::Ready
-        );
+        for presence in [Presence::Absent, Presence::Unknown] {
+            assert_eq!(
+                confirmed(presence),
+                Availability::Unavailable {
+                    reason: presence.text().into()
+                }
+            );
+        }
+        let asked = || panic!("asked where it changes nothing");
+        assert_eq!(confirm(Availability::Ready, asked), Availability::Ready);
     }
 
     #[test]

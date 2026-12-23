@@ -14,7 +14,7 @@
 //!       ┃   Method supported by this hardware?
 //!       ┃   ┃    (If this machine lacks a method other machines may support)
 //!   ━━━━┻━━━┻━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-//!    ❯ [✔]  🟥   enclave — Secure Enclave (MacOS, Silicon CPU)
+//!    ❯ [✔]  🟥   enclave — Secure Enclave (a Mac with Apple Silicon or a T2 chip)
 //!      [✔]  ✅   yubikey — YubiKey (hardware)
 //! ```
 //!

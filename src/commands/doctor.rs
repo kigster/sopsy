@@ -8,7 +8,7 @@
 //!
 //! Report groups:
 //!
-//! - **System** — macOS version, Apple Silicon, Secure Enclave and Touch ID.
+//! - **System** — macOS version, processor, Secure Enclave and Touch ID.
 //!   These are macOS-only and are `cfg`-gated; on other platforms (e.g. the
 //!   Linux CI runner) a neutral "n/a (macOS only)" line is printed instead.
 //! - **Tools** — `sops`, `age`, `git` and the installed key-store plugins: where
@@ -29,6 +29,8 @@ use crate::commands::file_key;
 use crate::config::{CHECKSUM_FILE_NAME, CONFIG_FILE_NAME, Config};
 use crate::error::{Error, Result};
 use crate::git;
+#[cfg(any(target_os = "macos", test))]
+use crate::hardware::enclave::Presence;
 use crate::hardware::vaults::{Finding, VaultKind};
 use crate::key_command;
 use crate::tools::{self, AGE_POST_QUANTUM, Requirement, SOPS_POST_QUANTUM, Status, Tool};
@@ -59,7 +61,7 @@ pub fn run(ui: &Ui, args: &DoctorArgs) -> Result<()> {
 
 // ----- System -------------------------------------------------------------
 
-/// macOS-only system probes (version, Apple Silicon, Secure Enclave, Touch ID).
+/// macOS-only system probes (version, processor, Secure Enclave, Touch ID).
 ///
 /// On non-macOS platforms this degrades to a neutral informational line so the
 /// command stays cross-platform for CI without ever failing.
@@ -76,7 +78,7 @@ fn system_checks(ui: &Ui) {
 /// Severity of a single rendered diagnostic line, decoupling the *decision*
 /// (which is pure and unit-testable) from the *rendering* (which writes to the
 /// terminal via [`Ui`]).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Severity {
     /// Rendered as a green success line.
@@ -96,9 +98,14 @@ fn macos_system_checks(ui: &Ui) {
         ui,
         macos_version_line(capture_stdout("sw_vers", &["-productVersion"])),
     );
-    for line in arch_lines(capture_stdout("uname", &["-m"]).as_deref()) {
-        emit(ui, line);
-    }
+    emit(
+        ui,
+        arch_line(
+            crate::platform::is_apple_silicon(),
+            capture_stdout("uname", &["-m"]).as_deref(),
+        ),
+    );
+    emit(ui, enclave_line(Presence::here()));
     // Touch ID detection is best-effort: `bioutil -r` is undocumented and its
     // output format varies, so we never fail on it.
     emit(
@@ -128,26 +135,27 @@ fn macos_version_line(version: Option<String>) -> (Severity, String) {
     }
 }
 
-/// Interpret the `uname -m` architecture result. On Apple Silicon a Secure
-/// Enclave is always present, which is what `age-plugin-se` relies on.
-#[cfg(target_os = "macos")]
-fn arch_lines(arch: Option<&str>) -> Vec<(Severity, String)> {
-    if arch == Some("arm64") {
-        vec![
-            (Severity::Success, "Apple Silicon (arm64)".to_string()),
-            (Severity::Success, "Secure Enclave available".to_string()),
-        ]
+/// The processor. `arch` is what `uname -m` says, which is `x86_64` on Apple
+/// Silicon too, for an Intel build of sopsy under Rosetta.
+#[cfg(any(target_os = "macos", test))]
+fn arch_line(is_apple_silicon: bool, arch: Option<&str>) -> (Severity, String) {
+    if is_apple_silicon {
+        (Severity::Success, "Apple Silicon (arm64)".to_string())
     } else {
-        vec![
-            (
-                Severity::Warn,
-                format!("not Apple Silicon (arch: {})", arch.unwrap_or("unknown")),
-            ),
-            (
-                Severity::Warn,
-                "Secure Enclave unavailable (requires Apple Silicon)".to_string(),
-            ),
-        ]
+        (
+            Severity::Warn,
+            format!("not Apple Silicon (arch: {})", arch.unwrap_or("unknown")),
+        )
+    }
+}
+
+/// The Secure Enclave, by the same facts as the key store
+/// ([`crate::hardware::enclave::probe`]).
+#[cfg(any(target_os = "macos", test))]
+fn enclave_line(presence: Presence) -> (Severity, String) {
+    match presence {
+        Presence::Present => (Severity::Success, "Secure Enclave available".to_string()),
+        other => (Severity::Warn, other.text().to_string()),
     }
 }
 
@@ -771,20 +779,27 @@ mod tests {
         assert_eq!(macos_version_line(None).0, Severity::Warn);
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
-    fn arch_lines_branches() {
-        let arm = arch_lines(Some("arm64"));
-        assert!(arm.iter().all(|(s, _)| *s == Severity::Success));
-        assert!(arm.iter().any(|(_, m)| m.contains("Apple Silicon")));
+    fn an_intel_mac_is_not_told_that_only_apple_silicon_has_an_enclave() {
+        let (severity, text) = arch_line(true, Some("x86_64"));
+        assert_eq!(severity, Severity::Success);
+        assert!(text.contains("Apple Silicon"), "{text}");
+        for (arch, named) in [(Some("x86_64"), "x86_64"), (None, "unknown")] {
+            let (severity, text) = arch_line(false, arch);
+            assert_eq!(severity, Severity::Warn);
+            assert!(text.contains(named), "{text}");
+        }
 
-        let intel = arch_lines(Some("x86_64"));
-        assert!(intel.iter().all(|(s, _)| *s == Severity::Warn));
-        assert!(intel.iter().any(|(_, m)| m.contains("x86_64")));
-
-        // Unknown architecture falls back to "unknown".
-        let unknown = arch_lines(None);
-        assert!(unknown.iter().any(|(_, m)| m.contains("unknown")));
+        // An Intel Mac with a T2 chip has one like any other.
+        assert_eq!(
+            enclave_line(Presence::Present),
+            (Severity::Success, "Secure Enclave available".to_string())
+        );
+        for presence in [Presence::Virtual, Presence::Absent, Presence::Unknown] {
+            let (severity, text) = enclave_line(presence);
+            assert_eq!(severity, Severity::Warn);
+            assert!(!text.contains("available"), "{text}");
+        }
     }
 
     #[cfg(target_os = "macos")]
