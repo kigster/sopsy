@@ -249,10 +249,17 @@ fn find_tools(ui: &Ui, args: &InitArgs) -> Result<()> {
 }
 
 /// The type of break-glass key to make, or `None` to make none. It may offer to
-/// upgrade age.
+/// upgrade age. Refuses where nobody could say that the key is stored.
 fn emergency_key_type(ui: &Ui, args: &InitArgs) -> Result<Option<KeyType>> {
     if !wants_break_glass(ui, args) {
         return Ok(None);
+    }
+    if !ui.assumes_yes() && !ui.can_wait_for_a_word() {
+        return Err(Error::NonInteractive {
+            prompt: "type `stored` once the emergency key is stored safely".into(),
+            flag: "--no-emergency-keys (or run sopsy in the foreground, with a terminal for input)"
+                .into(),
+        });
     }
     key_tools::portable_key_type(ui, args.key.post_quantum.key_type()).map(Some)
 }
@@ -1117,7 +1124,7 @@ mod tests {
 
         // A no is asked for once, and the emergency key is classic.
         run(
-            &Ui::scripted(vec![Answer::Yes(false), Answer::Enter]),
+            &Ui::scripted(vec![Answer::Yes(false), Answer::Text("stored".into())]),
             &args,
         )
         .unwrap();
@@ -1152,13 +1159,13 @@ mod tests {
             "--allow-stores=any",
             "--skip-deps",
         ]);
-        // No to the upgrade, yes to a new identity, its owner, and ENTER once
+        // No to the upgrade, yes to a new identity, its owner, and `stored` once
         // the emergency key is stored.
         let ui = Ui::scripted(vec![
             Answer::Yes(false),
             Answer::Yes(true),
             Answer::Text("me".into()),
-            Answer::Enter,
+            Answer::Text("stored".into()),
         ]);
         run(&ui, &args).unwrap();
         assert_eq!(tools.runs_of("age-keygen"), "-pq=false\n-pq=false\n");

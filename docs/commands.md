@@ -319,7 +319,7 @@ Only your own key can be rotated (`username` must match `$USER`; when either is 
 
 ### `recipient break-glass`
 
-Generate the offline emergency key in one guided ceremony: write `<output>.private` / `<output>.public`, prompt you to copy them into a secure store, wait for ENTER, then delete the local files and register the key as the break-glass recipient (re-keying every secret).
+Generate the offline emergency key in one guided ceremony: write `<output>.private` / `<output>.public`, prompt you to copy them into a secure store, wait until you type `stored`, then delete the local files and register the key as the break-glass recipient (re-keying every secret).
 
 | Argument / Flag       | Description                                                       |
 | --------------------- | ----------------------------------------------------------------- |
@@ -335,7 +335,13 @@ sopsy recipient break-glass -o break-glass
 
 > [!IMPORTANT]
 >
-> This step is interactive by design (it waits for you to confirm the key is stored safely before deleting it). For automation set `SOPSY_ASSUME_YES`, which assumes the confirmation - use it only when something else handles secure storage.
+> This step is interactive by design: it waits for you to type `stored` before it deletes the only local copy. A bare ENTER, or anything typed before the question, does not count. Input must be a terminal, and sopsy must run in its foreground. sopsy deletes the files only if they still hold the key it made. If the private file changed or is gone, sopsy cannot tell which key you stored, or whether you stored one, so it registers nothing: copy the file, do not move it.
+>
+> Ctrl-C deletes the files as well and registers nothing, and so does closing the terminal. Ctrl-Z only suspends sopsy, with both files still on disk: continue with `fg`.
+>
+> If re-keying fails after that, sopsy puts the repository files back and says so. The key you stored then opens nothing: do not keep it, and run the command again for a new one.
+>
+> For automation set `SOPSY_ASSUME_YES`, which assumes the confirmation - use it only when something else handles secure storage.
 
 ### `recipient ci`
 
@@ -346,7 +352,7 @@ The private key is **never written to disk**. There are two ways to store it:
 - **`--pipe-to '<command>'`** sends it to the command's standard input, on one line. sopsy runs the command with `sh`, and it works without a terminal too. sopsy never puts the key in an argument, an environment variable or its own output. The command's output is shown as it is, so do not use one that prints what it reads, such as `cat` or `tee`: the key would end up on the screen or in a CI log.
 - **At a terminal, without the flag,** sopsy shows it once, waits until you type `stored`, then clears it from the screen. Ctrl-C, Ctrl-\\ and Ctrl-Z clear it too and end the command. Only `kill -9` leaves it there: run `reset` then. Your terminal's scrollback, tmux or a session recording may still hold it, so prefer `--pipe-to`. `SOPSY_ASSUME_YES` does not skip the wait.
 
-Without `--pipe-to`, both input and output must be a terminal. Otherwise the command refuses before it makes a key.
+Without `--pipe-to`, both input and output must be a terminal, and sopsy must run in its foreground. Otherwise the command refuses before it makes a key.
 
 The new key may replace a CI secret that works, so sopsy first checks that `.sops.yaml` has a rule for age keys, that it can write every file, and that you can decrypt one of the encrypted files. That may cost one more touch or PIN.
 
@@ -751,4 +757,4 @@ eval "$(sopsy completion zsh)"
 | `SOPSY_AGE_KEYGEN_BIN`             | Override the `age-keygen` binary path (used by break-glass; for testing).                                                             |
 | `SOPSY_BREW_BIN`                   | Override the `brew` binary that `sopsy deps`, `init` and the tool checks run (for testing). |
 | `SOPSY_CARGO_BIN`                  | Override the `cargo` binary that upgrades a tool installed with Cargo (for testing). |
-| `SOPSY_ASSUME_YES`                 | Assume interactive confirmations (break-glass press-ENTER, but not the one of `recipient ci`; `approve` vouch, upgrading an outdated tool). Any value counts, `0` included; unset it to be asked. For automation/CI only. |
+| `SOPSY_ASSUME_YES`                 | Assume interactive confirmations (the `stored` of break-glass, but not the one of `recipient ci`; `approve` vouch, upgrading an outdated tool). Any value counts, `0` included; unset it to be asked. For automation/CI only. |

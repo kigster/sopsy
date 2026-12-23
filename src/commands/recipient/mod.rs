@@ -33,6 +33,7 @@ mod ceremony;
 mod ci_key;
 mod ci_preflight;
 mod discovery;
+mod key_files;
 mod key_pipe;
 mod portable_key;
 mod rotate;

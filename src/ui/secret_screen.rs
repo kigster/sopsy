@@ -8,7 +8,7 @@
 //! SIGKILL ends sopsy with the secret still on the screen: no program can
 //! handle it.
 
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 
 use super::Ui;
 use crate::error::{Error, Result};
@@ -76,27 +76,7 @@ fn print_unbuffered(parts: &[&[u8]]) -> std::io::Result<()> {
     stdout.flush()
 }
 
-/// Drop what was typed before now: an ENTER typed ahead is no answer to a
-/// question that was not on the screen yet.
-fn discard_typed_ahead() {
-    #[cfg(unix)]
-    // SAFETY: tcflush takes no pointers. It fails harmlessly off a terminal.
-    unsafe {
-        libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH);
-    }
-}
-
 impl Ui {
-    /// Whether a person can both see a secret and answer: standard input must
-    /// be a terminal too, since a pipe would answer for them.
-    pub(crate) fn can_show_a_secret(&self) -> bool {
-        #[cfg(test)]
-        if self.script.is_some() {
-            return true;
-        }
-        self.interactive && std::io::stdin().is_terminal()
-    }
-
     /// Show `secret` between what `before` and `after` print until the user
     /// types `word` at `prompt`, then clear it all. It is cleared as well when
     /// they cancel. A word, because one stray ENTER must not count.
@@ -108,36 +88,16 @@ impl Ui {
         prompt: &str,
         word: &str,
     ) -> Result<()> {
-        if !self.can_show_a_secret() {
+        if !self.can_wait_for_a_word() {
             return Err(Error::NonInteractive {
                 prompt: prompt.to_string(),
-                flag: "an interactive terminal".into(),
+                flag: "an interactive terminal, in the foreground".into(),
             });
         }
         let _screen = SecretScreen::open()?;
         before(self);
         print_unbuffered(&[b"\n", secret.as_bytes(), b"\n\n"])?;
         after(self);
-        discard_typed_ahead();
-        loop {
-            print!("{prompt} ");
-            std::io::stdout().flush()?;
-            if self.read_answer(prompt)?.trim().eq_ignore_ascii_case(word) {
-                return Ok(());
-            }
-        }
-    }
-
-    /// One typed line. The end of the input is a cancel.
-    fn read_answer(&self, _prompt: &str) -> Result<String> {
-        #[cfg(test)]
-        if let Some(answer) = self.scripted_answer(_prompt) {
-            return Ok(super::scripted_text(_prompt, answer?, ""));
-        }
-        let mut line = String::new();
-        if std::io::stdin().read_line(&mut line)? == 0 {
-            return Err(Error::Canceled);
-        }
-        Ok(line)
+        self.wait_for_word(prompt, word)
     }
 }

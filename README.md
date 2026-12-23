@@ -95,6 +95,7 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 > - **`sopsy init` in a repository that has members makes no key and admits nobody.** It used to replace the member list with a new admin, whose key could not open the existing files. Use `sopsy join` or `sopsy recipient rotate`. Existing members and settings now stay; a flag changes only its own setting.
 > - **`sopsy init --overwrite` lists what will be lost and asks.** Without a terminal it now needs `-y`.
 > - **`sopsy recipient ci` no longer writes `ci.private` and `ci.public`,** and its `-o`/`--output` and `--overwrite` flags are gone. A script that read the file must pass the command that stores the key: `sopsy recipient ci --pipe-to 'gh secret set SOPS_AGE_KEY'`. Without a terminal that flag is now required, and `SOPSY_ASSUME_YES` does not replace it. The command gets only the `AGE-SECRET-KEY-…` line, without the comments the file had. `recipient break-glass` still writes its files.
+> - **The break-glass ceremony waits for the word `stored`,** not for ENTER, in `sopsy recipient break-glass` and in `sopsy init`. Standard input must be a terminal: a script that piped a newline in must set `SOPSY_ASSUME_YES`, which works as before. `sopsy init` with other input at a terminal needs `--no-emergency-keys`. If the private file changed or was moved meanwhile, sopsy registers nothing.
 >
 > **Breaking changes between 2.2.0 → 2.3.0**
 >

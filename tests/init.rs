@@ -785,7 +785,7 @@ fn break_glass_after_unattended_init_registers_offline_key() {
 
     // An unattended init skips the emergency key; `recipient break-glass` runs
     // the ceremony afterwards. SOPS_AGE_KEY_FILE lets the re-key decrypt with
-    // the owner's key, and SOPSY_ASSUME_YES skips the "press ENTER" wait.
+    // the owner's key, and SOPSY_ASSUME_YES skips the wait for `stored`.
     sopsy_in(dir.path())
         .env("SOPS_AGE_KEY_FILE", &key_file)
         .args([

@@ -120,7 +120,7 @@ flowchart TD
 
 > [!TIP]
 >
-> In **interactive** mode `init` sets up the break-glass key right then - the moment you're most likely to actually do it. It prints a yellow prompt to copy the generated `break-glass.private` / `.public` into 1Password, waits for you, then deletes the local copies. Pass `--no-emergency-keys` to skip it. Unattended runs (`-y`) always skip it, since nobody is there to store it; run `sopsy recipient break-glass` afterwards.
+> In **interactive** mode `init` sets up the break-glass key right then - the moment you're most likely to actually do it. It prints a yellow prompt to copy the generated `break-glass.private` / `.public` into 1Password, waits until you type `stored`, then deletes the local copies. Pass `--no-emergency-keys` to skip it. Unattended runs (`-y`) always skip it, since nobody is there to store it; run `sopsy recipient break-glass` afterwards.
 
 ## How encryption flows
 

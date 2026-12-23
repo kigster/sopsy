@@ -76,6 +76,24 @@ impl Terminal {
         }
     }
 
+    /// Start `script` with `sh` on a new terminal, in the place and with the
+    /// environment of `sopsy`. The script runs `sopsy` itself as `"$0" "$@"`.
+    pub fn start_through_sh(script: &str, sopsy: &Command) -> Self {
+        let mut shell = Command::new("/bin/sh");
+        shell
+            .args(["-c", script])
+            .arg(sopsy.get_program())
+            .args(sopsy.get_args())
+            .current_dir(sopsy.get_current_dir().unwrap());
+        for (name, value) in sopsy.get_envs() {
+            match value {
+                Some(value) => shell.env(name, value),
+                None => shell.env_remove(name),
+            };
+        }
+        Self::start(shell)
+    }
+
     /// Wait until the child printed `text` after what was matched before.
     pub fn expect(&mut self, text: &str) -> &mut Self {
         let deadline = Instant::now() + PATIENCE;
@@ -98,6 +116,18 @@ impl Terminal {
         while Instant::now() < settled && self.read() {}
         self.screen.write_all(keys.as_bytes()).unwrap();
         self
+    }
+
+    /// Send the child `signal`, by its process id.
+    pub fn signal(&self, signal: libc::c_int) {
+        // SAFETY: kill takes no pointers, and `child` was not waited for yet.
+        assert_eq!(unsafe { libc::kill(self.child.id() as _, signal) }, 0);
+    }
+
+    /// Whether the child has ended.
+    pub fn has_ended(&mut self) -> bool {
+        self.read();
+        self.child.try_wait().unwrap().is_some()
     }
 
     /// Wait for the child to end.

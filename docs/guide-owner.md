@@ -96,13 +96,13 @@ This:
 1. generates a portable age key pair,
 1. writes `break-glass.private` and `break-glass.public` to disk,
 1. tells you to copy them into 1Password (or another offline vault) and **waits**,
-1. once you press ENTER, **deletes both local files** and registers the key as the break-glass recipient — adding it to `.sops.yaml` and re-keying every secret.
+1. once you type `stored`, checks that the files still hold the key it made, **deletes both** and registers the key as the break-glass recipient — adding it to `.sops.yaml` and re-keying every secret.
 
 ```mermaid
 flowchart TD
     gen["sopsy recipient break-glass -o break-glass"] --> files["writes break-glass.private / .public"]
     files --> copy["you copy them to 1Password (offline)"]
-    copy --> enter["press ENTER"]
+    copy --> enter["type stored"]
     enter --> del["local files deleted"]
     del --> reg["registered as break-glass in .sopsy.yml + .sops.yaml, secrets re-keyed"]
     lost["💥 all Enclave devices lost"] --> recover["retrieve break-glass key from the vault"]

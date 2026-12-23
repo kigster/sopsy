@@ -6,9 +6,7 @@
 //! never become a recipient.
 
 use super::key_pipe;
-use super::portable_key::{
-    NotRegistered, PortableKeyKind, PortableKeyType, Registration, generate,
-};
+use super::portable_key::{PortableKeyKind, PortableKeyType, Registration, generate};
 use super::*;
 use crate::cli::RecipientCiArgs;
 use crate::secret_memory::NoCoreDumps;
@@ -28,11 +26,13 @@ impl<'a> Handover<'a> {
     fn choose(ui: &Ui, pipe_to: Option<&'a str>) -> Result<Self> {
         match pipe_to {
             Some(command) => Ok(Self::Pipe(command)),
-            None if ui.can_show_a_secret() => Ok(Self::Screen),
+            None if ui.can_wait_for_a_word() => Ok(Self::Screen),
             None => Err(Error::NonInteractive {
                 prompt: "show the private CI key once".into(),
-                flag: "--pipe-to '<command>' (for example --pipe-to 'gh secret set SOPS_AGE_KEY')"
-                    .into(),
+                flag:
+                    "--pipe-to '<command>' (for example --pipe-to 'gh secret set SOPS_AGE_KEY'), \
+                       or run it in the foreground of a terminal,"
+                        .into(),
             }),
         }
     }
@@ -101,7 +101,7 @@ pub(super) fn ci(ui: &Ui, args: &RecipientCiArgs) -> Result<()> {
     let repo = registration.repo().to_path_buf();
     registration
         .complete(ui, &public_key)
-        .map_err(|failure| stored_but_not_registered(failure, &public_key))?;
+        .map_err(|failure| failure.explain(kind, &public_key))?;
 
     ui.info("Expose the secret to the jobs that decrypt, e.g. in GitHub Actions:");
     ui.info("    env:");
@@ -110,50 +110,11 @@ pub(super) fn ci(ui: &Ui, args: &RecipientCiArgs) -> Result<()> {
     maybe_stage(ui, &repo, "Add sopsy CI recipient")
 }
 
-/// The CI store already has the new private key, so say what it is worth now
-/// and what to do about it.
-fn stored_but_not_registered(failure: NotRegistered, public_key: &str) -> Error {
-    let NotRegistered { error, unchanged } = failure;
-    // A post-quantum key is about 2,000 characters long.
-    let public_key = truncate(public_key, KEY_COL_MAX);
-    let state = if unchanged {
-        "Every file in the repository is as it was, and the key is not a recipient, so it \
-         decrypts nothing. If it replaced a key that worked, CI cannot decrypt until this is done."
-    } else {
-        "First restore the files as described above; the key may be listed in some of them."
-    };
-    Error::Validation(format!(
-        "{error}\n\nThe new private key is already in your CI secret store (its public key is \
-         {public_key}). {state} Then fix the cause and run `sopsy recipient ci` again: it makes a \
-         new key, which must replace the stored one."
-    ))
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::test_support::FakeTools;
     use crate::ui::Answer;
-
-    fn told(unchanged: bool) -> String {
-        let failure = NotRegistered {
-            error: Error::Validation("no space left".into()),
-            unchanged,
-        };
-        stored_but_not_registered(failure, "age1qnew").to_string()
-    }
-
-    #[test]
-    fn a_stored_key_that_was_not_registered_is_explained() {
-        for told in [told(true), told(false)] {
-            assert!(told.contains("no space left"), "{told}");
-            assert!(told.contains("already in your CI secret store"), "{told}");
-            assert!(told.contains("age1qnew"), "{told}");
-        }
-        assert!(told(true).contains("Every file in the repository is as it was"));
-        assert!(told(false).contains("First restore the files"));
-        assert!(!told(false).contains("as it was"));
-    }
 
     #[test]
     #[serial_test::serial]
@@ -183,26 +144,5 @@ mod tests {
         .unwrap();
         assert!(members().contains("age1qnew"), "{}", members());
         assert!(!members().contains("break_glass: true"), "{}", members());
-    }
-
-    /// A `.sops.yaml` that cannot be edited fails after `.sopsy.yml` is saved.
-    #[test]
-    #[serial_test::serial]
-    fn a_failure_between_the_two_files_puts_both_back() {
-        let tools = FakeTools::new();
-        tools.repository_of("age1qmine");
-        let ui = Ui::new(false, false, false);
-        let kind = PortableKeyKind::Ci;
-        let registration = Registration::prepare(&ui, kind, None, true).unwrap();
-        std::fs::write(tools.repo().join(".sops.yaml"), "creation_rules: [").unwrap();
-        let members = std::fs::read(tools.repo().join(".sopsy.yml")).unwrap();
-
-        let failure = registration.complete(&ui, "age1qnew").unwrap_err();
-
-        assert!(failure.unchanged, "{}", failure.error);
-        assert_eq!(
-            std::fs::read(tools.repo().join(".sopsy.yml")).unwrap(),
-            members
-        );
     }
 }

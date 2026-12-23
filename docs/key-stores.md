@@ -414,8 +414,8 @@ A **break-glass key** is a separate emergency `age` key pair stored *offline* (f
 sopsy recipient break-glass -o break-glass
 #  1. generates a portable age key pair
 #  2. writes break-glass.private and break-glass.public
-#  3. prompts you to copy them into 1Password, then WAITS for ENTER
-#  4. deletes both local files and registers the key, re-keying every secret
+#  3. prompts you to copy them into 1Password, then WAITS until you type `stored`
+#  4. checks that the files still hold that key, deletes both and registers the key, re-keying every secret
 ```
 
 > [!CAUTION]

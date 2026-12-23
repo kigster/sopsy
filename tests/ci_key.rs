@@ -262,29 +262,38 @@ fn the_key_is_shown_once_cleared_and_then_registered() {
 
 #[test]
 fn an_interrupted_run_clears_the_screen_and_registers_nothing() {
-    let name = format!("interrupted-{}", std::process::id());
-    let terminate = || {
-        let status = std::process::Command::new("pkill")
-            .args(["-TERM", "-f", &format!("recipient ci --name {name}")])
-            .status();
-        assert!(status.unwrap().success());
-    };
     let machine = repository();
     let before = machine.repository_files();
     // Ctrl-C, Ctrl-D, Ctrl-\, Ctrl-Z and a signal from elsewhere.
     for keys in [Some("\x03"), Some("\x04"), Some("\x1c"), Some("\x1a"), None] {
-        let mut terminal = showing(&machine, &name);
+        let mut terminal = showing(&machine, "ci");
         match keys {
             Some(keys) => {
                 terminal.send(keys);
             }
-            None => terminate(),
+            None => terminal.signal(libc::SIGTERM),
         }
         terminal.expect(CLEARED);
         assert!(!terminal.finish().success(), "{}", terminal.output);
         assert_eq!(machine.repository_files(), before, "{keys:?}");
     }
     assert!(files_with_the_key(&machine.path("")).is_empty());
+}
+
+/// A `git pull` in another window brings a member.
+#[test]
+fn members_that_arrive_during_the_wait_are_kept() {
+    let machine = repository();
+    let members = machine.path("repo/.sopsy.yml");
+    let mut terminal = showing(&machine, "ci");
+    let mut text = std::fs::read_to_string(&members).unwrap();
+    text.push_str("- name: grace\n  public_key: age1qgrace\n");
+    std::fs::write(&members, text).unwrap();
+    terminal.send("stored\r").expect("`ci` added");
+    assert!(terminal.finish().success(), "{}", terminal.output);
+    assert!(is_registered(&machine));
+    let text = std::fs::read_to_string(&members).unwrap();
+    assert!(text.contains("age1qgrace"), "{text}");
 }
 
 /// What was typed while sopsy was still making the key answers nothing.
@@ -317,20 +326,25 @@ fn an_answer_typed_before_the_key_is_shown_does_not_count() {
 fn a_piped_answer_is_refused_before_a_key_is_made() {
     let machine = repository();
     let before = machine.repository_files();
-    let sopsy = machine.at_a_terminal(&[]);
-    let mut shell = std::process::Command::new("/bin/sh");
-    shell
-        .args(["-c", "echo stored | \"$0\" recipient ci"])
-        .arg(sopsy.get_program())
-        .current_dir(sopsy.get_current_dir().unwrap());
-    for (name, value) in sopsy.get_envs() {
-        match value {
-            Some(value) => shell.env(name, value),
-            None => shell.env_remove(name),
-        };
-    }
-    let mut terminal = Terminal::start(shell);
+    let sopsy = machine.at_a_terminal(&["recipient", "ci"]);
+    let mut terminal = Terminal::start_through_sh("echo stored | \"$0\" \"$@\"", &sopsy);
     terminal.expect("--pipe-to '<command>'");
+    assert!(!terminal.finish().success());
+    assert!(!terminal.output.contains(PRIVATE_KEY));
+    assert_eq!(machine.repository_files(), before);
+    assert!(!machine.log("age-keygen").contains("-pq"));
+}
+
+/// A background job is stopped when it reads, which would leave the key on the
+/// screen of the shell.
+#[test]
+fn in_the_background_no_key_is_made() {
+    let machine = repository();
+    let before = machine.repository_files();
+    let sopsy = machine.at_a_terminal(&["recipient", "ci"]);
+    let script = "set -m; \"$0\" \"$@\" & wait $!";
+    let mut terminal = Terminal::start_through_sh(script, &sopsy);
+    terminal.expect("in the foreground of a terminal");
     assert!(!terminal.finish().success());
     assert!(!terminal.output.contains(PRIVATE_KEY));
     assert_eq!(machine.repository_files(), before);
