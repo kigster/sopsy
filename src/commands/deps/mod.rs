@@ -32,6 +32,7 @@ use crate::ui::Ui;
 
 pub use crate::brew::{BREW_BIN, BREW_BIN_ENV};
 pub use install::offer_install;
+pub(crate) use install::offer_install_of;
 use report::Outdated;
 pub(crate) use report::report_installed;
 

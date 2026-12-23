@@ -89,7 +89,8 @@ impl SecretVault for OnePassword {
             Availability::MissingTool { install } => {
                 Finding::Unmet(format!("`op` is not installed (`{install}`)"))
             }
-            Availability::Unavailable { reason } => Finding::Unmet(reason),
+            Availability::Unavailable { reason }
+            | Availability::NeedsManualInstall { how: reason } => Finding::Unmet(reason),
         });
         findings
     }
@@ -153,7 +154,8 @@ impl SecretVault for OnePassword {
             Availability::MissingTool { install } => {
                 format!("You keep a key in 1Password, but `op` is not installed (`{install}`).")
             }
-            Availability::Unavailable { reason } => {
+            Availability::Unavailable { reason }
+            | Availability::NeedsManualInstall { how: reason } => {
                 format!("You keep a key in 1Password, but {reason}.")
             }
         })

@@ -629,7 +629,7 @@ sopsy enclave --help        # age-plugin-se's own help
 
 ## `sopsy deps`
 
-Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se`, `age-plugin-yubikey` and `ykman`), and upgrade them. It installs only what is missing, so it is safe to run repeatedly. This is the *remedy* that pairs with `sopsy doctor`'s *diagnosis*. `age-plugin-se` is left out where Homebrew has no build of it: Intel Macs, and Apple Silicon before macOS 26. On Linux it only encrypts to a teammate's Secure Enclave key; it does not give the machine a key store.
+Install the external tools sopsy needs (`sops`, `age`, `age-plugin-se`, `age-plugin-yubikey` and `ykman`), and upgrade them. It installs only what is missing, so it is safe to run repeatedly. This is the *remedy* that pairs with `sopsy doctor`'s *diagnosis*. `age-plugin-se` is left out where Homebrew has no build of it: Intel Macs, and Apple Silicon before macOS 26. [Install it by hand](key-stores.md#installing-the-plugin-by-hand) there. On Linux it only encrypts to a teammate's Secure Enclave key; it does not give the machine a key store.
 
 | Flag        | Effect                                                        |
 | ----------- | ------------------------------------------------------------- |

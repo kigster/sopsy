@@ -33,6 +33,49 @@ impl Platform {
     }
 }
 
+/// Absolute, for the same reason as [`SW_VERS`].
+const SYSCTL: &str = "/usr/sbin/sysctl";
+const SYSTEM_PROFILER: &str = "/usr/sbin/system_profiler";
+
+/// Whether this Mac has a Secure Enclave, asked of the hardware: an Intel build
+/// of sopsy also runs on Apple Silicon, under Rosetta. Read once per process.
+pub(crate) fn mac_has_secure_enclave() -> bool {
+    static ANSWER: OnceLock<bool> = OnceLock::new();
+    *ANSWER.get_or_init(|| {
+        is_one(&printed_by(SYSCTL, &["-n", "hw.optional.arm64"]))
+            || names_a_t2_chip(&printed_by(SYSTEM_PROFILER, &["SPiBridgeDataType"]))
+    })
+}
+
+/// Whether this Mac is a virtual machine, whose Secure Enclave may be missing
+/// or unusable. Read once per process.
+pub(crate) fn is_virtual_mac() -> bool {
+    static ANSWER: OnceLock<bool> = OnceLock::new();
+    *ANSWER.get_or_init(|| {
+        cfg!(target_os = "macos") && is_one(&printed_by(SYSCTL, &["-n", "kern.hv_vmm_present"]))
+    })
+}
+
+/// The standard output of `tool`, empty when it cannot be run.
+fn printed_by(tool: &str, args: &[&str]) -> String {
+    Command::new(tool)
+        .args(args)
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+/// Reads a yes from `sysctl -n`. An Intel Mac does not know `hw.optional.arm64`,
+/// which is 1 on Apple Silicon, under Rosetta too.
+fn is_one(sysctl: &str) -> bool {
+    sysctl.trim() == "1"
+}
+
+/// Reads the "Controller" section of System Information.
+fn names_a_t2_chip(profile: &str) -> bool {
+    profile.contains("Apple T2 Security Chip")
+}
+
 /// What `<sw_vers> -productVersion` prints, or `None` if it cannot be run.
 fn product_version(sw_vers: &str) -> Option<String> {
     let output = Command::new(sw_vers).arg("-productVersion").output().ok()?;
@@ -54,6 +97,23 @@ mod tests {
         assert_eq!(current.os, std::env::consts::OS);
         assert_eq!(current.arch, std::env::consts::ARCH);
         assert_eq!(current.macos_major.is_some(), cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    fn a_t2_chip_or_apple_silicon_means_an_enclave() {
+        assert!(names_a_t2_chip(
+            "Controller:\n\n      Model Name: Apple T2 Security Chip\n"
+        ));
+        assert!(!names_a_t2_chip(
+            "Controller:\n\n      Model Name: Apple T1 Security Chip\n"
+        ));
+        assert!(!names_a_t2_chip(""));
+        assert!(is_one("1\n"));
+        assert!(!is_one("0\n") && !is_one(""));
+        assert_eq!(printed_by("/nonexistent/sysctl", &[]), "");
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            assert!(mac_has_secure_enclave());
+        }
     }
 
     #[test]

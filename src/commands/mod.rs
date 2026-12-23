@@ -13,6 +13,7 @@ pub mod deps;
 pub mod doctor;
 pub mod dotenv;
 pub mod edit;
+pub(crate) mod enclave_offer;
 pub mod env;
 pub(crate) mod file_key;
 pub mod init;
