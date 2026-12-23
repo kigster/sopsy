@@ -111,6 +111,9 @@ pub(super) fn identities(contents: &[u8]) -> Vec<Identity> {
         } else if line == super::backups::LEFT_OUT || is_disabled_entry(line) {
             (label, public_key, comments) = (None, None, Vec::new());
             public_keys.clear();
+        } else if line.starts_with('#') && identity::holds_secret_key(line) {
+            // A private key written there by hand is not a name to print.
+            comments.push(line.to_string());
         } else if line.starts_with('#') {
             if let Some(name) = line.strip_prefix(LABEL_PREFIX) {
                 label = Some(name.trim().to_string());

@@ -18,7 +18,7 @@ The keys file (`keys.txt`) lists a member's own age identities. A Secure Enclave
 - **The copies are not encrypted.** The entries of the Secure Enclave and of a YubiKey are useless without the hardware, and an encrypted backup adds a way to lose everything: the key that opens it.
 - **A plaintext `AGE-SECRET-KEY-…` line is left out of the copy**, and sopsy says so. Such a line works for anyone who reads it.
 - **No backup, no change.** When the copy cannot be made, `keys.txt` stays as it is.
-- **The newest 20 are kept, for each keys file.** Counting them together would let a script with its own `SOPSY_KEYS_FILE` push out the backups of the real one.
+- **The newest 20 are kept, for each keys file.** A restore also keeps the backup it restores, until the next change. Counting them together would let a script with its own `SOPSY_KEYS_FILE` push out the backups of the real one.
 - The directory has mode 0700 and the files 0600.
 
 - **A killed sopsy may leave a temporary file** named `.sopsy-…` beside `keys.txt` or in the backups directory. It may be a full copy, so `doctor` names it once it is over a minute old. sopsy never deletes one: it cannot prove that `keys.txt` has everything in it.

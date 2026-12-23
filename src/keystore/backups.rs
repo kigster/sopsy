@@ -38,6 +38,8 @@ const LOCK_PATIENCE: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone)]
 pub(super) struct Backups {
     directory: PathBuf,
+    /// A backup that is never removed.
+    in_use: Option<PathBuf>,
 }
 
 /// A copy of a keys file as it was before a change.
@@ -94,7 +96,18 @@ impl Backups {
     }
 
     pub(super) fn in_directory(directory: PathBuf) -> Self {
-        Self { directory }
+        Self {
+            directory,
+            in_use: None,
+        }
+    }
+
+    /// These backups, of which the one at `in_use` stays however old it is.
+    pub(super) fn keeping(self, in_use: &Path) -> Self {
+        Self {
+            in_use: Some(in_use.to_path_buf()),
+            ..self
+        }
     }
 
     /// Where the backups are.
@@ -198,6 +211,7 @@ impl Backups {
         for old in others
             .filter(|backup| backup.source == source && backup.path != newest)
             .skip(KEPT - 1)
+            .filter(|backup| Some(&backup.path) != self.in_use.as_ref())
         {
             let _ = std::fs::remove_file(old.path);
         }
@@ -317,6 +331,22 @@ mod tests {
         assert_eq!(backups.list_of(Path::new("/keys.txt")).unwrap().len(), KEPT);
         assert!(!first.path.exists());
         assert!(other.path.exists());
+    }
+
+    #[test]
+    fn a_backup_in_use_stays_beyond_the_twenty() {
+        let (_dir, backups) = backups();
+        let save = |backups: &Backups| backups.save(Path::new("/keys.txt"), b"x\n").unwrap();
+        let oldest = save(&backups).path;
+        for _ in 1..KEPT {
+            save(&backups);
+        }
+        save(&backups.clone().keeping(&oldest));
+        assert!(oldest.exists());
+        assert_eq!(backups.list().unwrap().len(), KEPT + 1);
+        save(&backups);
+        assert!(!oldest.exists());
+        assert_eq!(backups.list().unwrap().len(), KEPT);
     }
 
     /// After the clock went back, the new backup sorts before the old ones.

@@ -309,10 +309,11 @@ pub fn plan_restore(backup: &Backup, mode: RestoreMode) -> Result<RestorePlan> {
 
 /// Carry out `plan`, after a backup of the current file, which is returned.
 /// Fails when the file is no longer what it was when the plan was made.
-pub fn restore(plan: &RestorePlan) -> Result<Option<Saved>> {
+pub fn restore(plan: &RestorePlan, backup: &Backup) -> Result<Option<Saved>> {
     let path = keys_file();
     prepare_directory_of(&path)?;
-    let saved = change::change(&path, &Backups::of_user, &|contents| {
+    let backups = || Ok(Backups::of_user()?.keeping(&backup.path));
+    let saved = change::change(&path, &backups, &|contents| {
         if contents != plan.before {
             return Err(Error::Validation(format!(
                 "{} changed in the meantime, so nothing was restored; run the command again",
@@ -702,7 +703,7 @@ mod tests {
         };
         let plan = plan_restore(&backup, RestoreMode::Merge).unwrap();
         std::fs::write(&keys, "# changed\n").unwrap();
-        let err = restore(&plan).unwrap_err().to_string();
+        let err = restore(&plan, &backup).unwrap_err().to_string();
         assert!(err.contains("changed in the meantime"), "{err}");
         assert_eq!(std::fs::read_to_string(&keys).unwrap(), "# changed\n");
     }
