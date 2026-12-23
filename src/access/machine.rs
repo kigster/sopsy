@@ -16,6 +16,8 @@ pub(crate) struct ThisMachine {
     bound: BTreeSet<String>,
     /// Keys on a YubiKey that was used here.
     on_yubikey: BTreeSet<String>,
+    /// Keys that were here, and may be lost.
+    unplaced: BTreeSet<String>,
     /// The name of its user, as `.sopsy.yml` records it.
     username: Option<String>,
     /// Why it may have more keys than these, if it may.
@@ -23,12 +25,12 @@ pub(crate) struct ThisMachine {
 }
 
 impl ThisMachine {
-    /// Read the keys files and the keychain indexes.
+    /// Look in every place where `sops` or sopsy finds keys.
     pub(crate) fn current() -> Self {
         Self::with(keystore::local_keys(), system_username())
     }
 
-    fn with(keys: LocalKeys, username: Option<String>) -> Self {
+    pub(super) fn with(keys: LocalKeys, username: Option<String>) -> Self {
         let canonical = |keys: Vec<String>| {
             keys.iter()
                 .map(|key| canonical_public_key(key))
@@ -37,6 +39,7 @@ impl ThisMachine {
         Self {
             bound: canonical(keys.bound),
             on_yubikey: canonical(keys.on_yubikey),
+            unplaced: canonical(keys.unplaced),
             username,
             doubts: keys.doubts,
         }
@@ -67,11 +70,13 @@ impl ThisMachine {
             .unwrap_or(WaysIn::CannotTell)
     }
 
-    /// Whether this machine has a key for `file`.
+    /// Whether this machine has, or had, a key for `file`.
     pub(crate) fn has_key_for(&self, file: &EncryptedFile) -> bool {
         file.recipients.iter().any(|key| {
             let key = canonical_public_key(key);
-            self.bound.contains(&key) || self.on_yubikey.contains(&key)
+            self.bound.contains(&key)
+                || self.on_yubikey.contains(&key)
+                || self.unplaced.contains(&key)
         })
     }
 
@@ -100,7 +105,11 @@ impl ThisMachine {
         {
             return WaysIn::Elsewhere;
         }
+        // An SSH key may be in a place sopsy does not look at.
+        let is_ssh = public_key.starts_with("ssh-");
         let is_elsewhere = self.doubts.is_empty()
+            && !self.unplaced.contains(&key)
+            && !is_ssh
             && !declared.is_empty()
             && declared
                 .iter()
@@ -158,6 +167,7 @@ mod tests {
             LocalKeys {
                 bound: owned(&[ENCLAVE, KEYCHAIN, TWO_NAMES[1]]),
                 on_yubikey: owned(&[YUBIKEY_TAG]),
+                unplaced: owned(&["age1se1qstray", "age1qstray"]),
                 doubts: owned(doubts),
             },
             Some("ada".into()),
@@ -300,6 +310,27 @@ mod tests {
                 "member without a user name",
                 "age1se1qwho",
                 Some((None, enclave, false)),
+                CannotTell,
+                CannotTell,
+            ),
+            (
+                "another's key whose line is gone here",
+                "age1se1qstray",
+                Some((bob, enclave, false)),
+                CannotTell,
+                CannotTell,
+            ),
+            (
+                "break-glass key that was in a file here",
+                "age1qstray",
+                Some((None, None, true)),
+                CannotTell,
+                CannotTell,
+            ),
+            (
+                "SSH key",
+                "ssh-ed25519 AAAA",
+                Some((None, None, true)),
                 CannotTell,
                 CannotTell,
             ),

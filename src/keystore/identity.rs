@@ -99,13 +99,13 @@ pub(super) fn holds_secret_key(line: &str) -> bool {
 
 /// A valid handle for the plugin `name`, different for each `seed`.
 #[cfg(test)]
-pub(super) fn sample_handle(name: &str, seed: u8) -> String {
+pub(crate) fn sample_handle(name: &str, seed: u8) -> String {
     bech32::encode(&format!("{HANDLE_PREFIX}{name}-"), &[seed; 8])
 }
 
 /// A valid classic secret key, different for each `seed`.
 #[cfg(test)]
-pub(super) fn sample_secret_key(seed: u8) -> String {
+pub(crate) fn sample_secret_key(seed: u8) -> String {
     bech32::encode(SECRET_KEY_PREFIX, &[seed; SECRET_KEY_LENGTH])
 }
 

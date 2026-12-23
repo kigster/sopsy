@@ -20,7 +20,8 @@ const BREAK_GLASS: &str = "age1qbreakglass";
 const UNDECLARED: &str = "age1qwho";
 
 const SAFE: &str = "✔ this project: a key outside this machine opens every encrypted file";
-const CANNOT_TELL: &str = "⚠ this project: cannot tell whether 1 file can be opened";
+const CANNOT_TELL: &str =
+    "⚠ this project: sopsy cannot tell whether a key outside this machine opens 1 file";
 
 /// A home with a keys file for two Enclave keys and a YubiKey.
 struct Home {
@@ -188,7 +189,8 @@ fn keys_in_the_default_keys_file_are_seen_too() {
             .success()
     };
     run(&user_home).stdout(contains("✗ this project: nobody could open it again"));
-    run(&home.dir.path().join("empty")).stdout(contains("none is on this machine"));
+    run(&home.dir.path().join("empty"))
+        .stdout(contains("it finds none of the keys on this machine"));
 }
 
 /// The names are printed only for someone who asks, and never a value.
@@ -243,13 +245,16 @@ fn a_file_with_key_groups_is_not_judged() {
     std::fs::write(project.join("app.encrypted"), &grouped).unwrap();
     let report = home.doctor(&project, &[]);
     assert!(
-        report.contains("cannot tell whether 1 file can be opened without this machine: keys from"),
+        report.contains("cannot tell who can open 1 file: keys from several key groups"),
         "{report}"
     );
     assert!(!report.contains('✔'), "{report}");
     std::fs::write(project.join(".env.encrypted"), &grouped).unwrap();
     let report = home.doctor(&project, &[]);
-    assert!(report.contains("cannot tell whether 2 files"), "{report}");
+    assert!(
+        report.contains("cannot tell who can open 2 files"),
+        "{report}"
+    );
     assert!(!report.contains('✔'), "{report}");
 }
 
@@ -349,7 +354,7 @@ fn other_projects_are_counted_and_named_only_on_request() {
         "names your other projects".to_string(),
         format!("✗ {}: nobody could open it again", real.display()),
         format!("✔ {}: a key outside this machine", safe.display()),
-        format!("⚠ {}: cannot tell whether 1 file", unknown.display()),
+        format!("⚠ {}: sopsy cannot tell whether", unknown.display()),
         format!("⚠ {}: cannot be checked: ", broken.display()),
         "/net/share/app: skipped, on a network drive".into(),
     ] {
@@ -447,16 +452,25 @@ fn a_file_sopsy_did_not_look_at_leaves_no_good_news() {
 /// A pipe has no end until someone writes to it.
 #[test]
 fn a_pipe_in_a_project_hangs_nothing() {
-    for name in [".sopsy.yml", ".sops.yaml", ".gitignore", ".env.encrypted"] {
+    for name in [
+        ".sopsy.yml",
+        ".sops.yaml",
+        ".gitignore",
+        ".env.encrypted",
+        ".sopsy.sha",
+    ] {
         let home = Home::new();
         let current = home.project("current", &["HELLO"], &[HERE, YUBIKEY]);
         let other = home.project("other", &["APP_TOKEN"], &[HERE, YUBIKEY]);
         home.list_projects(&[("local", "", &other)]);
         for root in [&other, &current] {
-            std::fs::remove_file(root.join(name)).unwrap();
+            let _ = std::fs::remove_file(root.join(name));
             make_fifo(&root.join(name));
             let report = home.doctor(&current, &[]);
-            assert!(!report.contains("✔ 1 other project"), "{name}: {report}");
+            assert!(
+                name == ".sopsy.sha" || !report.contains("✔ 1 other project"),
+                "{name}: {report}"
+            );
         }
     }
 }
@@ -464,6 +478,70 @@ fn a_pipe_in_a_project_hangs_nothing() {
 fn make_fifo(path: &Path) {
     let status = std::process::Command::new("mkfifo").arg(path).status();
     assert!(status.unwrap().success());
+}
+
+/// A command that reads or writes the checksum must not wait either.
+#[test]
+fn a_pipe_as_the_checksum_is_refused() {
+    let home = Home::new();
+    let project = home.project("piped", &["APP_TOKEN"], &[HERE]);
+    make_fifo(&project.join(".sopsy.sha"));
+    home.sopsy(&project)
+        .arg("doctor")
+        .assert()
+        .success()
+        .stdout(contains("cannot read .sopsy.sha, so it was left alone"));
+    home.sopsy(&project)
+        .args(["recipient", "add", "cyd", "-p", "age1se1qcyd", "-y"])
+        .assert()
+        .failure()
+        .stderr(contains("cannot read").and(contains(".sopsy.sha")));
+}
+
+/// The private half of a "break-glass" key may be in any place `sops` reads.
+#[test]
+fn a_key_in_any_place_of_sops_leaves_no_good_news() {
+    let home = Home::new();
+    let project = home.project("real", &["APP_TOKEN"], &[HERE, BREAK_GLASS]);
+    assert!(home.doctor(&project, &[]).contains(SAFE));
+    let xdg = home.dir.path().join("xdg");
+    std::fs::create_dir_all(xdg.join("sops/age")).unwrap();
+    let stand_in = "AGE-SECRET-KEY-1STANDIN";
+    let vault = format!("# public key: {BREAK_GLASS}\n{stand_in}\n");
+    std::fs::write(xdg.join("sops/age/keys.txt"), vault).unwrap();
+    let ran = home.dir.path().join("ran");
+    for (name, value) in [
+        ("XDG_CONFIG_HOME", xdg.display().to_string()),
+        ("SOPS_AGE_KEY", stand_in.into()),
+        ("SOPS_AGE_KEY_CMD", format!("touch {}", ran.display())),
+    ] {
+        let run = home.sopsy(&project).env(name, value).arg("doctor").assert();
+        let output = run.success().get_output().stdout.clone();
+        let report = String::from_utf8(output).unwrap();
+        assert!(report.contains(CANNOT_TELL), "{name}: {report}");
+        assert!(!report.contains(SAFE), "{name}: {report}");
+        assert!(!report.contains("STANDIN"), "{name}: {report}");
+    }
+    assert!(!ran.exists(), "the command was run");
+}
+
+/// The comment of a lost line is above the entry of a YubiKey.
+#[test]
+fn a_lost_key_is_not_taken_for_the_yubikey_below_it() {
+    let home = Home::new();
+    let project = home.project("lost", &["APP_TOKEN"], &[HERE]);
+    for between in ["# sopsy: yk\n", "", "\n# sopsy: yk\n"] {
+        home.write_keys(&format!(
+            "# sopsy: ada\n# public key: {HERE}\n{between}# public key: {YUBIKEY}\n\
+             AGE-PLUGIN-YUBIKEY-1VESKKEGQRTNPX\n"
+        ));
+        let report = home.doctor(&project, &[]);
+        assert!(report.contains(CANNOT_TELL), "{report}");
+        assert!(
+            report.contains("`sopsy recipient break-glass` adds one that does"),
+            "{report}"
+        );
+    }
 }
 
 /// A cloned project must not clear or rewrite the report on the others.

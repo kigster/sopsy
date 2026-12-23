@@ -13,6 +13,8 @@
 //! the names of variables.
 
 mod encrypted_file;
+#[cfg(test)]
+mod evidence_tests;
 mod machine;
 mod project;
 mod usage;

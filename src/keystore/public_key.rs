@@ -1,6 +1,9 @@
 //! Telling that two public keys are one key.
 
-use super::bech32;
+use sha2::{Digest, Sha256};
+
+use super::{bech32, identity};
+use crate::hardware::{enclave, tag, yubikey};
 
 /// Bytes of a P-256 point: its form (even or odd `y`) and `x`.
 const COMPRESSED_POINT: usize = 33;
@@ -29,6 +32,60 @@ pub(crate) fn canonical_public_key(public_key: &str) -> String {
     }
 }
 
+/// Whether an identity of the kind of `identity` can have `public_key`. A key
+/// or an identity of a kind sopsy does not know may.
+pub(super) fn may_belong_to(public_key: &str, identity: &str) -> bool {
+    let is_tag = tag::is_recipient(public_key);
+    let is_enclave = public_key.starts_with(enclave::RECIPIENT_PREFIX);
+    let is_yubikey = public_key.starts_with(yubikey::LEGACY_RECIPIENT_PREFIX);
+    if identity.starts_with(yubikey::IDENTITY_PREFIX) {
+        is_tag || is_yubikey
+    } else if identity::is_enclave_handle(identity) {
+        is_tag || is_enclave
+    } else if identity::holds_secret_key(identity) {
+        !(is_tag || is_enclave || is_yubikey)
+    } else {
+        true
+    }
+}
+
+/// Whether the YubiKey `handle` is for `public_key`, by the digest in the
+/// handle. False when it cannot be told.
+///
+/// The handle holds a serial number (4 bytes), a slot, and one of these:
+///
+/// - the first 4 bytes of the digest of the P-256 point;
+/// - 1 and the digest of the point;
+/// - 2, the digest of the hybrid key, and the first 4 bytes of the digest of its
+///   uncompressed point.
+///
+/// See `Stub` in
+/// <https://github.com/str4d/age-plugin-yubikey/blob/v0.6.0/src/key.rs>.
+pub(super) fn yubikey_handle_is_for(handle: &str, public_key: &str) -> bool {
+    const SERIAL_AND_SLOT: usize = 5;
+    const SHORT: usize = 4;
+    let Some(("AGE-PLUGIN-YUBIKEY-", bytes)) = bech32::decode_public(handle) else {
+        return false;
+    };
+    let Some((prefix, key)) = bech32::decode_public(public_key) else {
+        return false;
+    };
+    let is_hybrid = match prefix {
+        "age1tag" | "age1yubikey" if key.len() == COMPRESSED_POINT => false,
+        "age1tagpq" if key.len() == ML_KEM_KEY + UNCOMPRESSED_POINT => true,
+        _ => return false,
+    };
+    let point = if is_hybrid { &key[ML_KEM_KEY..] } else { &key };
+    match bytes.get(SERIAL_AND_SLOT..) {
+        Some(short) if short.len() == SHORT => Sha256::digest(point).starts_with(short),
+        Some([1, digest @ ..]) => !is_hybrid && Sha256::digest(&key)[..] == *digest,
+        Some([2, digests @ ..]) if digests.len() == 32 + SHORT => {
+            is_hybrid && Sha256::digest(&key)[..] == digests[..32]
+        }
+        _ => false,
+    }
+}
+
 fn p256_point(public_key: &str) -> Option<Vec<u8>> {
     let (prefix, bytes) = bech32::decode_public(public_key)?;
     match prefix {
@@ -48,8 +105,39 @@ fn p256_point(public_key: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
-    fn named(prefix: &str, bytes: &[u8]) -> String {
-        bech32::encode(prefix, bytes).to_lowercase()
+    use super::super::samples::{hybrid_key, named, point, yubikey_handles};
+
+    #[test]
+    fn a_yubikey_handle_proves_its_public_key() {
+        let names = |seed| {
+            [
+                named("age1yubikey", &point(seed)),
+                named("age1tag", &point(seed)),
+                named("age1tagpq", &hybrid_key(seed)),
+            ]
+        };
+        let [short, short_hybrid, full, full_hybrid] = yubikey_handles(7);
+        for (handle, proves) in [
+            (&short, [true, true, false]),
+            (&short_hybrid, [false, false, true]),
+            (&full, [true, true, false]),
+            (&full_hybrid, [false, false, true]),
+            (&"AGE-PLUGIN-YUBIKEY-1VESKKEGQRTNPX".into(), [false; 3]),
+            (&bech32::encode("AGE-PLUGIN-SE-", &point(7)), [false; 3]),
+        ] {
+            for (name, expected) in names(7).iter().zip(proves) {
+                assert_eq!(
+                    yubikey_handle_is_for(handle, name),
+                    expected,
+                    "{handle} {name}"
+                );
+            }
+            for name in names(8) {
+                assert!(!yubikey_handle_is_for(handle, &name), "{handle} {name}");
+            }
+        }
+        assert!(!yubikey_handle_is_for(&short, "age1tag1qbroken"));
+        assert!(!yubikey_handle_is_for(&short, &named("age1se", &point(7))));
     }
 
     #[test]

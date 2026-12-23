@@ -439,7 +439,12 @@ Two keys are not always two ways in: a Secure Enclave key and a keychain key of 
 | Your own key that is not on this machine: it may be on your other Mac, or lost | Cannot tell |
 | PGP key, or any key sopsy knows nothing about | Cannot tell |
 
-`.sopsy.yml` is what members say about their keys, not proof. sopsy believes it only when it can see every key on this machine: a keys file with a passphrase, or an entry without its public key, turns those answers into "cannot tell".
+`.sopsy.yml` is what members say about their keys, not proof. sopsy believes it only when it can see every key on this machine. Each of these turns those answers into "cannot tell":
+
+- a keys file with a passphrase, an entry without its public key, or a plaintext private key;
+- `SOPS_AGE_KEY` or `SOPS_AGE_KEY_CMD` in the environment.
+
+"Cannot tell" may be fine: a teammate who was added with `recipient add` has no `username`, for example. A break-glass key settles it.
 
 To add one, run `sopsy recipient break-glass`. Or add a YubiKey: `sopsy recipient keygen --store yubikey`, then `sopsy recipient add` with the public key it prints.
 

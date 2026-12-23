@@ -211,6 +211,7 @@ mod tests {
     use super::super::contents::entry_text;
     use super::super::identity::{Flaw, sample_handle, sample_secret_key};
     use super::*;
+    use crate::test_support::Numbers;
 
     fn entry(name: &str, seed: u8) -> String {
         entry_text(name, &format!("age1se1q{name}"), &sample_handle("SE", seed))
@@ -340,18 +341,11 @@ mod tests {
         }
     }
 
-    /// Small, repeatable pseudo-random numbers (Knuth's MMIX constants).
-    struct Numbers(u64);
+    trait MixedFile {
+        fn file(&mut self, lines: &[Vec<u8>]) -> Vec<u8>;
+    }
 
-    impl Numbers {
-        fn below(&mut self, limit: usize) -> usize {
-            self.0 = self
-                .0
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            (self.0 >> 33) as usize % limit
-        }
-
+    impl MixedFile for Numbers {
         fn file(&mut self, lines: &[Vec<u8>]) -> Vec<u8> {
             let mut file = Vec::new();
             for _ in 0..self.below(12) {
@@ -398,7 +392,7 @@ mod tests {
             .filter(|line| !identity::holds_secret_key(&String::from_utf8_lossy(line)))
             .cloned()
             .collect();
-        let mut numbers = Numbers(1);
+        let mut numbers = Numbers::new(1);
         let mut replaced = 0;
         for round in 0..4000 {
             let pool = if round % 2 == 0 { &lines } else { &harmless };

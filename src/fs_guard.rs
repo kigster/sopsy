@@ -443,6 +443,7 @@ mod tests {
 
     /// With and without a reader at its other end.
     #[test]
+    #[serial_test::serial]
     fn write_real_repo_file_refuses_a_pipe_at_once() {
         use crate::regular_file::tests::{in_time, make_fifo};
         let dir = tempfile::tempdir().unwrap();

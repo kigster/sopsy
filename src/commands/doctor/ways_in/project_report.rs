@@ -78,26 +78,40 @@ fn report_unknown(ui: &Ui, machine: &ThisMachine, project: &Project, name: &str)
         .partition(|(_, file)| file.has_key_groups);
     let (known, foreign): (Vec<_>, Vec<_>) = single
         .into_iter()
-        .partition(|(_, file)| machine.has_key_for(file));
-    let warn = |found: &[&(PathBuf, EncryptedFile)], reason: &str| {
+        .partition(|(_, file)| !machine.doubts.is_empty() || machine.has_key_for(file));
+    let warn = |found: &[&(PathBuf, EncryptedFile)], message: String| {
         if !found.is_empty() {
-            ui.warn(format!(
-                "{name}: cannot tell whether {} can be opened without this machine: {reason}",
-                files(found.len())
-            ));
+            ui.warn(format!("{name}: {message}"));
             list_files(ui, found.iter().map(|(path, _)| path));
         }
     };
+    // A break-glass key only settles it once sopsy can see all keys here.
+    let remedy = if machine.doubts.is_empty() {
+        "That may be fine. `sopsy recipient break-glass` adds one that does"
+    } else {
+        "First settle the warning above"
+    };
     warn(
         &known,
-        "sopsy does not know where the other keys are. A CI key, a key of yours that is not on \
-         this machine, or a member without a user name in .sopsy.yml does not count as a way in",
+        format!(
+            "sopsy cannot tell whether a key outside this machine opens {}. {remedy}",
+            files(known.len())
+        ),
     );
     warn(
         &foreign,
-        "sopsy does not know any of the keys, and none is on this machine",
+        format!(
+            "sopsy cannot tell who can open {}: it finds none of the keys on this machine",
+            files(foreign.len())
+        ),
     );
-    warn(&grouped, "keys from several key groups are needed");
+    warn(
+        &grouped,
+        format!(
+            "sopsy cannot tell who can open {}: keys from several key groups are needed",
+            files(grouped.len())
+        ),
+    );
     if !project.unreadable.is_empty() {
         ui.warn(format!(
             "{name}: cannot read who can open {}",
