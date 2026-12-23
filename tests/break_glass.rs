@@ -352,3 +352,41 @@ fn a_failed_rekey_says_that_the_stored_key_opens_nothing() {
         .stderr(contains("run `sopsy recipient break-glass` again"));
     assert_eq!(machine.repository_files(), before);
 }
+
+/// Registering the emergency key re-keys, which takes a private key.
+#[test]
+fn init_stops_before_writing_when_it_could_not_register_the_emergency_key() {
+    let started_over = [&INIT[..], &["--overwrite"]].concat();
+    type Case<'a> = (fn() -> Machine, &'a [&'a str]);
+    let cases: [Case; 3] = [
+        (uninitialized, &INIT),
+        // Set up earlier, without an emergency key.
+        (repository, &INIT),
+        (repository, &started_over),
+    ];
+    for (machine, arguments) in cases {
+        let machine = machine();
+        let keys_file = machine.path("keys.txt");
+        if keys_file.exists() {
+            std::fs::remove_file(&keys_file).unwrap();
+        }
+        let before = machine.repository_files();
+        // Only a run at a terminal makes an emergency key.
+        let mut sopsy = machine.at_a_terminal(arguments);
+        sopsy.env("SOPSY_ASSUME_YES", "1");
+        let mut terminal = Terminal::start(sopsy);
+        terminal.expect("which does not exist");
+        assert!(!terminal.finish().success());
+        assert_eq!(machine.repository_files(), before, "{arguments:?}");
+    }
+}
+
+#[test]
+fn init_without_an_emergency_key_needs_no_private_key() {
+    let machine = uninitialized();
+    std::fs::remove_file(machine.path("keys.txt")).unwrap();
+    let mut sopsy = machine.at_a_terminal(&[&INIT[..], &["--no-emergency-keys"]].concat());
+    sopsy.env("SOPSY_ASSUME_YES", "1");
+    let mut terminal = Terminal::start(sopsy);
+    assert!(terminal.finish().success(), "{}", terminal.output);
+}

@@ -10,7 +10,7 @@
 //! ([`rerun`]). `--overwrite` starts over, after listing what that loses
 //! ([`reset`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::age::KeyType;
@@ -109,6 +109,9 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     let mut recipient = acquire_recipient(ui, args, allowed.as_deref())?;
     key_tools::require_encrypting_tools(ui, &recipient.public_key)?;
     refuse_pending_member(&config, &recipient)?;
+    if emergency_key_type.is_some() {
+        require_key_to_register(&root, &config, args.overwrite)?;
+    }
     if let Existing::Config(previous) = &existing {
         recipient = with_unknown_settings_of(&recipient, previous);
     }
@@ -262,6 +265,17 @@ fn emergency_key_type(ui: &Ui, args: &InitArgs) -> Result<Option<KeyType>> {
         });
     }
     key_tools::portable_key_type(ui, args.key.post_quantum.key_type()).map(Some)
+}
+
+/// The emergency key is registered by re-keying, which takes a private key. A
+/// `SOPSY_KEYS_FILE` that supplies none stops `init` here, before it writes.
+fn require_key_to_register(root: &Path, config: &Config, overwrite: bool) -> Result<()> {
+    if overwrite || !root.join(".env.encrypted").exists() {
+        // `init` will encrypt to age keys alone, which only a keys file opens.
+        return keystore::ensure_named_keys();
+    }
+    let files = recipient::discover_encrypted_files(root, &config.encrypted_globs).files;
+    keystore::ensure_named_keys_open(files.iter().map(PathBuf::as_path))
 }
 
 /// Create `.env.example` unless there is one.
@@ -1113,6 +1127,8 @@ mod tests {
     fn a_canceled_upgrade_prompt_leaves_nothing_behind() {
         let tools = crate::test_support::FakeTools::new();
         tools.version("age", "1.2.1");
+        // Registering the emergency key takes a private key.
+        tools.owns("age1qmine");
         let args = init_args(&[
             "--recipient-name=me",
             "--username=me",
