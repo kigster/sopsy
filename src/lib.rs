@@ -17,6 +17,7 @@
 //! - [`sops`], [`hardware`], [`age`], [`git`], [`brew`] — helpers wrapping external tools.
 //! - `platform` — the operating system, architecture and macOS release.
 //! - `preflight` — the startup check that sops reads post-quantum keys.
+//! - `user_files` — sopsy's own files in the user's config directory.
 
 pub mod age;
 pub mod brew;
@@ -39,6 +40,8 @@ pub mod sops;
 pub(crate) mod test_support;
 pub(crate) mod tool_version;
 pub mod ui;
+#[allow(dead_code, unused_imports)] // its first caller comes next
+pub(crate) mod user_files;
 
 use std::io::IsTerminal;
 
