@@ -236,6 +236,7 @@ mod tests {
     #[serial_test::serial]
     #[test]
     fn a_change_is_asked_about_unless_yes_was_given() {
+        let _env = crate::test_support::EnvGuard::new().remove(crate::ui::ASSUME_YES_ENV);
         for answer in [true, false] {
             let ui = Ui::scripted(vec![Answer::Yes(answer)]);
             assert_eq!(is_agreed(&ui, Path::new("keys.txt")).unwrap(), answer);

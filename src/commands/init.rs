@@ -638,6 +638,7 @@ fn print_summary(ui: &Ui, recipient: &Recipient, has_break_glass: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::EnvGuard;
     use serial_test::serial;
 
     #[test]
@@ -675,15 +676,8 @@ mod tests {
     fn the_recorded_sops_version_parses_real_output() {
         let dir = assert_fs::TempDir::new().unwrap();
         let fake = write_fake_sops(dir.path(), "echo 'sops 3.13.1 (latest)'\n");
-        // SAFETY: serialized via `#[serial]`.
-        unsafe {
-            std::env::set_var(sops::SOPS_BIN_ENV, &fake);
-        }
+        let _env = EnvGuard::new().set(sops::SOPS_BIN_ENV, &fake);
         assert_eq!(sops::version_text().as_deref(), Some("3.13.1"));
-        // SAFETY: see above.
-        unsafe {
-            std::env::remove_var(sops::SOPS_BIN_ENV);
-        }
     }
 
     #[test]
@@ -693,31 +687,17 @@ mod tests {
 
         // Non-zero exit → None.
         let failing = write_fake_sops(dir.path(), "exit 1\n");
-        // SAFETY: serialized via `#[serial]`.
-        unsafe {
-            std::env::set_var(sops::SOPS_BIN_ENV, &failing);
-        }
+        let _env = EnvGuard::new().set(sops::SOPS_BIN_ENV, &failing);
         assert!(sops::version_text().is_none());
 
         // Success but no version token → None.
         let blank = write_fake_sops(dir.path(), "echo ''\n");
-        // SAFETY: serialized via `#[serial]`.
-        unsafe {
-            std::env::set_var(sops::SOPS_BIN_ENV, &blank);
-        }
+        let _env = EnvGuard::new().set(sops::SOPS_BIN_ENV, &blank);
         assert!(sops::version_text().is_none());
 
         // Missing binary → None.
-        // SAFETY: serialized via `#[serial]`.
-        unsafe {
-            std::env::set_var(sops::SOPS_BIN_ENV, "/nonexistent/sops-xyz");
-        }
+        let _env = EnvGuard::new().set(sops::SOPS_BIN_ENV, "/nonexistent/sops-xyz");
         assert!(sops::version_text().is_none());
-
-        // SAFETY: see above.
-        unsafe {
-            std::env::remove_var(sops::SOPS_BIN_ENV);
-        }
     }
 
     // ----- Interactive branches, driven by a scripted Ui -------------------
@@ -834,6 +814,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn allowed_stores_come_from_the_checklist() {
         let args = init_args(&[]);
         // Hardware stores start selected: Enter records enclave + yubikey.
@@ -895,15 +876,10 @@ mod tests {
     fn non_interactive_default_records_hardware_only_when_a_store_is_ready() {
         let dir = assert_fs::TempDir::new().unwrap();
         let plugin = write_fake_sops(dir.path(), "exit 0\n");
-        // SAFETY: serialized via `#[serial]`. A present plugin makes the
-        // Enclave store Ready, so the default policy can be recorded.
-        unsafe {
-            std::env::set_var(crate::hardware::enclave::PLUGIN_BIN_ENV, &plugin);
-        }
+        // A present plugin makes the Enclave store Ready, so the default policy
+        // can be recorded.
+        let _env = EnvGuard::new().set(crate::hardware::enclave::PLUGIN_BIN_ENV, &plugin);
         let required = resolve_allow_stores(&Ui::new(false, false, false), &init_args(&[]));
-        unsafe {
-            std::env::remove_var(crate::hardware::enclave::PLUGIN_BIN_ENV);
-        }
         assert_eq!(required.unwrap(), ["onchip", "exthardware"]);
     }
 
