@@ -237,7 +237,7 @@ impl GenerateOptions {
 
 /// Resolve the `age-plugin-yubikey` binary to invoke, honoring [`PLUGIN_BIN_ENV`].
 fn plugin_bin() -> OsString {
-    std::env::var_os(PLUGIN_BIN_ENV).unwrap_or_else(|| OsString::from(PLUGIN_BIN))
+    crate::hardware_guard::tool_binary(PLUGIN_BIN_ENV, PLUGIN_BIN)
 }
 
 /// Verify `age-plugin-yubikey` is available, returning a friendly error otherwise.
@@ -352,7 +352,7 @@ pub fn device_count() -> usize {
 pub const YKMAN_BIN_ENV: &str = "SOPSY_YKMAN_BIN";
 
 fn ykman_bin() -> OsString {
-    std::env::var_os(YKMAN_BIN_ENV).unwrap_or_else(|| OsString::from("ykman"))
+    crate::hardware_guard::tool_binary(YKMAN_BIN_ENV, "ykman")
 }
 
 /// Whether `ykman` (YubiKey Manager) is installed.

@@ -100,7 +100,7 @@ impl Package {
     pub fn path(&self) -> Option<PathBuf> {
         match Tool::named(self.name) {
             Some(tool) => tool.path(),
-            None => which::which(self.executable).ok(),
+            None => crate::hardware_guard::find_on_path(self.executable),
         }
     }
 
@@ -110,7 +110,7 @@ impl Package {
     pub(super) fn on_path(&self) -> Option<PathBuf> {
         match Tool::named(self.name) {
             Some(Tool::OnePasswordCli) => self.path(),
-            _ => which::which(self.executable).ok(),
+            _ => crate::hardware_guard::find_on_path(self.executable),
         }
     }
 

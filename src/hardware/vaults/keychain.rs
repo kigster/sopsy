@@ -80,7 +80,7 @@ impl SecretVault for Keychain {
 }
 
 fn bin() -> OsString {
-    std::env::var_os(BIN_ENV).unwrap_or_else(|| OsString::from(DEFAULT_BIN))
+    crate::hardware_guard::tool_binary(BIN_ENV, DEFAULT_BIN)
 }
 
 /// Whether the keyring can be used on this machine.

@@ -118,7 +118,7 @@ fn is_below(path: &Path, directories: &[PathBuf]) -> bool {
 }
 
 #[cfg(any(test, debug_assertions))]
-fn is_in_temp_dir(path: &Path) -> bool {
+pub(crate) fn is_in_temp_dir(path: &Path) -> bool {
     match (real_path(path), std::env::temp_dir().canonicalize()) {
         (Some(path), Ok(temp)) => path.starts_with(temp),
         _ => false,

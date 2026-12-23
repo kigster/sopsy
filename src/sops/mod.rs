@@ -73,6 +73,7 @@ pub(crate) fn command() -> Result<Command> {
     refuse_linked_config()?;
     let mut command = Command::new(sops_bin());
     crate::keystore::configure_sops_env(&mut command);
+    crate::hardware_guard::protect(&mut command);
     Ok(command)
 }
 

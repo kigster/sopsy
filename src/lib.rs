@@ -33,6 +33,7 @@ pub mod error;
 pub(crate) mod fs_guard;
 pub mod git;
 pub mod hardware;
+pub(crate) mod hardware_guard;
 pub mod help;
 pub(crate) mod installer_guard;
 pub(crate) mod key_command;
