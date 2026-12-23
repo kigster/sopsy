@@ -52,6 +52,7 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     })?;
     guard_repo_root(ui, &cwd, &root, args)?;
     refuse_linked_files(&root)?;
+    refuse_unreadable_config(ui, &root, args.overwrite)?;
     ui.success(format!("Git repository: {}", root.display()));
 
     // 2. Install missing supporting tools (`sopsy deps`), then preflight the
@@ -185,19 +186,44 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     // 9. Record sopsy's own state in `.sopsy.yml`. A re-run without --overwrite
     //    keeps the globs an existing file selects (a legacy file without the
     //    key gets the legacy layout's), so files it managed stay managed.
+    //    Settings this sopsy does not know are kept even with --overwrite, and
+    //    from a file edited by hand too: a newer sopsy may rely on them.
     let encrypted_globs = match Config::load_from_dir(&root) {
         Ok(existing) if !args.overwrite => existing.encrypted_globs,
         _ => Config::default().encrypted_globs,
     };
+    let previous = Config::load_unverified(root.join(CONFIG_FILE_NAME))
+        .map(|(previous, _)| previous)
+        .unwrap_or_default();
+    let previous_unknown = previous.unknown_setting_names();
     let config = Config {
-        recipients: vec![recipient.clone()],
+        recipients: vec![with_unknown_settings_of(&recipient, &previous)],
         sops_version: sops::version_text(),
         key_policy: (!required.is_empty()).then_some(KeyPolicy { allowed: required }),
         encrypted_globs,
+        unknown: previous.unknown,
         ..Config::default()
     };
     let config_path = config.save_to_dir(&root)?;
     ui.success(format!("Wrote {}.", config_path.display()));
+    let kept = config.unknown_setting_names();
+    if !kept.is_empty() {
+        ui.info(format!(
+            "Kept settings this version of sopsy does not know: {}.",
+            kept.join(", ")
+        ));
+    }
+    let dropped: Vec<String> = previous_unknown
+        .into_iter()
+        .filter(|name| !kept.contains(name))
+        .collect();
+    if !dropped.is_empty() {
+        ui.warn(format!(
+            "Dropped settings this version of sopsy does not know, with the members they belong \
+             to: {}.",
+            dropped.join(", ")
+        ));
+    }
 
     // 10. Create the break-glass emergency key while we're here — this is the
     //     moment the owner is most likely to actually do it. Run with
@@ -520,6 +546,26 @@ fn acquire_recipient(ui: &Ui, args: &InitArgs, allowed: Option<&[Store]>) -> Res
     Ok(make_recipient(name, identity.public_key, username).with_store(Some(identity.store)))
 }
 
+/// `recipient` with the unknown settings of the same person's entry in
+/// `previous`: the one with their key or, when the key is new, with both their
+/// name and their username. The name alone proves nothing, since `admin` is
+/// everyone's default.
+fn with_unknown_settings_of(recipient: &Recipient, previous: &Config) -> Recipient {
+    let entry = previous
+        .recipients
+        .iter()
+        .find(|entry| entry.public_key == recipient.public_key)
+        .or_else(|| {
+            previous
+                .recipient(&recipient.name)
+                .filter(|entry| entry.username.is_some() && entry.username == recipient.username)
+        });
+    Recipient {
+        unknown: entry.map(|entry| entry.unknown.clone()).unwrap_or_default(),
+        ..recipient.clone()
+    }
+}
+
 /// Build a [`Recipient`], attaching `username` only when it is `Some`.
 fn make_recipient(name: String, public_key: String, username: Option<String>) -> Recipient {
     match username {
@@ -579,6 +625,29 @@ fn render_sops_yaml(age_recipients: &str) -> String {
          \x20\x20- path_regex: '\\.encrypted$'\n\
          \x20\x20\x20\x20age: '{age_recipients}'\n"
     )
+}
+
+/// Refuse to replace a `.sopsy.yml` in `root` that cannot be read, before a key
+/// is made or anything is written: whatever it says would be lost, a newer
+/// sopsy's settings included. `overwrite` agrees to that.
+fn refuse_unreadable_config(ui: &Ui, root: &Path, overwrite: bool) -> Result<()> {
+    let path = root.join(CONFIG_FILE_NAME);
+    if !path.exists() {
+        return Ok(());
+    }
+    match Config::load_unverified(&path) {
+        Ok(_) => Ok(()),
+        Err(error) if overwrite => {
+            ui.warn(format!(
+                "Everything in {CONFIG_FILE_NAME} is replaced, because it cannot be read: {error}"
+            ));
+            Ok(())
+        }
+        Err(error) => Err(Error::Validation(format!(
+            "{error}\nNothing was changed. Correct the file, or upgrade sopsy if a newer version \
+             wrote it. `sopsy init --overwrite` replaces it, and everything in it is lost"
+        ))),
+    }
 }
 
 /// Every file `init` reads or writes in the repository, refused up front when

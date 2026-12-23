@@ -119,6 +119,8 @@ See `docs/guide-owner.md` and `docs/guide-member.md`. The secrets workflow sopsy
   - the `break_glass` marker, `encrypted_globs`, `join_request_ttl` and `sops_version`
   - `dotenv.environment.allowlist` / `disallowlist`: the inherited variables `sopsy dotenv` passes or holds back (`src/env_policy.rs`)
 
+  Settings it does not know are kept, because a newer sopsy may have written them. `config/unknown.rs` reads them beside the typed `Config` and `Config::save` puts them back at the end of their section; the known names come from the serde structs, so a new field needs nothing there, but a new nested struct needs a line in `SECTIONS`. Change a `Config` you loaded; one built afresh, as in `init`, must take over `unknown`.
+
   The recipient `init` creates is named `admin` by default and is the first entry.
 - **`.sopsy.sha`** is a committed sidecar holding the SHA-256 of `.sopsy.yml`'s raw bytes, a `\n`, then the admin (first recipient) public key.
   - `Config::save` refreshes it on every write.

@@ -421,7 +421,8 @@ pub struct InitArgs {
     pub skip_deps: bool,
 
     /// Replace an existing `.sops.yaml`, recreate `.env.encrypted`, and reset
-    /// `encrypted_globs` in `.sopsy.yml`.
+    /// `encrypted_globs` in `.sopsy.yml`. Settings there that this version of
+    /// sopsy does not know are kept.
     #[arg(long)]
     pub overwrite: bool,
 
