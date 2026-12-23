@@ -49,6 +49,20 @@ pub(super) fn may_belong_to(public_key: &str, identity: &str) -> bool {
     }
 }
 
+/// Whether `public_key` is a valid public key of the same kind as the private
+/// `secret_key`. Whether it is the right one takes age to tell.
+pub(crate) fn may_be_a_pair(public_key: &str, secret_key: &str) -> bool {
+    /// Bytes of an X25519 public key.
+    const X25519_KEY: usize = 32;
+    let kind = bech32::decode(secret_key).map(|(prefix, _)| prefix);
+    let expected = match kind {
+        Some("AGE-SECRET-KEY-") => ("age", X25519_KEY),
+        Some("AGE-SECRET-KEY-PQ-") => ("age1pq", ML_KEM_KEY + X25519_KEY),
+        _ => return false,
+    };
+    bech32::decode(public_key) == Some(expected)
+}
+
 /// Whether the YubiKey `handle` is for `public_key`, by the digest in the
 /// handle. False when it cannot be told.
 ///
@@ -106,6 +120,29 @@ mod tests {
     use super::*;
 
     use super::super::samples::{hybrid_key, named, point, yubikey_handles};
+
+    #[test]
+    fn a_pair_is_of_one_kind_and_valid() {
+        let classic = bech32::encode("AGE-SECRET-KEY-", &[1; 32]);
+        let hybrid = bech32::encode("AGE-SECRET-KEY-PQ-", &[1; 32]);
+        let public = named("age", &[2; 32]);
+        let public_hybrid = named("age1pq", &[2; 1216]);
+        assert!(may_be_a_pair(&public, &classic));
+        assert!(may_be_a_pair(&public_hybrid, &hybrid));
+        for (public_key, secret_key) in [
+            (public.as_str(), &hybrid),
+            (&public_hybrid, &classic),
+            ("age1notakey", &classic),
+            ("age1\u{1b}[2J", &classic),
+            (&public.to_uppercase(), &classic),
+            (&named("age", &[2; 31]), &classic),
+            (&named("age1se", &point(3)), &classic),
+            ("", &classic),
+            (&public, &"AGE-SECRET-KEY-1BROKEN".to_string()),
+        ] {
+            assert!(!may_be_a_pair(public_key, secret_key), "{public_key:?}");
+        }
+    }
 
     #[test]
     fn a_yubikey_handle_proves_its_public_key() {

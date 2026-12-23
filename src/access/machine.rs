@@ -16,6 +16,8 @@ pub(crate) struct ThisMachine {
     bound: BTreeSet<String>,
     /// Keys on a YubiKey that was used here.
     on_yubikey: BTreeSet<String>,
+    /// Keys in a password manager, whose account keeps them.
+    in_account: BTreeSet<String>,
     /// Keys that were here, and may be lost.
     unplaced: BTreeSet<String>,
     /// The name of its user, as `.sopsy.yml` records it.
@@ -39,6 +41,7 @@ impl ThisMachine {
         Self {
             bound: canonical(keys.bound),
             on_yubikey: canonical(keys.on_yubikey),
+            in_account: canonical(keys.in_account),
             unplaced: canonical(keys.unplaced),
             username,
             doubts: keys.doubts,
@@ -76,6 +79,7 @@ impl ThisMachine {
             let key = canonical_public_key(key);
             self.bound.contains(&key)
                 || self.on_yubikey.contains(&key)
+                || self.in_account.contains(&key)
                 || self.unplaced.contains(&key)
         })
     }
@@ -89,6 +93,10 @@ impl ThisMachine {
             .iter()
             .filter(|member| canonical_public_key(&member.public_key) == key)
             .collect();
+        // A copy here, such as an old plaintext one, does not change that.
+        if self.in_account.contains(&key) && !is_hardware_key(public_key) {
+            return WaysIn::Elsewhere;
+        }
         if self.bound.contains(&key) {
             // A break-glass key has a copy offline, if the mark is right. That
             // cannot be so for a key in the Secure Enclave.
@@ -121,7 +129,8 @@ impl ThisMachine {
         }
     }
 
-    /// Whether `member` is declared as a break-glass key, a YubiKey, or the key
+    /// Whether `member` is declared as a break-glass key, a key on a YubiKey or in a
+    /// password manager, or the key
     /// of another person. A portable key that is not break-glass may be a CI
     /// key, which CI does not give back, whoever made it.
     fn is_declared_elsewhere(&self, member: &Recipient) -> bool {
@@ -129,8 +138,14 @@ impl ThisMachine {
         if member.break_glass && !is_hardware {
             return true;
         }
-        if member.store == Some(RecordedStore::Usable(Store::YubiKey)) {
-            return true;
+        match member.store {
+            Some(RecordedStore::Usable(Store::YubiKey)) => return true,
+            Some(RecordedStore::Usable(Store::Vault(vault)))
+                if !vault.is_lost_with_this_machine() && !is_hardware =>
+            {
+                return true;
+            }
+            _ => {}
         }
         let is_someone_elses = match (&member.username, &self.username) {
             (Some(theirs), Some(mine)) => theirs != mine,
@@ -150,6 +165,7 @@ fn is_hardware_key(public_key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hardware::vaults::VaultKind;
     use WaysIn::{CannotTell, Elsewhere, OnlyThisMachine};
 
     const ENCLAVE: &str = "age1se1qhere";
@@ -165,8 +181,9 @@ mod tests {
         let owned = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect();
         ThisMachine::with(
             LocalKeys {
-                bound: owned(&[ENCLAVE, KEYCHAIN, TWO_NAMES[1]]),
+                bound: owned(&[ENCLAVE, KEYCHAIN, TWO_NAMES[1], "age1qcopied"]),
                 on_yubikey: owned(&[YUBIKEY_TAG]),
+                in_account: owned(&["age1qaccount", "age1qcopied", ENCLAVE]),
                 unplaced: owned(&["age1se1qstray", "age1qstray"]),
                 doubts: owned(doubts),
             },
@@ -198,7 +215,7 @@ mod tests {
     #[test]
     fn a_way_in_needs_evidence() {
         let enclave = Some(Store::Enclave);
-        let keychain = Some(Store::Keychain);
+        let keychain = Some(Store::Vault(VaultKind::Keychain));
         let yubikey = Some(Store::YubiKey);
         let (me, bob) = (Some("ada"), Some("bob"));
         let undeclared: Option<Declared> = None;
@@ -252,6 +269,28 @@ mod tests {
                 "YubiKey by its store",
                 "age1tag1qother",
                 Some((me, yubikey, false)),
+                Elsewhere,
+                CannotTell,
+            ),
+            // So does a list of sopsy's own, but not for an Enclave key.
+            (
+                "1Password key",
+                "age1qaccount",
+                undeclared,
+                Elsewhere,
+                Elsewhere,
+            ),
+            (
+                "1Password key with a plaintext copy here",
+                "age1qcopied",
+                undeclared,
+                Elsewhere,
+                Elsewhere,
+            ),
+            (
+                "1Password key by its store",
+                "age1qother",
+                Some((me, Some(Store::Vault(VaultKind::OnePassword)), false)),
                 Elsewhere,
                 CannotTell,
             ),

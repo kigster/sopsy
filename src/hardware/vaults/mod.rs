@@ -83,6 +83,15 @@ impl VaultKind {
         self.adapter().exposure()
     }
 
+    /// Whether its keys are gone when this machine is.
+    pub(crate) const fn is_lost_with_this_machine(self) -> bool {
+        match self {
+            VaultKind::Keychain => true,
+            // The user's account has them, on every device.
+            VaultKind::OnePassword => false,
+        }
+    }
+
     /// Whether only a command can print its keys, so that it works with a `sops`
     /// from [`crate::key_command::KEY_COMMAND_SINCE`] on alone.
     pub fn needs_a_key_command(self) -> bool {
@@ -142,6 +151,18 @@ impl VaultKind {
             ))),
         }
     }
+}
+
+/// The names of the lists of which vault holds which key. See [`index`].
+pub(crate) const LISTS: [&str; 2] = [index::KEYCHAIN_LIST, index::VAULTS_LIST];
+
+/// The vault and the public key of each key in the list at `path`, one of
+/// [`LISTS`]. Empty when there is no such file.
+pub(crate) fn keys_listed_in(path: &std::path::Path) -> Result<Vec<(VaultKind, String)>> {
+    let listed = index::entries_at(path)?.into_iter();
+    Ok(listed
+        .map(|entry| (entry.vault, entry.public_key))
+        .collect())
 }
 
 /// What the user asked for about where a new key goes. A vault ignores what

@@ -4,6 +4,7 @@ use std::path::Path;
 
 use super::sources::Sources;
 use super::{contents, files, identity, public_key};
+use crate::hardware::vaults;
 use crate::hardware::yubikey::IDENTITY_PREFIX as YUBIKEY_HANDLE;
 
 /// What is known about the keys sopsy or `sops` can use on this machine.
@@ -19,6 +20,8 @@ pub(crate) struct LocalKeys {
     pub(crate) bound: Vec<String>,
     /// Public keys proven to be on a YubiKey, which moves to another machine.
     pub(crate) on_yubikey: Vec<String>,
+    /// Public keys of those in a password manager, whose account keeps them.
+    pub(crate) in_account: Vec<String>,
     /// Public keys a keys file names without an identity that is known to have
     /// them. The key may be lost.
     pub(crate) unplaced: Vec<String>,
@@ -45,7 +48,9 @@ impl LocalKeys {
         };
         for keys_file in &sources.keys_files {
             found.add_file(keys_file, derive);
-            found.add_index(&super::keychain_index_beside(keys_file));
+        }
+        for list in &sources.vault_lists {
+            found.add_vault_list(list);
         }
         found
     }
@@ -136,10 +141,20 @@ impl LocalKeys {
         ));
     }
 
-    fn add_index(&mut self, index: &Path) {
-        if let Some(contents) = self.read(index) {
-            self.bound
-                .extend(super::keychain_keys_in(&String::from_utf8_lossy(&contents)));
+    fn add_vault_list(&mut self, list: &Path) {
+        match vaults::keys_listed_in(list) {
+            Ok(listed) => {
+                for (vault, public_key) in listed {
+                    if vault.is_lost_with_this_machine() {
+                        self.bound.push(public_key);
+                    } else {
+                        self.in_account.push(public_key);
+                    }
+                }
+            }
+            Err(err) => self.doubts.push(format!(
+                "sopsy cannot tell which keys are in a vault: {err}"
+            )),
         }
     }
 
@@ -270,10 +285,28 @@ mod tests {
         std::fs::write(&path, "age-encryption.org/v1\n").unwrap();
         assert!(keys_in(&path).doubts[0].contains("passphrase"));
         let mut found = LocalKeys::default();
-        found.add_index(dir.path());
-        assert!(found.doubts[0].contains("cannot read"), "{found:?}");
-        std::fs::write(&path, "# sopsy: ada\nage1kept\n").unwrap();
-        found.add_index(&path);
-        assert_eq!(found.bound, ["age1kept"]);
+        found.add_vault_list(dir.path());
+        assert!(found.doubts[0].contains("could not read"), "{found:?}");
+    }
+
+    /// The keychain is on this machine, and 1Password is not.
+    #[test]
+    fn a_vault_decides_whether_its_keys_are_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut found = LocalKeys::default();
+        for (name, contents) in [
+            ("sopsy-keychain.txt", "# sopsy: ada\nage1kept\n"),
+            (
+                "vaults.txt",
+                "# sopsy: ada\n1password age1cloud op://Private/key/secret\n\
+                 keychain age1also\nfuture-vault age1new\n",
+            ),
+        ] {
+            std::fs::write(dir.path().join(name), contents).unwrap();
+            found.add_vault_list(&dir.path().join(name));
+        }
+        assert_eq!(found.bound, ["age1kept", "age1also"]);
+        assert_eq!(found.in_account, ["age1cloud"]);
+        assert!(found.doubts.is_empty(), "{found:?}");
     }
 }

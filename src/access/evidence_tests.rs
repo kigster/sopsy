@@ -9,6 +9,7 @@ use super::{EncryptedFile, ThisMachine, WaysIn};
 use crate::config::Recipient;
 use crate::hardware::Store;
 use crate::hardware::retired::RecordedStore;
+use crate::hardware::vaults::VaultKind;
 use crate::keystore::samples::{
     hybrid_key, named, point, sample_handle, sample_secret_key, yubikey_handles,
 };
@@ -23,6 +24,8 @@ enum Truth {
     EnclaveLost,
     EnclaveOfMyOtherMac,
     KeychainHere,
+    /// In my own account, sometimes with an old plaintext copy here.
+    OnePasswordOfMine,
     PlaintextHere,
     /// Marked break-glass, but never stored offline.
     PlaintextHereMarkedOffline,
@@ -38,11 +41,12 @@ enum Truth {
 
 use Truth::*;
 
-const ALL: [Truth; 12] = [
+const ALL: [Truth; 13] = [
     EnclaveHere,
     EnclaveLost,
     EnclaveOfMyOtherMac,
     KeychainHere,
+    OnePasswordOfMine,
     PlaintextHere,
     PlaintextHereMarkedOffline,
     YubikeyOfMine,
@@ -58,6 +62,7 @@ impl Truth {
         matches!(
             self,
             EnclaveOfMyOtherMac
+                | OnePasswordOfMine
                 | YubikeyOfMine
                 | YubikeyOfAnother
                 | EnclaveOfAnother
@@ -101,11 +106,12 @@ impl Key {
         }
         let (username, store) = match self.truth {
             EnclaveHere | EnclaveLost | EnclaveOfMyOtherMac => ("ada", Some(Store::Enclave)),
-            KeychainHere => ("ada", Some(Store::Keychain)),
+            KeychainHere => ("ada", Some(Store::Vault(VaultKind::Keychain))),
+            OnePasswordOfMine => ("ada", Some(Store::Vault(VaultKind::OnePassword))),
             YubikeyOfMine => ("ada", Some(Store::YubiKey)),
             YubikeyOfAnother => ("bob", Some(Store::YubiKey)),
             EnclaveOfAnother => ("bob", Some(Store::Enclave)),
-            KeychainOfAnother => ("bob", Some(Store::Keychain)),
+            KeychainOfAnother => ("bob", Some(Store::Vault(VaultKind::Keychain))),
             PlaintextHere => ("ada", None),
             InCi => (*numbers.pick(&["ada", "bob"]), None),
             PlaintextHereMarkedOffline | Offline => ("", None),
@@ -126,7 +132,9 @@ impl Key {
     fn line(&self, numbers: &mut Numbers) -> Option<String> {
         match self.truth {
             EnclaveHere => Some(sample_handle("SE", self.seed)),
-            PlaintextHere | PlaintextHereMarkedOffline => Some(sample_secret_key(self.seed)),
+            PlaintextHere | PlaintextHereMarkedOffline | OnePasswordOfMine => {
+                Some(sample_secret_key(self.seed))
+            }
             YubikeyOfMine => Some(numbers.pick(&yubikey_handles(self.seed)).clone()),
             _ => None,
         }
@@ -186,6 +194,7 @@ fn furnish(home: &Path, keys: &[Key], numbers: &mut Numbers) -> BTreeMap<&'stati
     }
     let mut files = vec![Vec::new(); directories.len()];
     let mut indexes = vec![String::new(); directories.len()];
+    let mut vaults = String::new();
     for key in keys {
         let place = numbers.below(directories.len());
         match key.truth {
@@ -202,6 +211,14 @@ fn furnish(home: &Path, keys: &[Key], numbers: &mut Numbers) -> BTreeMap<&'stati
                 }
                 _ => files[place].push(key.entry(numbers)),
             },
+            OnePasswordOfMine => {
+                if !numbers.once_in(4) {
+                    vaults.push_str(&format!("1password {} op://a/b/c\n", key.names[0]));
+                }
+                if numbers.once_in(3) {
+                    files[place].push(key.entry(numbers));
+                }
+            }
             // The index may be lost while the key is still in the keychain.
             KeychainHere if !numbers.once_in(4) => {
                 indexes[place].push_str(&format!("# sopsy: me\n{}\n", key.names[0]));
@@ -221,6 +238,12 @@ fn furnish(home: &Path, keys: &[Key], numbers: &mut Numbers) -> BTreeMap<&'stati
         std::fs::create_dir_all(directory).unwrap();
         std::fs::write(directory.join("keys.txt"), contents).unwrap();
         std::fs::write(directory.join("sopsy-keychain.txt"), index).unwrap();
+    }
+    let own = home.join(".config/sopsy");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("vaults.txt"), &vaults).unwrap();
+    if variables.contains_key("SOPSY_KEYS_FILE") {
+        std::fs::write(home.join("sopsy/vaults.txt"), vaults).unwrap();
     }
     variables
 }
@@ -283,6 +306,7 @@ fn good_news_needs_a_key_that_is_really_elsewhere() {
     }
     // Good news is not rare, or the test would show nothing.
     for truth in [
+        OnePasswordOfMine,
         YubikeyOfMine,
         YubikeyOfAnother,
         EnclaveOfAnother,

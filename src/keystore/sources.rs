@@ -11,6 +11,9 @@
 //! | `sops/age/keys.txt` in `$XDG_CONFIG_HOME` (macOS too), `~/.config` or `~/Library/Application Support` | read |
 //! | `SOPS_AGE_SSH_PRIVATE_KEY_FILE`, `SOPS_AGE_SSH_PRIVATE_KEY_CMD`, `~/.ssh/id_ed25519`, `~/.ssh/id_rsa` | not read |
 //!
+//! sopsy also keeps keys in vaults, such as the keychain and 1Password. Its lists
+//! say which: see [`crate::hardware::vaults`].
+//!
 //! An SSH key opens only files for an `ssh-…` recipient, and sopsy never says
 //! that such a recipient is elsewhere, so it does not have to look at them.
 
@@ -18,16 +21,19 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::{KEYS_FILE_ENV, SOPS_AGE_KEY_ENV, SOPS_AGE_KEY_FILE_ENV};
+use crate::hardware::vaults::LISTS;
+use crate::key_command::KEY_COMMAND_ENV;
+use crate::user_files;
 
-const SOPS_AGE_KEY_CMD_ENV: &str = "SOPS_AGE_KEY_CMD";
 const KEYS_FILE_IN_CONFIG: &str = "sops/age/keys.txt";
 
 /// Where the keys of this machine may be.
 #[derive(Debug, Default)]
 pub(crate) struct Sources {
-    /// Every keys file, whether it exists or not. A keychain index may be
-    /// beside each.
+    /// Every keys file, whether it exists or not.
     pub(crate) keys_files: Vec<PathBuf>,
+    /// Every list of the keys in a vault, whether it exists or not.
+    pub(crate) vault_lists: Vec<PathBuf>,
     /// Places sopsy does not look into, as a sentence for each.
     pub(crate) doubts: Vec<String>,
 }
@@ -35,7 +41,7 @@ pub(crate) struct Sources {
 impl Sources {
     pub(super) fn of_user() -> Self {
         let sources = Self::in_environment(&|name| std::env::var_os(name));
-        for path in &sources.keys_files {
+        for path in sources.keys_files.iter().chain(&sources.vault_lists) {
             crate::real_home_guard::assert_test_path(path);
         }
         sources
@@ -61,9 +67,18 @@ impl Sources {
                 sources.keys_files.push(path);
             }
         }
+        // Each list may be beside a keys file or in sopsy's own directory.
+        for name in LISTS {
+            let beside = sources
+                .keys_files
+                .iter()
+                .map(|file| file.with_file_name(name));
+            let own = user_files::path_in(variable, name);
+            sources.vault_lists.extend(beside.chain(own));
+        }
         for (name, reason) in [
             (SOPS_AGE_KEY_ENV, "and sopsy does not look at it"),
-            (SOPS_AGE_KEY_CMD_ENV, "and sopsy does not run it"),
+            (KEY_COMMAND_ENV, "and sopsy does not run it"),
         ] {
             if set(name).is_some() {
                 sources.doubts.push(format!(
@@ -86,7 +101,7 @@ mod tests {
                 "HOME" => "/home/ada".into(),
                 "XDG_CONFIG_HOME" => "/xdg".into(),
                 "SOPSY_KEYS_FILE" | "SOPS_AGE_KEY_FILE" => format!("/{name}").into(),
-                _ => "set".into(),
+                _ => "/set".into(),
             })
         });
         assert_eq!(
@@ -100,11 +115,16 @@ mod tests {
             ]
             .map(PathBuf::from)
         );
+        for list in [
+            "/sopsy-keychain.txt",
+            "/vaults.txt",
+            "/xdg/sops/age/sopsy-keychain.txt",
+            "/set/vaults.txt",
+        ] {
+            assert!(sources.vault_lists.contains(&list.into()), "{list}");
+        }
         assert_eq!(sources.doubts.len(), 2, "{sources:?}");
-        assert!(
-            !format!("{sources:?}").contains("\"set"),
-            "a value is shown"
-        );
+        assert!(!format!("{sources:?}").contains("KEY="), "a value is shown");
     }
 
     #[test]

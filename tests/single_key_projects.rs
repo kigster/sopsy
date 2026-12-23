@@ -574,11 +574,17 @@ fn a_plaintext_key_age_does_not_know_leaves_a_doubt() {
         ("failing", Some("cat >&2; exit 1")),
         ("silent", Some("exit 0")),
         ("babbling", Some("cat")),
+        ("malformed", Some("echo age1notakey")),
+        ("rude", Some("printf 'age1\\033[2J\\n'")),
         ("hanging", Some("exec sleep 60")),
     ] {
         let _ = std::fs::remove_file(&path);
         if let Some(body) = body {
-            let script = format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", seen.display());
+            let script = format!(
+                "#!/bin/sh\necho \"$*\" >> '{}'\n\
+                 [ \"$1\" = --version ] && echo v1.4.0 && exit\n{body}\n",
+                seen.display()
+            );
             support::write_executable(&path, &script);
         }
         let run = home
@@ -599,11 +605,29 @@ fn a_plaintext_key_age_does_not_know_leaves_a_doubt() {
         for printed in [&output.stdout, &output.stderr] {
             let printed = String::from_utf8_lossy(printed);
             assert!(!printed.contains(&secret), "{tool} shows the key");
+            assert!(!printed.contains("notakey"), "{tool}: {printed}");
         }
     }
     let arguments = std::fs::read_to_string(&seen).unwrap();
     assert!(arguments.contains("-y"), "{arguments}");
     assert!(!arguments.contains("SECRET"), "the key is an argument");
+}
+
+/// Neither the keychain list nor `vaults.txt` is evidence of the same thing.
+#[test]
+fn a_key_in_one_password_is_another_way_in() {
+    let home = Home::new();
+    let project = home.project("vault", &["APP_TOKEN"], &[HERE, "age1qmine"]);
+    for (list, line, expected) in [
+        ("sopsy-keychain.txt", "age1qmine", "✗ this project: nobody"),
+        ("vaults.txt", "1password age1qmine op://a/b/c", SAFE),
+    ] {
+        let list = home.dir.path().join(list);
+        std::fs::write(&list, format!("# sopsy: ada\n{line}\n")).unwrap();
+        let report = home.doctor(&project, &[]);
+        assert!(report.contains(expected), "{report}");
+        std::fs::remove_file(list).unwrap();
+    }
 }
 
 /// The whole story: a red line, the fix it names, and then a ✔. An unrelated

@@ -58,7 +58,7 @@ pub(crate) use bound::{LocalKeys, local_keys};
 pub use contents::Entry;
 pub use health::{Health, health};
 pub use identity::Flaw;
-pub(crate) use public_key::canonical_public_key;
+pub(crate) use public_key::{canonical_public_key, may_be_a_pair};
 pub use restore::{Malformed, Mode as RestoreMode, Plan as RestorePlan};
 #[cfg(test)]
 pub(crate) use sources::Sources;

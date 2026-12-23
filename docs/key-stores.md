@@ -432,6 +432,7 @@ Two keys are not always two ways in: a Secure Enclave key and a keychain key of 
 | --- | --- |
 | Secure Enclave, keychain or plaintext key of this machine | No, also when an Enclave key is marked break-glass |
 | YubiKey, also when you use it on this machine | Yes |
+| Key in 1Password | Yes |
 | Break-glass key | Yes |
 | Key of a teammate: `.sopsy.yml` has another `username` and, unless it is a hardware key, a `store` | Yes |
 | Key in a cloud KMS or Vault | Yes |

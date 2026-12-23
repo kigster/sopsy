@@ -12,15 +12,20 @@ pub(crate) const CONFIG_DIR_ENV: &str = "SOPSY_CONFIG_DIR";
 /// when no absolute directory is known. A unit test must first point it into
 /// the temp directory, and panics otherwise.
 pub(crate) fn path(name: &str) -> Option<PathBuf> {
-    let variable = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    let directory = directory(
-        variable(CONFIG_DIR_ENV),
-        variable("XDG_CONFIG_HOME"),
-        crate::keystore::home_dir(),
-    )?;
-    let path = directory.join(name);
+    let path = path_in(&|name| std::env::var_os(name), name)?;
     crate::real_home_guard::assert_test_path(&path);
     Some(path)
+}
+
+/// [`path`] in the environment that `variable` returns the variables of.
+pub(crate) fn path_in(variable: &dyn Fn(&str) -> Option<OsString>, name: &str) -> Option<PathBuf> {
+    let set = |name: &str| variable(name).filter(|value| !value.is_empty());
+    let directory = directory(
+        set(CONFIG_DIR_ENV),
+        set("XDG_CONFIG_HOME"),
+        set("HOME").map(PathBuf::from),
+    )?;
+    Some(directory.join(name))
 }
 
 /// `own`, else `sopsy` in `xdg_config_home` or in `home`'s `.config`.

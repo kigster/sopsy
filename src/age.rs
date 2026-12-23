@@ -90,12 +90,12 @@ pub enum KeyType {
     Classic,
 }
 
-/// It takes milliseconds.
-const CONVERSION_LIMIT: Duration = Duration::from_secs(10);
+/// It takes milliseconds, and `doctor` may have waited for `--version` already.
+const CONVERSION_LIMIT: Duration = Duration::from_secs(3);
 
 /// The public key of each of `secret_keys`, from `age-keygen -y`. `None` when
 /// age is missing, too old for one of them (post-quantum keys need 1.3.0), slow,
-/// or fails in any other way.
+/// or fails in any other way, or when an answer cannot be the public key.
 ///
 /// The keys go to its standard input only. Why it failed is not passed on: its
 /// message can quote a part of a key.
@@ -103,17 +103,18 @@ pub(crate) fn public_keys_of(secret_keys: &[String]) -> Option<Vec<String>> {
     let input = secret_keys.join("\n") + "\n";
     let mut command = Command::new(keygen_bin());
     command.arg("-y");
-    let output = crate::time_limit::answer(&mut command, Some(&input), CONVERSION_LIMIT, None).ok()?;
+    let output =
+        crate::time_limit::answer(&mut command, Some(&input), CONVERSION_LIMIT, None).ok()?;
     if !output.status.success() {
         return None;
     }
     let printed = String::from_utf8(output.stdout).ok()?;
     let public_keys: Vec<String> = printed.lines().map(|line| line.trim().into()).collect();
     let is_one_for_each = public_keys.len() == secret_keys.len()
-        && public_keys.iter().zip(secret_keys).all(|(public, secret)| {
-            public.starts_with("age1")
-                && is_post_quantum_recipient(public) == secret.starts_with("AGE-SECRET-KEY-PQ-")
-        });
+        && public_keys
+            .iter()
+            .zip(secret_keys)
+            .all(|(public, secret)| crate::keystore::may_be_a_pair(public, secret));
     is_one_for_each.then_some(public_keys)
 }
 
