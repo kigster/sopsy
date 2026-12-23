@@ -4,14 +4,14 @@
 //! time limit, so a tool that does not answer cannot hang sopsy: its version
 //! counts as unreadable.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::io::ErrorKind;
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::error::{Error, Result};
+use crate::file_state::FileState;
 use crate::time_limit;
 
 /// How long a tool may take to tell its version. That takes milliseconds, but
@@ -40,8 +40,9 @@ pub(crate) fn printed(tool: &str, binary: &OsStr) -> Result<String> {
 
 fn printed_within(tool: &str, binary: &OsStr, limit: Duration) -> Result<String> {
     /// Tools that did not answer. One command asks for a version several times,
-    /// and should wait only once.
-    static SILENT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    /// and should wait only once. An upgrade puts another file there, which is
+    /// asked.
+    static SILENT: Mutex<Vec<FileState>> = Mutex::new(Vec::new());
     let silent = || SILENT.lock().unwrap_or_else(|err| err.into_inner());
     let no_answer = || {
         Error::Validation(format!(
@@ -49,8 +50,10 @@ fn printed_within(tool: &str, binary: &OsStr, limit: Duration) -> Result<String>
             limit.as_secs()
         ))
     };
-    let file = resolved(binary);
-    if silent().contains(&file) {
+    let file = which::which(binary)
+        .ok()
+        .and_then(|path| FileState::of(&path).ok());
+    if file.as_ref().is_some_and(|file| silent().contains(file)) {
         return Err(no_answer());
     }
     let mut command = Command::new(binary);
@@ -61,7 +64,7 @@ fn printed_within(tool: &str, binary: &OsStr, limit: Duration) -> Result<String>
         .env("LANG", "C");
     let output = match time_limit::output(&mut command, limit) {
         Err(err) if err.kind() == ErrorKind::TimedOut => {
-            silent().push(file);
+            silent().extend(file);
             return Err(no_answer());
         }
         output => output?,
@@ -74,13 +77,6 @@ fn printed_within(tool: &str, binary: &OsStr, limit: Duration) -> Result<String>
         });
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// The executable itself, whatever name or link leads to it. An upgrade puts
-/// another one there.
-fn resolved(binary: &OsStr) -> PathBuf {
-    let path = which::which(binary).unwrap_or_else(|_| OsString::from(binary).into());
-    path.canonicalize().unwrap_or(path)
 }
 
 /// `sops 3.13.2 (latest)` → `(3, 13, 2)`: the first word that starts with a

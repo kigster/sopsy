@@ -96,3 +96,40 @@ fn a_sops_that_never_answers_has_an_unreadable_version() {
     );
     assert!(machine.upgrades().is_empty(), "{:?}", machine.upgrades());
 }
+
+/// Cargo puts the new executable at the path of the old one, which never
+/// answered.
+#[test]
+fn an_upgrade_of_a_silent_tool_tells_the_new_version() {
+    let machine = Machine::new();
+    let plugin = machine.cargo_plugin();
+    let upgraded = machine.path("upgraded");
+    std::fs::rename(&plugin, &upgraded).unwrap();
+    support::write_executable(&plugin, format!("#!/bin/sh\nexec sleep {FOR_EVER}\n"));
+    let cargo = machine.path("cargo-fake");
+    let installs = machine.path("cargo-installs");
+    std::fs::rename(&cargo, &installs).unwrap();
+    support::write_executable(
+        &cargo,
+        format!(
+            "#!/bin/sh\n[ \"$2\" = --list ] || mv '{}' '{}'\nexec '{}' \"$@\"\n",
+            upgraded.display(),
+            plugin.display(),
+            installs.display()
+        ),
+    );
+    machine
+        .command(&["deps", "--upgrade", "--yes"])
+        .timeout(PATIENCE)
+        .assert()
+        .success()
+        .stdout(contains(
+            "upgraded age-plugin-yubikey: unknown version → 0.6.0",
+        ));
+    let manifest = std::fs::read_to_string(machine.path("config/sopsy/deps-manifest.csv")).unwrap();
+    let row = manifest
+        .lines()
+        .find(|line| line.contains("age-plugin-yubikey"))
+        .unwrap();
+    assert!(row.contains(",0.6.0,"), "{row}");
+}

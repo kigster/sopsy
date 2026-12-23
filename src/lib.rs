@@ -30,6 +30,7 @@ pub mod config;
 pub mod dotenv_syntax;
 pub mod env_policy;
 pub mod error;
+pub(crate) mod file_state;
 pub(crate) mod fs_guard;
 pub mod git;
 pub mod hardware;
