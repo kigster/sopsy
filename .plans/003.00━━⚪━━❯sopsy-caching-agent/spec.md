@@ -20,7 +20,7 @@ implementation_requirements:
   - "unlockd is only a cache: it stores, returns and forgets data keys. It never receives a private key, an identity, a PIN or a decrypted value, and it starts no other program"
   - "sopsy 3.0 is not released until the macOS builds of unlockd are signed with a Developer ID certificate and notarized by Apple. A local or development build may be unsigned"
   - "3.0 puts new meaning in new settings of `.sopsy.yml`, never in new values of `store:` or `state:`. sopsy 2.4.0 cannot parse a file with an unknown value there, so `join`, `recipient list` and the CI gate `check` would fail for every teammate who has not upgraded"
-  - "An entry in `agent.members` whose public key is no longer a member's is ignored, named by `sopsy doctor`, and removed the next time 3.0 rewrites the file. sopsy 2.4.0 keeps the whole `agent:` section without understanding it, so removing a member there leaves the entry behind"
+  - "An entry in `agent.members` whose name matches no current member is ignored, named by `sopsy doctor`, and removed the next time 3.0 rewrites the file. sopsy 2.4.0 keeps the whole `agent:` section without understanding it, so removing a member there leaves the entry behind"
   - "unlockd keeps every cached data key encrypted in its memory, with software encryption that has nothing to do with the Secure Enclave, the YubiKey or age. A copy of its memory alone must not be enough to recover a data key: decrypting an entry also needs the wrapped data key, which the caller sends with each request and unlockd never stores"
   - "A data key exists unencrypted in unlockd only while it answers a request, and is wiped right after, together with the wrapped data key, the derived key and the request buffers. Core dumps are disabled and other processes may not attach to it, as far as the system allows"
   - "The per-run socket between sops and sopsy has the same protection as unlockd's: mode 0600 in a 0700 directory, a peer check, and removal on exit. It answers only for the wrapped data keys of the file being opened, because during `sopsy edit` the editor and any shell inside it inherit its address"
@@ -213,7 +213,7 @@ A project's committed `.sopsy.yml`, optional:
 agent:
   allow_caching: true       # false: never cache this project, whoever asks
   cache_ttl: 2h             # replaces the storage type's period in this project
-  members:                  # matched by the member's public key, listed by name
+  members:                  # listed by name; the key that unlocked the file says which member applies
     "Grace Hopper": { cache_ttl: 45m }
 ```
 
