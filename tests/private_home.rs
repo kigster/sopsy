@@ -61,3 +61,21 @@ fn every_test_starts_sopsy_through_the_helper() {
     }
     assert!(is_private(&private_home::path()));
 }
+
+#[cfg(unix)]
+#[test]
+fn the_homes_of_finished_processes_are_removed() {
+    let homes = assert_fs::TempDir::new().unwrap();
+    let mut finished = std::process::Command::new("true").spawn().unwrap();
+    finished.wait().unwrap();
+    let home_of = |process: u32| homes.path().join(format!("home-{process}"));
+    let (old, own) = (home_of(finished.id()), home_of(std::process::id()));
+    let other = homes.path().join("home-made");
+    for directory in [&old, &own, &other] {
+        std::fs::create_dir(directory).unwrap();
+        std::fs::write(directory.join("keys.txt"), "").unwrap();
+    }
+    private_home::remove_finished(homes.path());
+    assert!(!old.exists());
+    assert!(own.exists() && other.exists());
+}
