@@ -329,7 +329,9 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn refuse_without_consent_only_without_any_way_to_consent() {
+        let _env = crate::test_support::EnvGuard::new().remove(crate::ui::ASSUME_YES_ENV);
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing");
         assert!(refuse_without_consent(&plain_ui(), &missing, false).is_ok());
@@ -341,6 +343,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn ignore_backup_outside_a_repository_does_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let backup = dir.path().join(".env.2026-11-03.235007.bak");
@@ -412,6 +415,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn overwrite_backs_up_a_target_that_is_not_ciphertext() {
         let dir = tempfile::tempdir().unwrap();
         let target = existing(&dir);
@@ -425,6 +429,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn yes_flag_acts_like_overwrite() {
         let dir = tempfile::tempdir().unwrap();
         let target = existing(&dir);
@@ -439,7 +444,9 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn non_interactive_without_a_flag_is_an_error() {
+        let _env = crate::test_support::EnvGuard::new().remove(crate::ui::ASSUME_YES_ENV);
         let dir = tempfile::tempdir().unwrap();
         let target = existing(&dir);
         let err = decide(&plain_ui(), Direction::Decrypt, &target, false).unwrap_err();
@@ -447,7 +454,9 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn interactive_answers() {
+        let _env = crate::test_support::EnvGuard::new().remove(crate::ui::ASSUME_YES_ENV);
         let dir = tempfile::tempdir().unwrap();
         let target = existing(&dir);
         let cases = [
