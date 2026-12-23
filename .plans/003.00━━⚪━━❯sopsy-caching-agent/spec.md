@@ -4,13 +4,13 @@ starts: research
 depth: deep
 implementation_suggestions:
   - "Build the service as a second, small executable in this crate. Its name is `unlockd`. `sopsy agent …` stays the command people type; it talks to the service over a per-user Unix socket such as `$XDG_RUNTIME_DIR/unlockd/agent.sock` or `~/Library/Caches/unlockd/agent.sock`"
-  - "Cache the unwrapped sops data key, not the decrypted file: key the cache by SHA-256 of the file's encrypted age stanza (`sops.age[].enc`). Every worktree of a repo holds the same `.env.encrypted`, so one touch covers all of them"
+  - "Cache the unwrapped sops data key, not the decrypted file: find it by a hash of the file's wrapped data key (`sops.age[].enc`), as described under 'Encrypted in memory too'. Every worktree of a repo holds the same `.env.encrypted`, so one touch covers all of them"
   - "sopsy itself serves the sops keyservice gRPC protocol to the one sops process it starts, on a private socket, so sops asks sopsy to unwrap the data key and no sops decryption is reimplemented. sops reads the key service settings only from the current subcommand's flags, so pass `SOPS_ENABLE_LOCAL_KEYSERVICE=false` and `SOPS_KEYSERVICE=unix://…` in its environment, which work for every subcommand"
   - "On a cache miss, sopsy runs `age -d` on the wrapped data key in the user's own terminal, and age starts the plugin as it does today, so PIN questions and touch reminders appear where the user is. The plugins stay separate, unmodified executables. unlockd never starts a plugin and never sees an identity"
-  - "Encrypt each cached data key with XChaCha20-Poly1305 under its own key: HKDF-SHA-256 over a random 32-byte session key and the file's wrapped data key. Find entries by a separate hash of the wrapped data key, with a different HKDF label, so the lookup value never helps to decrypt. Use a maintained crate, not our own cryptography"
+  - "Encrypt each cached data key with XChaCha20-Poly1305 under its own key: HKDF-SHA-256 over a random 32-byte session key and the file's wrapped data key. Find entries by a second HKDF output over the same two inputs with a different label, so the lookup value never helps to decrypt and says nothing without the session key. Use a maintained crate, not our own cryptography"
   - "Hold the session key only in unlockd's memory, locked against swapping where the system allows it and wiped on drop; persist nothing"
   - "Derive the key that protects any persisted state from the user's agent password with Argon2id; generate the session key itself from the OS CSPRNG"
-  - "Use YAML for every config layer, with the same schema at every layer"
+  - "Use YAML for every config file"
   - "Nice to have: a basic status page showing the session, its expiry and the cached entries, with actions to clear one entry, clear all, restart the agent, or shut it down. Access follows 'Opening the status page' below"
   - "Optional extra factor to evaluate: `sopsy agent register [USERNAME] --public-key ~/.ssh/id_ed25519.pub` stores an SSH public key in the Keychain / Secret Service, and `sopsy agent web` must also prove possession of the private key before a grant is issued: either decrypt a token the agent encrypted to it (age accepts `ssh-ed25519` recipients) or sign a nonce with `ssh-keygen -Y sign -n sopsy-agent` (which also works with keys in ssh-agent, 1Password or Secretive)"
   - "The bootstrap page is a minimal bundled HTML+JS page with no third-party assets; it reads the ticket from the fragment, strips it with `history.replaceState`, POSTs it to `/session`, and keeps the returned credential in JavaScript memory only"
@@ -19,8 +19,9 @@ implementation_requirements:
   - "The agent is opt-in. With no agent running, or with `SOPSY_AGENT=off`, every command behaves exactly as it does today"
   - "unlockd is only a cache: it stores, returns and forgets data keys. It never receives a private key, an identity, a PIN or a decrypted value, and it starts no other program"
   - "unlockd keeps every cached data key encrypted in its memory, with software encryption that has nothing to do with the Secure Enclave, the YubiKey or age. A copy of its memory alone must not be enough to recover a data key: decrypting an entry also needs the wrapped data key, which the caller sends with each request and unlockd never stores"
-  - "A data key exists unencrypted in unlockd only while it answers a request, and is wiped right after. Core dumps are disabled and other processes may not attach to it, as far as the system allows"
-  - "sopsy leaves the agent out, and runs sops as today, when the user has set SOPS_AGE_KEY, SOPS_AGE_KEY_FILE, SOPS_AGE_KEY_CMD or SOPSY_KEYS_FILE, or when the file has a recipient that is not an age key. A break-glass recovery must never depend on the agent"
+  - "A data key exists unencrypted in unlockd only while it answers a request, and is wiped right after, together with the wrapped data key, the derived key and the request buffers. Core dumps are disabled and other processes may not attach to it, as far as the system allows"
+  - "The per-run socket between sops and sopsy has the same protection as unlockd's: mode 0600 in a 0700 directory, a peer check, and removal on exit. It answers only for the wrapped data keys of the file being opened, because during `sopsy edit` the editor and any shell inside it inherit its address"
+  - "sopsy leaves the agent out, and runs sops as today, when the user has set SOPS_AGE_KEY, SOPS_AGE_KEY_FILE, SOPS_AGE_KEY_CMD, SOPSY_KEYS_FILE, SOPS_KEYSERVICE, SOPS_ENABLE_LOCAL_KEYSERVICE or a SOPS_AGE_SSH_* variable, when the file has a recipient that is not a native age or age plugin key, when no local key matches, or when sops is older than 3.11.0 or age older than 1.3.0. A break-glass recovery must never depend on the agent"
   - "A command never hangs on the agent: sopsy contacts it with a short timeout and carries on without it when it does not answer. sops itself sets no deadline for a key service"
   - "No plaintext secret, sops data key, private key or session key is ever written to disk unencrypted, logged, placed in argv, or put in an environment variable of any process other than the one the user asked to run"
   - "The agent socket is reachable only by the user who started the agent: socket mode 0600 in a 0700 directory, and every connection is checked with the peer credentials (getpeereid / SO_PEERCRED); other UIDs are refused"
@@ -36,7 +37,8 @@ implementation_requirements:
   - "The service is started only by the OS service manager, never as a stray background process: a launchd user agent through `launchctl` on macOS, a systemd user service through `systemctl --user` on Linux. Other platforms report that the agent is unsupported"
   - "Nothing that identifies the running service contains `sopsy` or resembles it: the executable and process name, its arguments, the launchd label and plist file name, the systemd unit name and description, the socket, config and log paths, log identifiers, and any Keychain or Secret Service item the service creates. Every name comes from one constant. The name must not imitate an Apple, system or other vendor's service"
   - "sopsy's key service answers `Decrypt` only for the user's own recipients, in any of the forms one hardware key can have. For any other recipient it returns an error at once, without a prompt, so sops moves on. It answers `Encrypt` for every age recipient, because `updatekeys` and `rotate` wrap the data key for all members through the same service"
-  - "Only one unwrap runs at a time for one data key: commands that miss the cache together wait for the first one's touch instead of each asking. A result that arrives after a lock is thrown away"
+  - "Only one unwrap runs at a time for one data key: commands that miss the cache together wait for the first one's touch instead of each asking. The claim is a lock file per data key beside unlockd's socket, which the system frees when its process ends, so that after a Ctrl-C, a crash or an error the next one takes over. Waiting has its own time limit and says what it waits for"
+  - "Every unwrap remembers which lock it began under, and unlockd refuses a result that arrives after a later `sopsy agent lock`"
   - "If the status page is built, browser access is granted only through `sopsy agent web`, which asks the agent over the peer-checked Unix socket. The caller's identity comes from the OS peer credentials; a username in the request is never treated as authentication"
   - "If the status page is built, each grant records the authenticated OS user, the permitted operations, an absolute deadline of creation + 15 minutes, the hash of a one-time ticket, and the listener it belongs to. Every web request is checked against the grant's permissions on the server, not by hiding controls in the page"
   - "If the status page is built, the agent opens the grant's listener on `127.0.0.1` with an OS-assigned ephemeral port (never a wildcard address, no SO_REUSEPORT) before returning the URL, which has the form `http://127.0.0.1:<port>/bootstrap#ticket=<32 random bytes, base64url>`"
@@ -69,11 +71,11 @@ A per-user `sopsy agent` that lets a developer authenticate once at the start of
 
 The user's model:
 
-1. **Register** (`sopsy agent register`): choose an agent password, enter it twice, and choose where it lives. The choices are a prompt every time, the macOS Keychain, the Linux Secret Service, a YubiKey, or 1Password (fetched with `op read`).
-2. **Log in** each morning (`sopsy agent login`): the agent verifies the password and opens a session. The session holds a fresh random session key, valid for at most one day.
-3. **Use**: sopsy commands talk to the agent. The first decrypt of a given file still needs the hardware. After that, the agent serves that file's unwrapped data key from its cache, encrypted under the session key, until the entry's TTL expires.
-4. **Inspect** (nice to have): a basic status page shows the session, its expiry and the cached entries. It can clear one or all entries, restart the agent, or shut it down.
-5. **Lock / expire**: an explicit `sopsy agent lock`, the session's 24-hour limit, or (to be decided) screen lock or sleep wipes everything.
+1. **Say yes once**, in `sopsy init` or `sopsy join`, or with `sopsy agent install`.
+2. **Use sopsy as before.** The first decrypt of a file needs the hardware. After that, the file's unwrapped data key comes from the cache until its period ends.
+3. **Lock** with `sopsy agent lock`, or let the time run out. Whether a screen lock or sleep also locks is to be decided.
+4. **Optionally, add an agent password** (stage 3). `sopsy agent register` sets it and chooses where it lives: a prompt every time, the macOS Keychain, the Linux Secret Service, a YubiKey, or 1Password (fetched with `op read`). `sopsy agent login` then opens a session of at most one day, and nothing is cached without one.
+5. **Inspect** (nice to have, stage 4). A basic status page shows the cached entries and when they expire. It can clear one or all of them, restart the agent, or shut it down.
 
 The thing to cache is the result of the hardware authorization, not the decrypted file. Hardware private keys never leave the chip, so the agent cannot cache the key itself. It can cache what the chip produced: the file's sops data key. With the data key in hand, sops decrypts the file body without touching the hardware.
 
@@ -105,15 +107,15 @@ sequenceDiagram
 **sopsy does the unlocking, and unlockd only remembers.** sops hands a key service nothing but the recipient and the wrapped data key, so a service on its own could not tell which project a request belongs to. It would also have no terminal, which the YubiKey plugin needs for its PIN, and no access to keys supplied through the user's environment. sopsy has all three. unlockd stays small: store, return, forget, lock and status.
 
 - The plugin still starts, decrypts once and exits, and no plugin has to change. `age-plugin-se` has no cache and starts fresh each time. macOS's Touch ID reuse window (`touchIDAuthenticationAllowableReuseDuration`, five minutes at most) covers a recent unlock of the Mac, not a touch given to another process, so it does not replace the agent.
-- Each encrypted file has its own data key, so each needs its own first touch. Worktrees that hold the same encrypted file share one entry, found by the SHA-256 of the wrapped data key.
-- Editing a file or changing a value keeps its entry. `updatekeys` (a member joins or leaves) and `rotate-data-key` wrap the key again for everyone, so the next decrypt would ask again. sopsy serves that `Encrypt` too, so it can store the new entry at once and save the touch.
+- Each encrypted file has its own data key, so each needs its own first touch. Worktrees that hold the same encrypted file share one entry.
+- Editing a file or changing a value keeps its entry. `updatekeys` (a member joins or leaves) and `rotate-data-key` wrap the key again for everyone, so the next decrypt would ask again. sopsy serves that `Encrypt` too, so it can store the new entry at once and save the touch. The new entry keeps the unlock time and storage type of the old one, so re-keying never extends a period. After `init` or `encrypt`, where nobody touched anything, sopsy stores nothing.
 - unlockd holds data keys of recently opened files, encrypted, and never a private key. That holds for keychain and 1Password keys too: sopsy uses the private key for the one unwrap, passes it only through stdin, and does not store it.
 
 | State | What the next decrypt does |
 | --- | --- |
 | No agent, or it does not answer in time | as today: asks for the hardware |
 | Not in the cache, or its time is up | asks for the hardware once, then stores the data key |
-| In the cache | no question |
+| In the cache | no question, even with the YubiKey unplugged: the check that asks for it moves to after a cache miss |
 | After `sopsy agent lock`, no agent password | asks for the hardware once, then stores the data key |
 | After `sopsy agent lock` or 24 hours, with an agent password (stage 3) | asks for the login, then the hardware |
 | The same, without a terminal | never waits for a login: asks for the hardware, and stores nothing |
@@ -128,7 +130,8 @@ unlockd never keeps a data key in the clear. Each entry is encrypted with a key 
 | the wrapped data key from the encrypted file | only in the file; sopsy sends it with each request, and unlockd uses it and forgets it |
 
 - None of this involves the Secure Enclave or a YubiKey, so using a cached entry never asks for a gesture.
-- Encrypting under the session key alone would add little, because the key would sit in the same memory as the entries. With the second half, a memory dump, a swapped page or a crash report is useless without the encrypted files it belongs to.
+- Encrypting under the session key alone would add little, because the key would sit in the same memory as the entries. With the second half, a memory dump, a swapped page or a crash report does not reveal a data key by itself. The other half is not secret, though: the encrypted file is in every clone and in Git history, so this protects against stray copies of memory, not against someone who has both.
+- The file, project and times of each entry stay readable in memory, because `status` and `disable` need them.
 - `sopsy agent lock` wipes the session key first. Every entry is unreadable from that moment, even one that was not yet erased.
 - It does not stop a program that runs as the user: that program can read the encrypted file and ask unlockd like sopsy does. It also does not stop someone who has both a memory dump and the repository. The threat model says so.
 
@@ -225,7 +228,7 @@ period = the shortest of:
          max_ttl, 24 hours
 
 never cache, if the project or the user says allow_caching: false for it,
-or if any of the user's own periods that apply is 0
+or if the project's cache_ttl, or any of the user's own periods that apply, is 0
 ```
 
 - So a project can be longer than a member's storage setting, but never past a limit the member set. The device period, keyed by YubiKey serial or machine identifier, is such a limit: a laptop that leaves the house stays strict everywhere.
@@ -247,12 +250,14 @@ Caching is off until a person says yes to the service on their machine. From the
 ```text
 $ sopsy init
   …
-  ? Let members keep this project unlocked for a while after a touch?   (Yes / No)
+  ? Let members keep this project unlocked for a while after a touch?   (yes / No)
   ? For how long?   (each member's own setting / 30m / 2h / 8h / other)
 
-  ? Run unlockd on this Mac, so that you are asked for a touch less often?   (Yes / No)
-    It starts when you log in. Until the time is up, any program running as
-    you can decrypt without a touch. Stop it any time: sopsy agent uninstall
+  ? Run unlockd on this Mac, so that you are asked for a touch less often?   (yes / No)
+    It starts when you log in, and works in every project that does not
+    forbid it, for the times in your own settings. Until the time is up, any
+    program running as you can decrypt without a touch.
+    Stop it any time: sopsy agent uninstall
 ```
 
 - **The project's answers** go to the `agent:` section of the committed `.sopsy.yml`, as `allow_caching` and `cache_ttl`, and apply to every member. "Each member's own setting" writes no `cache_ttl`.
@@ -268,6 +273,8 @@ $ sopsy init
       • Here, a file stays unlocked for 2 hours, in memory only.
       • Until then, any program running as you can decrypt it without a touch.
       • Your private key never leaves the Secure Enclave or YubiKey.
+      • It also works in your other projects, unless they forbid it, for the
+        times in your own settings.
       • Everything else in sopsy works the same without it.
     ? Use unlockd on this Mac?   (yes / No)
   ```
@@ -324,10 +331,10 @@ So every worktree without a `.env` triggers a hardware prompt on every `cd`. Two
 ## What research needs to settle
 
 1. **Whether the key service works end to end.** It is the chosen way in (see "What already exists"), and the prototype has to confirm it.
-   - Which sops versions work, and what is the oldest one sopsy can support here?
+   - sops reads the two environment variables from 3.11.0 on, and `age` knows `age1pq1…` keys from 1.3.0 on. Confirm both as the minimum versions.
    - How does sopsy serve the protocol while sops owns the terminal, as in `sopsy edit`, and does a PIN question still reach the user then?
    - What does the gRPC server add to sopsy's size and start-up time? `sopsy decrypt` runs on every directory change under direnv.
-2. **What the cache key is.** The SHA-256 of the wrapped data key is the same across worktrees and after `set` and `edit`, and changes with `updatekeys` and `rotate`. Confirm it in the prototype, and settle how one hardware key with several recipient forms is matched.
+2. **What the cache key is.** The wrapped data key, and so its lookup hash, is the same across worktrees and after `set` and `edit`, and changes with `updatekeys` and `rotate`. Confirm it in the prototype, and settle how one hardware key with several recipient forms is matched.
 3. **The session-key derivation the user proposed.** The proposal derives the key from the login, the time and a hash of `ps -ef`. Evaluate it against a CSPRNG session key.
    - Every one of those inputs is observable or guessable by any local process, so they add no secrecy.
    - Confirm or refute that the password's job is to authenticate the login and protect persisted state (Argon2id), while the session key must come from the CSPRNG.
@@ -335,7 +342,7 @@ So every worktree without a `.env` triggers a hardware prompt on every `cd`. Two
 5. **Threat model, written down.** Compare it with `ssh-agent`, `gpg-agent`, and 1Password's SSH agent.
    - Same-UID malware can talk to the agent. That is true of `ssh-agent` too. What, if anything, mitigates it: per-request confirmation, binding to a process tree, a code-signing check on macOS?
    - Any process of the user can also start sopsy and raise a Touch ID or PIN question. Can the question name the file and project it is for?
-   - What it means for a repository whose policy allows only hardware keys (`key_policy.allowed`). Should such repositories be able to forbid the agent, or cap it at a TTL?
+   - What it means for a repository whose policy allows only hardware keys (`key_policy.allowed`). `allow_caching: false` already lets a project forbid the agent: should `init` suggest it for such a policy?
 6. **Lock triggers.** Screen lock, sleep, YubiKey removal, logout. What can be detected on macOS and on Linux, and how?
 7. **The YubiKey as a password store.**
    - PIV slot, HMAC challenge-response (OTP slot 2), or FIDO2 hmac-secret? Which needs no extra tools beyond `ykman`?
