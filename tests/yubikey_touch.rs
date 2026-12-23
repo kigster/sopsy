@@ -271,10 +271,16 @@ fn another_failure_does_not_blame_the_yubikey() {
 fn the_line_stands_out_only_on_a_terminal_with_color() {
     let machine = Machine::new("once", "cached");
     let painted = "\u{1b}[30;43;5m Your YubiKey needs";
-    for (arguments, no_color, expected) in [
-        (&["decrypt", ".env.encrypted"][..], false, true),
-        (&["--no-color", "decrypt", ".env.encrypted"], false, false),
-        (&["decrypt", ".env.encrypted"], true, false),
+    let decrypt = &["decrypt", ".env.encrypted"][..];
+    for (arguments, script, expected) in [
+        (decrypt, "\"$0\" \"$@\"", true),
+        (
+            &["--no-color", "decrypt", ".env.encrypted"],
+            "\"$0\" \"$@\"",
+            false,
+        ),
+        (decrypt, "NO_COLOR=1 \"$0\" \"$@\"", false),
+        (decrypt, "TERM=dumb \"$0\" \"$@\"", false),
     ] {
         let sopsy = machine.sopsy(arguments);
         let mut command = StdCommand::new(sopsy.get_program());
@@ -288,13 +294,11 @@ fn the_line_stands_out_only_on_a_terminal_with_color() {
                 None => command.env_remove(name),
             };
         }
-        if no_color {
-            command.env("NO_COLOR", "1");
-        }
-        let mut terminal = Terminal::start(command);
+        let mut terminal = Terminal::start_through_sh(script, &command);
         assert!(terminal.finish().success(), "{}", terminal.output);
         let output = &terminal.output;
         assert_eq!(output.contains(painted), expected, "{output:?}");
+        assert_eq!(output.contains('\u{1b}'), expected, "{output:?}");
         assert!(output.contains("Your YubiKey needs your PIN"), "{output:?}");
     }
 }
@@ -314,13 +318,24 @@ fn approve_says_how_each_member_unlocks_the_secrets() {
             member("bob", OTHERS, ""),
         ),
     );
+    // Anyone can write a request, so its name must not reach the terminal as it is.
+    let config = std::fs::read_to_string(machine.0.path().join(".sopsy.yml")).unwrap();
+    machine.write(
+        ".sopsy.yml",
+        &config.replace("name: alan", "name: \"alan\\e[2J\""),
+    );
     machine
-        .sopsy(&["approve", "grace", "alan", "bob"])
+        .sopsy(&["approve", "grace", "alan\u{1b}[2J", "bob"])
         .env("SOPSY_ASSUME_YES", "1")
         .assert()
         .success()
         .stdout(contains("grace: their YubiKey unlocks it"))
-        .stdout(contains("alan: Touch ID unlocks it"))
+        .stdout(contains("alan\\u{1b}[2J: Touch ID unlocks it"))
         .stdout(contains("bob: ").not())
+        .stdout(contains(
+            "grace, alan\\u{1b}[2J, bob then pull main and can",
+        ))
+        // The printed command must not name the member wrongly.
+        .stdout(contains("git add -A && git commit\n"))
         .stderr(contains(NOTICE));
 }

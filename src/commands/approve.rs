@@ -368,7 +368,7 @@ fn print_next_steps(ui: &Ui, approved: &[Recipient], staged: bool) {
     ));
     for member in approved {
         if let Some(how) = how_it_unlocks(member.store) {
-            ui.info(format!("  {}: {how}.", member.name));
+            ui.info(format!("  {}: {how}.", printable(&member.name)));
         }
     }
 }
