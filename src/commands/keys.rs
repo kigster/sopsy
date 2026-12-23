@@ -4,6 +4,7 @@
 
 use crate::age;
 use crate::cli::StoreArgs;
+use crate::commands::key_tools;
 use crate::error::{Error, Result};
 use crate::hardware::retired::RecordedStore;
 use crate::hardware::{
@@ -34,8 +35,19 @@ const YUBIKEY_PIN_CACHE_NOTE: &str = "> [!NOTE] To be asked for the PIN only onc
      on `sopsy init`, `join` or `recipient keygen`. The policy is fixed in the key; to change it, \
      `sopsy recipient rotate -s yubikey -c cached` swaps in a new key.";
 
-/// Choose a store, generate a key in it and, with `persist`, save the local
-/// identity. `label` names the key (recipient name).
+/// What happens to a new key right after [`generate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NextStep {
+    /// This machine encrypts to it (`init`, `recipient rotate`).
+    EncryptHere,
+    /// Another member's machine encrypts to it, after approving it (`join`).
+    AwaitApproval,
+    /// The caller prints it and saves its identity (`recipient keygen`).
+    Print,
+}
+
+/// Choose a store, generate a key in it and, unless the caller does so itself
+/// ([`NextStep::Print`]), save the local identity. `label` names the key (recipient name).
 pub(crate) fn generate(
     ui: &Ui,
     key: &StoreArgs,
@@ -43,9 +55,12 @@ pub(crate) fn generate(
     allowed: Option<&[Store]>,
     without_touch: bool,
     extra_args: &[String],
-    persist: bool,
+    next: NextStep,
 ) -> Result<GeneratedIdentity> {
     let store = choose_store(ui, key, allowed)?;
+    if store == Store::YubiKey && key.post_quantum.key_type() == age::KeyType::PostQuantum {
+        key_tools::offer_post_quantum_plugin(ui)?;
+    }
     let key_type = key_type_for_store(ui, key, store)?;
     if without_touch && store.kind() != StoreKind::Hardware {
         return Err(Error::Validation(format!(
@@ -81,10 +96,20 @@ pub(crate) fn generate(
                 None => new_slot = true,
             }
         }
+        // Before the PIN, the PUK or a slot is touched.
+        let mut planned = yubikey_opts.clone();
+        if without_touch {
+            planned.touch_policy = yubikey::TouchPolicy::Never;
+        }
+        key_tools::check_yubikey_key(ui, &planned, new_slot, extra_args, next)?;
         if new_slot && ui.is_interactive() {
             pin_changed = offer_separate_puk(ui, yubikey_opts.serial)?;
         }
     }
+    let key_type = match store {
+        Store::Keychain => key_tools::portable_key_type(ui, key_type)?,
+        Store::Enclave | Store::YubiKey => key_type,
+    };
     let options = KeyOptions {
         label: label.to_string(),
         without_touch,
@@ -171,7 +196,7 @@ pub(crate) fn generate(
         ui.warn(notice);
     }
 
-    if persist {
+    if next != NextStep::Print {
         let location = hardware::persist(label, &identity)?;
         ui.success(format!("Stored your identity in {location}."));
     }
@@ -990,7 +1015,7 @@ esac"
     }
 
     fn generate_with(ui: &Ui, args: &StoreArgs) -> Result<GeneratedIdentity> {
-        generate(ui, args, "admin", None, false, &[], false)
+        generate(ui, args, "admin", None, false, &[], NextStep::Print)
     }
 
     #[test]

@@ -11,7 +11,8 @@
 //! - **System** — macOS version, Apple Silicon, Secure Enclave and Touch ID.
 //!   These are macOS-only and are `cfg`-gated; on other platforms (e.g. the
 //!   Linux CI runner) a neutral "n/a (macOS only)" line is printed instead.
-//! - **Tools** — `sops`, `age-plugin-se`, `git` resolved on `PATH`.
+//! - **Tools** — `sops`, `age`, `git` and the installed key-store plugins: where
+//!   each is on `PATH`, its version, and the version sopsy's keys need.
 //! - **Repository** — whether the current directory is inside a git repo and
 //!   whether `.sops.yaml` / `.sopsy.yml` are present and parse.
 //! - **Recipients** — a break-glass emergency key reminder when `.sopsy.yml`
@@ -19,10 +20,14 @@
 
 use std::path::Path;
 
+use crate::commands::deps::{dependencies, report_installed};
 use crate::commands::file_key;
 use crate::config::{CHECKSUM_FILE_NAME, CONFIG_FILE_NAME, Config};
 use crate::error::{Error, Result};
 use crate::git;
+use crate::tools::{
+    self, AGE_TAG_HELPERS, Requirement, SOPS_POST_QUANTUM, Status, Tool, YUBIKEY_TAG,
+};
 use crate::ui::Ui;
 
 /// External tools sopsy depends on, in the order they are probed.
@@ -186,11 +191,66 @@ fn tool_checks(ui: &Ui) {
     ui.header("Tools");
     for tool in REQUIRED_TOOLS {
         match which::which(tool) {
-            Ok(path) => ui.success(format!("{tool} found at {}", path.display())),
+            Ok(path) => report_installed(ui, tool, &path),
             Err(_) => ui.failure(format!("{tool} not found on PATH")),
         }
     }
+    // The key-store plugins are optional: which one a member needs depends on
+    // where their key lives, and "Key stores" below says what is missing.
+    for tool in dependencies() {
+        if !REQUIRED_TOOLS.contains(&tool)
+            && let Ok(path) = which::which(tool)
+        {
+            report_installed(ui, tool, &path);
+        }
+    }
     sops_version_check(ui);
+    for requirement in [AGE_TAG_HELPERS, YUBIKEY_TAG] {
+        tool_version_check(ui, &requirement);
+    }
+}
+
+/// Warn about a tool too old for a kind of key, or whose version cannot be
+/// read. It is a warning here: the repository checks fail when it matters.
+fn tool_version_check(ui: &Ui, requirement: &Requirement) {
+    let status = requirement.status();
+    if status == Status::Missing {
+        return;
+    }
+    if let Some(problem) = requirement.problem(&status) {
+        ui.warn(with_remedy(&problem, &status));
+    }
+}
+
+/// `problem`, pointing at `sopsy deps` when an upgrade solves it.
+fn with_remedy(problem: &str, status: &Status) -> String {
+    match status {
+        Status::Outdated(_) => format!("{problem}: run `sopsy deps`"),
+        _ => problem.to_string(),
+    }
+}
+
+/// Fail for each age or YubiKey plugin that cannot serve a recipient `repo`
+/// lists. sops has its own line (see [`post_quantum_recipients_line`]).
+fn recipient_tools_check(ui: &Ui, repo: &Path) {
+    let needed = match tools::requirements(repo) {
+        Ok(needed) => needed,
+        Err(err) => {
+            ui.warn(format!(
+                "could not check which tools the recipients need: {err}"
+            ));
+            return;
+        }
+    };
+    for requirement in needed.iter().filter(|needed| needed.tool != Tool::Sops) {
+        let status = requirement.status();
+        if let Some(problem) = requirement.problem(&status) {
+            ui.failure(format!(
+                ".sops.yaml lists a recipient this machine cannot serve: {}",
+                with_remedy(&problem, &status)
+            ));
+        }
+    }
 }
 
 /// Report whether sops reads post-quantum age keys (3.12.0+). A sops that is
@@ -218,7 +278,7 @@ fn sops_version_line(found: (u32, u32, u32)) -> std::result::Result<String, Stri
     } else {
         Err(format!(
             "{}: run `sopsy deps`, or upgrade it ({})",
-            crate::sops::upgrade::outdated_message(found),
+            SOPS_POST_QUANTUM.outdated_message(found),
             crate::sops::UPGRADE_HINT
         ))
     }
@@ -344,6 +404,7 @@ fn repo_checks(ui: &Ui) {
                         Err(line) => ui.failure(line),
                     }
                 }
+                recipient_tools_check(ui, &root);
             }
             Err(err) => ui.failure(format!(".sops.yaml present but failed to parse: {err}")),
         }

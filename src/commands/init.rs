@@ -14,9 +14,10 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use crate::cli::{InitArgs, RecipientBreakGlassArgs, RecipientCommand};
-use crate::commands::keys;
+use crate::age::KeyType;
+use crate::cli::InitArgs;
 use crate::commands::recipient::{self, system_username};
+use crate::commands::{key_tools, keys};
 use crate::config::KeyPolicy;
 use crate::config::{CHECKSUM_FILE_NAME, CONFIG_FILE_NAME, Config, Recipient};
 use crate::error::{Error, Result};
@@ -76,7 +77,24 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     } else {
         Some(hardware::expand_selectors(&required)?)
     };
+    //    sops must be able to encrypt to it, and to whoever a kept `.sops.yaml`
+    //    already lists, before any file is written.
+    let keeps_sops_yaml = sops_yaml.exists() && !args.overwrite;
+    if keeps_sops_yaml {
+        key_tools::require_rekeying_tools(ui, &root, &[], None)?;
+    }
+    //    The emergency key of step 10 may need a newer age: ask now, so that
+    //    canceling the prompt leaves nothing behind.
+    let emergency_key_type = if wants_break_glass(ui, args) {
+        Some(key_tools::portable_key_type(
+            ui,
+            args.key.post_quantum.key_type(),
+        )?)
+    } else {
+        None
+    };
     let recipient = acquire_recipient(ui, args, allowed.as_deref())?;
+    key_tools::require_encrypting_tools(ui, &recipient.public_key)?;
 
     // 4. Print the public recipient prominently.
     ui.header("Your repository recipient");
@@ -187,7 +205,7 @@ pub fn run(ui: &Ui, args: &InitArgs) -> Result<()> {
     //     moment the owner is most likely to actually do it. Run with
     //     staging suppressed so init emits a single --git summary at the end
     //     rather than the ceremony advising separately (step 12).
-    let has_break_glass = maybe_setup_break_glass(&ui.without_git(), &root, args)?;
+    let has_break_glass = maybe_setup_break_glass(&ui.without_git(), &root, emergency_key_type)?;
 
     // 11. Final, colorful health summary.
     print_summary(ui, &recipient, has_break_glass);
@@ -218,27 +236,19 @@ fn wants_break_glass(ui: &Ui, args: &InitArgs) -> bool {
     !args.no_break_glass && ui.is_interactive()
 }
 
-/// Generate the break-glass emergency key during init (see [`wants_break_glass`]).
+/// Generate the break-glass emergency key during init, of `key_type`; `None`
+/// when `init` creates none (see [`wants_break_glass`]).
 ///
-/// Delegates to `sopsy recipient break-glass` so the ceremony (write → copy to
+/// Delegates to the code of `sopsy recipient break-glass` so the ceremony (write → copy to
 /// 1Password → delete → register + re-key) is identical to the standalone path.
-fn maybe_setup_break_glass(ui: &Ui, root: &Path, args: &InitArgs) -> Result<bool> {
-    let want = wants_break_glass(ui, args);
-
-    if !want {
+fn maybe_setup_break_glass(ui: &Ui, root: &Path, key_type: Option<KeyType>) -> Result<bool> {
+    let Some(key_type) = key_type else {
         ui.warn("No break-glass key yet. Create one ASAP with:");
         ui.warn("    sopsy recipient break-glass -o break-glass");
         return Ok(false);
-    }
-
-    let break_glass_args = RecipientBreakGlassArgs {
-        output: root.join("break-glass"),
-        name: None,
-        overwrite: false,
-        no_updatekeys: false,
-        post_quantum: args.key.post_quantum,
     };
-    crate::commands::recipient::run(ui, &RecipientCommand::BreakGlass(break_glass_args))?;
+
+    recipient::break_glass_in_init(ui, &root.join("break-glass"), key_type)?;
     Ok(true)
 }
 
@@ -491,7 +501,15 @@ fn acquire_recipient(ui: &Ui, args: &InitArgs, allowed: Option<&[Store]>) -> Res
     // Generate the identity and persist its local half so `sops` can find it
     // to decrypt/re-key; without it `sops updatekeys` fails with "identity did
     // not match any of the recipients", which breaks the break-glass step below.
-    let identity = keys::generate(ui, &args.key, &name, allowed, false, &[], true)?;
+    let identity = keys::generate(
+        ui,
+        &args.key,
+        &name,
+        allowed,
+        false,
+        &[],
+        keys::NextStep::EncryptHere,
+    )?;
 
     // Make it obvious a key was generated: show the public key, then pause so
     // the user can take it in before the bootstrap output scrolls on.
@@ -965,5 +983,34 @@ mod tests {
             &init_args(&["--no-emergency-keys"])
         ));
         assert!(!wants_break_glass(&unattended, &init_args(&[])));
+    }
+
+    /// The emergency key is made last, but a prompt about its age version comes
+    /// before the first file.
+    #[cfg(unix)]
+    #[test]
+    #[serial]
+    fn a_canceled_upgrade_prompt_leaves_nothing_behind() {
+        let tools = crate::test_support::FakeTools::new();
+        tools.version("age", "1.2.1");
+        let args = init_args(&[
+            "--recipient-name=me",
+            "--username=me",
+            "--age-public-key=age1qmine",
+            "--allow-stores=any",
+            "--skip-deps",
+        ]);
+        let before = tools.state();
+        let err = run(&Ui::scripted(vec![Answer::Cancel]), &args).unwrap_err();
+        assert!(matches!(err, Error::Canceled), "{err}");
+        assert_eq!(tools.state(), before);
+
+        // A no is asked for once, and the emergency key is classic.
+        run(
+            &Ui::scripted(vec![Answer::Yes(false), Answer::Enter]),
+            &args,
+        )
+        .unwrap();
+        assert!(tools.runs_of("age-keygen").contains("-pq=false"));
     }
 }

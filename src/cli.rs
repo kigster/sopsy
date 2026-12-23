@@ -53,9 +53,9 @@ pub struct GlobalArgs {
     /// `encrypt`/`decrypt` replace an existing output file, and lets
     /// `recipient remove`/`rotate` and `rotate-data-key` re-key only the
     /// `encrypted_globs` matches when the `.sops.yaml` rules cannot be
-    /// followed, and upgrades a Homebrew sops too old for post-quantum keys
-    /// (`brew upgrade sops`) without asking. It never approves
-    /// a key or confirms a portable key is stored; automation sets
+    /// followed, and upgrades a sops, age or age-plugin-yubikey that is too old
+    /// for the key at hand (with Homebrew or Cargo) without asking. It never
+    /// approves a key or confirms a portable key is stored; automation sets
     /// `SOPSY_ASSUME_YES=1` for those.
     #[arg(
         long,
@@ -141,7 +141,7 @@ pub enum Command {
     /// CI gate: verify the repo's encrypted-secrets hygiene (exit 0/1).
     Check,
 
-    /// Install sopsy's external tools (sops, age, age-plugin-se) via Homebrew.
+    /// Install sopsy's external tools with Homebrew, and upgrade outdated ones.
     Deps(DepsArgs),
 
     /// Generate a shell completion script (bash, zsh, fish, …).
@@ -632,12 +632,13 @@ pub struct SecretsDecryptArgs {
 /// Arguments for `sopsy deps`.
 #[derive(Debug, Args)]
 pub struct DepsArgs {
-    /// Only report which dependencies are missing; do not install anything.
-    /// Exits non-zero if any are missing (handy in CI / pre-flight checks).
+    /// Only report each tool's version; do not install or upgrade anything.
+    /// Exits non-zero if any is missing, or too old for a recipient this
+    /// repository lists (handy in CI / pre-flight checks).
     #[arg(long)]
     pub check: bool,
 
-    /// Print the `brew install` command that would run, without executing it.
+    /// Print the install and upgrade commands that would run, without running them.
     #[arg(long)]
     pub dry_run: bool,
 }

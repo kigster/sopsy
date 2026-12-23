@@ -17,6 +17,7 @@ pub mod env;
 pub(crate) mod file_key;
 pub mod init;
 pub mod join;
+pub(crate) mod key_tools;
 pub(crate) mod keys;
 pub mod recipient;
 pub mod secrets;

@@ -76,13 +76,19 @@ pub fn installed_supports_post_quantum() -> bool {
 /// search, so a commented-out `age1pq1…` counts too). A missing file is
 /// `false`; a symlinked or unreadable one is an error.
 pub fn lists_post_quantum_recipient(repo: &Path) -> Result<bool> {
-    let path = repo.join(SOPS_CONFIG_FILE);
+    Ok(read_repo_file(repo, SOPS_CONFIG_FILE)?
+        .is_some_and(|raw| raw.contains(crate::age::POST_QUANTUM_RECIPIENT_PREFIX)))
+}
+
+/// The text of the file `name` at the top of `repo`; `None` when there is
+/// none. A symlinked or unreadable one is an error.
+pub fn read_repo_file(repo: &Path, name: &str) -> Result<Option<String>> {
+    let path = repo.join(name);
     if path.symlink_metadata().is_err() {
-        return Ok(false);
+        return Ok(None);
     }
     crate::fs_guard::require_real_repo_file(&path)?;
-    let raw = std::fs::read_to_string(path)?;
-    Ok(raw.contains(crate::age::POST_QUANTUM_RECIPIENT_PREFIX))
+    Ok(Some(std::fs::read_to_string(path)?))
 }
 
 /// `(3, 12, 0)` → `3.12.0`.

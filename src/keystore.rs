@@ -175,6 +175,36 @@ pub fn store_identity(label: &str, public_key: &str, identity: &str) -> Result<P
     Ok(path)
 }
 
+/// The recipients the [`keys_file`] names in comments above an identity that
+/// starts with `identity_prefix`: `# public key: age1…`, as sopsy writes it, or
+/// a plugin's own `# Recipient: age1…`. Empty without a readable file.
+pub fn recipients_of(identity_prefix: &str) -> Vec<String> {
+    recipients_in(
+        &std::fs::read_to_string(keys_file()).unwrap_or_default(),
+        identity_prefix,
+    )
+}
+
+fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut named = Vec::new();
+    for line in contents.lines().map(str::trim) {
+        if line.starts_with('#') {
+            named.extend(
+                line.split_whitespace()
+                    .filter(|word| word.starts_with("age1"))
+                    .map(String::from),
+            );
+        } else if !line.is_empty() {
+            if line.starts_with(identity_prefix) {
+                found.append(&mut named);
+            }
+            named.clear();
+        }
+    }
+    found
+}
+
 /// The index of public keys whose secrets live in the OS keyring, kept beside
 /// the [`keys_file`].
 ///
@@ -280,6 +310,19 @@ fn restrict(path: &Path, mode: u32) {
 mod tests {
     use super::*;
     use crate::test_support::KeysFileEnv;
+
+    #[test]
+    fn recipients_belong_to_the_identity_below_them() {
+        let keys = "# sopsy: me\n# public key: age1tag1qmine\nAGE-PLUGIN-YUBIKEY-1A\n\n\
+                    # public key: age1se1qenclave\nAGE-PLUGIN-SE-1B\n\
+                    #    Recipient: age1tagpq1qtwo\nAGE-PLUGIN-YUBIKEY-1C\n\
+                    # public key: age1qorphan\n";
+        assert_eq!(
+            recipients_in(keys, "AGE-PLUGIN-YUBIKEY-"),
+            ["age1tag1qmine", "age1tagpq1qtwo"]
+        );
+        assert!(recipients_in("", "AGE-PLUGIN-YUBIKEY-").is_empty());
+    }
 
     /// `keys_file` honors an explicit `SOPS_AGE_KEY_FILE`.
     #[serial_test::serial]

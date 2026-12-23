@@ -40,6 +40,7 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
     // Refuse a re-key through a symlink, or one that would miss files,
     // before a new key is generated.
     preflight_rekey(ui, &repo, &config.encrypted_globs, Fallback::RequireYes)?;
+    require_rekeying_tools(ui, &repo, &[], Some(&old.public_key))?;
 
     let allowed = config.allowed_stores()?;
     let identity = keys::generate(
@@ -49,7 +50,7 @@ pub(super) fn rotate(ui: &Ui, args: &RecipientRotateArgs) -> Result<()> {
         allowed.as_deref(),
         args.presence.without_touch_id,
         &args.age_args,
-        true,
+        keys::NextStep::EncryptHere,
     )?;
     if identity.public_key == old.public_key {
         ui.info(format!("that is already `{name}`'s key; nothing to rotate"));
@@ -199,5 +200,39 @@ mod tests {
             );
             assert!(check_owner(&member(owner), me, true).is_ok());
         }
+    }
+
+    /// Ctrl-C is not "no": without the upgrade, `rotate` would go on to make
+    /// an older type of key and re-key the repository to it.
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial]
+    fn a_canceled_upgrade_prompt_leaves_the_repository_alone() {
+        use crate::test_support::FakeTools;
+        use crate::ui::Answer;
+        let tools = FakeTools::new();
+        tools.version("age-plugin-yubikey", "0.5.1");
+        tools.repository_of("age1qmine");
+        let args = RecipientRotateArgs {
+            name: Some("me".into()),
+            key: crate::cli::StoreArgs {
+                store: crate::cli::StoreChoice::Yubikey,
+                yubikey_serial: Some(1),
+                new_slot: true,
+                ..Default::default()
+            },
+            presence: crate::cli::PresenceArgs {
+                without_touch_id: false,
+            },
+            new_data_key: false,
+            skip_owner_check: true,
+            age_args: Vec::new(),
+        };
+        let before = tools.state();
+        let err = rotate(&Ui::scripted(vec![Answer::Cancel]), &args).unwrap_err();
+        assert!(matches!(err, Error::Canceled), "{err}");
+        assert_eq!(tools.state(), before);
+        let plugin = tools.runs_of("age-plugin-yubikey");
+        assert!(!plugin.contains("--generate"), "a slot was used: {plugin}");
     }
 }

@@ -115,6 +115,21 @@ impl Sandbox {
         );
     }
 
+    /// `PATH` with stand-ins for age's tag helpers first: a new key is made only
+    /// when sops can encrypt to it, whatever the host has installed.
+    fn path_with_tag_helpers(&self) -> String {
+        let helpers = self.path().join("tag-helpers");
+        std::fs::create_dir_all(&helpers).unwrap();
+        for helper in ["age-plugin-tag", "age-plugin-tagpq"] {
+            script(&helpers, helper, "exit 0");
+        }
+        format!(
+            "{}:{}",
+            helpers.display(),
+            std::env::var("PATH").unwrap_or_default()
+        )
+    }
+
     fn sopsy(&self, args: &[&str]) -> assert_cmd::assert::Assert {
         self.command(args).assert()
     }
@@ -124,7 +139,10 @@ impl Sandbox {
         command
             .current_dir(self.path())
             .args(args)
+            .env("PATH", self.path_with_tag_helpers())
             .env("SOPSY_ASSUME_YES", "1")
+            .env("SOPSY_BREW_BIN", self.path().join("no-brew"))
+            .env("SOPSY_CARGO_BIN", self.path().join("no-cargo"))
             .env("SOPSY_KEYS_FILE", self.path().join("keys.txt"))
             .env("SOPSY_USB_LIST_BIN", self.path().join("usb"))
             .env("SOPSY_SOPS_BIN", self.path().join("sops"))

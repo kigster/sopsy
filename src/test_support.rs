@@ -74,6 +74,222 @@ pub(crate) fn write_sh_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     path
 }
 
+/// Changes environment variables for one test and restores them on drop, a
+/// failed assertion included. Every test using it is `#[serial]`.
+#[derive(Default)]
+pub(crate) struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+impl EnvGuard {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn set(self, name: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
+        let guard = self.remember(name);
+        // SAFETY: serialized via `#[serial]`.
+        unsafe { std::env::set_var(name, value) };
+        guard
+    }
+
+    pub(crate) fn remove(self, name: &'static str) -> Self {
+        let guard = self.remember(name);
+        // SAFETY: serialized via `#[serial]`.
+        unsafe { std::env::remove_var(name) };
+        guard
+    }
+
+    fn remember(mut self, name: &'static str) -> Self {
+        self.0.push((name, std::env::var_os(name)));
+        self
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        // Newest first, so a variable set twice gets its first value back.
+        for (name, value) in self.0.drain(..).rev() {
+            // SAFETY: serialized via `#[serial]`.
+            unsafe {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+}
+
+/// Changes the working directory for one test and restores it on drop. Every
+/// test using it is `#[serial]`, and so is every other unit test that reads or
+/// writes in the working directory.
+struct WorkingDirectory(PathBuf);
+
+impl WorkingDirectory {
+    fn enter(directory: &Path) -> Self {
+        let before = std::env::current_dir().unwrap();
+        std::env::set_current_dir(directory).unwrap();
+        Self(before)
+    }
+}
+
+impl Drop for WorkingDirectory {
+    fn drop(&mut self) {
+        let _ = std::env::set_current_dir(&self.0);
+    }
+}
+
+/// Fake tools, all current and all Homebrew's, and a repository the test runs
+/// in. The fake `brew upgrade` writes a new version number and logs the call.
+pub(crate) struct FakeTools {
+    _directory: WorkingDirectory,
+    _env: EnvGuard,
+    dir: tempfile::TempDir,
+}
+
+impl FakeTools {
+    pub(crate) fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().display().to_string();
+        let tool = |formula: &str, executable: &str, version: &str, body: &str| {
+            let prefix = dir.path().join("homebrew").join(formula);
+            std::fs::create_dir_all(&prefix).unwrap();
+            std::fs::write(prefix.join("version"), version).unwrap();
+            write_sh_script(
+                &prefix,
+                executable,
+                &format!(
+                    "[ \"$1\" = --version ] && echo \"tool $(cat '{}')\" && exit 0\n\
+                     echo \"$*\" >> '{root}/{executable}.log'\n{body}\nexit 0",
+                    prefix.join("version").display()
+                ),
+            )
+        };
+        let sops = tool("sops", "sops", "3.13.3", "");
+        let keygen = tool(
+            "age",
+            "age-keygen",
+            "1.4.0",
+            "echo '# public key: age1qnew'; echo AGE-SECRET-KEY-1X",
+        );
+        let plugin = tool(
+            "age-plugin-yubikey",
+            "age-plugin-yubikey",
+            "0.6.0",
+            "case \"$*\" in *--generate*) echo '#       Serial: 1, Slot: 2'\n\
+             echo '#    Recipient: age1yubikey1qnew'; echo AGE-PLUGIN-YUBIKEY-1NEW;; esac",
+        );
+        let usb = write_sh_script(dir.path(), "usb", "echo 'YubiKey OTP+FIDO+CCID'");
+        let brew = write_sh_script(
+            dir.path(),
+            "fake-brew",
+            &format!(
+                "case \"$1\" in\n\
+                 list) echo \"$3 $(cat \"{root}/homebrew/$3/version\")\";;\n\
+                 --prefix) echo \"{root}/homebrew/$2\";;\n\
+                 upgrade) echo \"$2\" >> '{root}/upgrades.log'\n\
+                 echo 9.0.0 > \"{root}/homebrew/$2/version\";;\nesac"
+            ),
+        );
+        for helper in ["age-plugin-tag", "age-plugin-tagpq"] {
+            write_sh_script(dir.path(), helper, "exit 0");
+        }
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let git = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        assert!(git.success());
+        let env = EnvGuard::new()
+            .set("PATH", format!("{root}:/usr/bin:/bin"))
+            .set(crate::keystore::KEYS_FILE_ENV, dir.path().join("keys.txt"))
+            .set(crate::sops::SOPS_BIN_ENV, sops)
+            .set(crate::age::KEYGEN_BIN_ENV, keygen)
+            .set(crate::hardware::yubikey::PLUGIN_BIN_ENV, plugin)
+            .set(crate::hardware::yubikey::USB_LIST_BIN_ENV, usb)
+            .set(crate::brew::BREW_BIN_ENV, brew)
+            .remove(crate::keystore::SOPS_AGE_KEY_ENV)
+            .remove(crate::ui::ASSUME_YES_ENV);
+        Self {
+            _directory: WorkingDirectory::enter(&repo),
+            _env: env,
+            dir,
+        }
+    }
+
+    /// Make Homebrew's copy of `formula` this `version`.
+    pub(crate) fn version(&self, formula: &str, version: &str) {
+        let file = self.dir.path().join("homebrew").join(formula);
+        std::fs::write(file.join("version"), version).unwrap();
+    }
+
+    pub(crate) fn without_helpers(&self) {
+        for helper in ["age-plugin-tag", "age-plugin-tagpq"] {
+            std::fs::remove_file(self.dir.path().join(helper)).unwrap();
+        }
+    }
+
+    pub(crate) fn repo(&self) -> PathBuf {
+        self.dir.path().join("repo")
+    }
+
+    /// Make `me` the repository's one member, with `public_key`.
+    pub(crate) fn repository_of(&self, public_key: &str) {
+        for (name, text) in [
+            (
+                ".sops.yaml",
+                format!("creation_rules:\n  - path_regex: \\.encrypted$\n    age: {public_key}\n"),
+            ),
+            (
+                ".sopsy.yml",
+                format!(
+                    "recipients:\n  - name: me\n    public_key: {public_key}\n    state: active\n"
+                ),
+            ),
+            (".env.encrypted", "A=ENC[x]\nsops_mac=x\n".to_string()),
+        ] {
+            std::fs::write(self.repo().join(name), text).unwrap();
+        }
+    }
+
+    /// Put a YubiKey identity for `public_key` in the user's keys file.
+    pub(crate) fn owns(&self, public_key: &str) {
+        std::fs::write(
+            self.dir.path().join("keys.txt"),
+            format!("# sopsy: me\n# public key: {public_key}\nAGE-PLUGIN-YUBIKEY-1MINE\n"),
+        )
+        .unwrap();
+    }
+
+    /// What `executable` was run with, its version checks left out.
+    pub(crate) fn runs_of(&self, executable: &str) -> String {
+        std::fs::read_to_string(self.dir.path().join(format!("{executable}.log")))
+            .unwrap_or_default()
+    }
+
+    /// Everything a canceled command must leave alone: the repository's files,
+    /// the keys file, the keys that were made, and Homebrew's upgrades.
+    pub(crate) fn state(&self) -> Vec<(String, String)> {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(self.repo())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_file())
+            .collect();
+        for name in ["keys.txt", "age-keygen.log", "upgrades.log"] {
+            files.push(self.dir.path().join(name));
+        }
+        files.sort();
+        files
+            .into_iter()
+            .map(|path| {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                (path.display().to_string(), text)
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

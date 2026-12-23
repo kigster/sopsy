@@ -22,6 +22,7 @@
 
 pub mod age;
 pub mod brew;
+pub mod cargo;
 pub mod cli;
 pub mod commands;
 pub mod config;
@@ -32,6 +33,7 @@ pub(crate) mod fs_guard;
 pub mod git;
 pub mod hardware;
 pub mod help;
+pub(crate) mod installer_guard;
 pub mod keystore;
 pub(crate) mod platform;
 pub(crate) mod preflight;
@@ -41,6 +43,7 @@ pub mod sops;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub(crate) mod tool_version;
+pub mod tools;
 pub mod ui;
 pub(crate) mod user_files;
 
@@ -205,6 +208,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn dispatch_deps_and_completion_are_ok() {
         let ui = test_ui();
         // `--dry-run` only prints the would-be `brew install` line.
@@ -262,6 +266,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn dispatch_stub_commands_are_ok() {
         let ui = test_ui();
         assert!(dispatch(&ui, Command::Check).is_ok());

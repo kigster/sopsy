@@ -1,0 +1,8 @@
+# `cargo test` must never change the developer's own tools. sopsy upgrades an
+# outdated one with Homebrew or Cargo, so both point at a stand-in that refuses
+# and says so; a test that needs one sets its own fake. Debug builds also refuse
+# by themselves (`src/installer_guard.rs`). To try a real upgrade, use a release
+# build outside Cargo: `cargo build --release && target/release/sopsy deps`.
+[env]
+SOPSY_BREW_BIN = { value = "tests/support/refuse-installer.sh", relative = true }
+SOPSY_CARGO_BIN = { value = "tests/support/refuse-installer.sh", relative = true }

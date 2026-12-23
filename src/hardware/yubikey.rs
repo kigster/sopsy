@@ -253,6 +253,12 @@ pub fn ensure_available() -> Result<()> {
     )))
 }
 
+/// The plugin sopsy runs (honoring [`PLUGIN_BIN_ENV`]), resolved on `PATH`;
+/// `None` when it is not installed.
+pub fn resolved_path() -> Option<std::path::PathBuf> {
+    which::which(plugin_bin()).ok()
+}
+
 /// The installed plugin's version, from `age-plugin-yubikey --version`.
 ///
 /// Needs no YubiKey. Fails with [`Error::ToolNotFound`] when the plugin is not
@@ -278,7 +284,7 @@ pub fn makes_tag_recipients() -> Result<bool> {
 /// The key type `args` name for the plugin: `--type tag`, `--type=tag`, or the
 /// short `-t` (alone or ending a cluster of short flags). Empty when the flag
 /// comes without a value, which the plugin rejects.
-fn forwarded_key_type(args: &[String]) -> Option<&str> {
+pub(crate) fn forwarded_key_type(args: &[String]) -> Option<&str> {
     args.iter().enumerate().find_map(|(at, arg)| {
         let attached = match arg.strip_prefix("--") {
             Some("type") => "",

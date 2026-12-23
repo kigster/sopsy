@@ -78,6 +78,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn empty_and_relative_entries_are_never_searched() {
         let cwd = std::env::current_dir().unwrap();
         let name = "sopsy-resolve-test-planted";
