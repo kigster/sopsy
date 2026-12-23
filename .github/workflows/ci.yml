@@ -13,6 +13,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 # Cancel superseded runs on the same ref to save CI minutes.
 concurrency:
   group: ci-${{ github.ref }}
@@ -27,6 +30,7 @@ env:
 jobs:
   build:
     name: fmt + clippy + test
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -70,6 +74,7 @@ jobs:
   # The job above never compiles the macOS-only code, so lint that here.
   clippy-macos:
     name: clippy (macOS)
+    timeout-minutes: 30
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -88,6 +93,7 @@ jobs:
 
   coverage:
     name: coverage
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

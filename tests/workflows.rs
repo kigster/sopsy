@@ -84,3 +84,12 @@ fn ci_lints_on_macos_too_without_secrets() {
     );
     assert!(!written.contains("secrets."), "{written}");
 }
+
+#[test]
+fn ci_can_only_read_and_its_jobs_cannot_run_for_hours() {
+    let ci = workflow("ci.yml");
+    assert_eq!(ci["permissions"]["contents"].as_str(), Some("read"));
+    for (name, job) in ci["jobs"].as_mapping().expect("`jobs` should be a map") {
+        assert!(job.get("timeout-minutes").is_some(), "{name:?}");
+    }
+}
