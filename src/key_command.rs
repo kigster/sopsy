@@ -34,9 +34,21 @@ pub const KEY_COMMAND_SINCE: (u32, u32, u32) = (3, 12, 0);
 /// The hidden subcommand, as `cli::Command::VaultKey` spells it.
 const SUBCOMMAND: &str = "vault-key";
 
-/// Whether the user has set a key command of their own.
+/// Whether the user has set a key command of their own. The editor of `sopsy
+/// edit` inherits sopsy's, and so does a sopsy started from there.
 pub(crate) fn is_users_own() -> bool {
-    std::env::var_os(KEY_COMMAND_ENV).is_some()
+    std::env::var_os(KEY_COMMAND_ENV)
+        .is_some_and(|command| !command.to_str().is_some_and(is_sopsys))
+}
+
+/// Whether `command` is one [`for_sops`] made, in this sopsy or another copy.
+fn is_sopsys(command: &str) -> bool {
+    command
+        .strip_suffix(SUBCOMMAND)
+        .and_then(|rest| rest.strip_suffix("' "))
+        .and_then(|rest| rest.strip_prefix('\''))
+        .and_then(|path| path.rsplit('/').next())
+        .is_some_and(|program| program == "sopsy")
 }
 
 /// The command to give `sops` for the user's vault keys, or why it cannot use
@@ -87,6 +99,26 @@ mod tests {
     fn a_path_with_spaces_and_quotes_stays_one_word() {
         assert_eq!(quote("/opt/my bin/sopsy"), "'/opt/my bin/sopsy'");
         assert_eq!(quote("/o'brien/sopsy"), r"'/o'\''brien/sopsy'");
+    }
+
+    #[test]
+    fn only_sopsys_own_command_is_told_apart() {
+        for path in ["/opt/homebrew/bin/sopsy", "/my bin/o'brien/sopsy", "sopsy"] {
+            assert!(
+                is_sopsys(&format!("{} {SUBCOMMAND}", quote(path))),
+                "{path}"
+            );
+        }
+        for users in [
+            "",
+            "vault-key",
+            "op read op://v/i/f",
+            "/opt/bin/sopsy vault-key",
+            "'/opt/bin/my-sopsy' vault-key",
+            "'/opt/bin/sopsy' decrypt key",
+        ] {
+            assert!(!is_sopsys(users), "{users}");
+        }
     }
 
     #[test]
