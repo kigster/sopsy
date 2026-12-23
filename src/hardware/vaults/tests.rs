@@ -51,11 +51,18 @@ fn the_keyring_reads_its_keys_itself() {
 #[serial_test::serial]
 fn a_unit_test_never_reads_an_exported_index() {
     let dir = tempfile::tempdir().unwrap();
-    for (name, value) in [
-        (crate::user_files::CONFIG_DIR_ENV, "/custom/exported"),
-        (crate::keystore::KEYS_FILE_ENV, "/custom/exported/keys.txt"),
-    ] {
-        let _env = crate::test_support::EnvGuard::with_user_files_in(dir.path()).set(name, value);
-        assert!(std::panic::catch_unwind(index::entries).is_err(), "{name}");
+    let home = || crate::test_support::EnvGuard::with_user_files_in(dir.path());
+    {
+        let _env = home().set(crate::keystore::KEYS_FILE_ENV, "/custom/exported/keys.txt");
+        assert!(std::panic::catch_unwind(index::entries).is_err());
     }
+    // This one counts only while no keys file is named.
+    let _env = home()
+        .set(crate::user_files::CONFIG_DIR_ENV, "/custom/exported")
+        .set(
+            crate::keystore::SOPS_AGE_KEY_FILE_ENV,
+            dir.path().join("keys.txt"),
+        )
+        .remove(crate::keystore::KEYS_FILE_ENV);
+    assert!(std::panic::catch_unwind(index::entries).is_err());
 }

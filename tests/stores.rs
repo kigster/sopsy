@@ -84,8 +84,8 @@ fn keychain_store_keeps_the_secret_off_disk_and_out_of_argv() {
     // sops < 3.11 rejects a key file with no identity, so the keychain index
     // is a sidecar and no keys file is written at all.
     assert!(!sb.keys_file().exists(), "keychain store wrote a keys file");
-    let index = sb.read("vaults.txt");
-    assert!(index.contains("\nkeychain age1"), "{index}");
+    let index = sb.read("sopsy-keychain.txt");
+    assert!(index.contains("\nage1"), "{index}");
     assert!(!index.contains("AGE-SECRET-KEY"), "secret leaked to disk");
     assert!(starts_with_age_secret(&sb.read("keyring.secret")));
     assert!(!sb.read("keyring.log").contains("AGE-SECRET-KEY"));

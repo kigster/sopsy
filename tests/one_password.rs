@@ -203,20 +203,6 @@ fn rotate_moves_a_keychain_key_to_1password() {
 }
 
 #[test]
-fn an_index_from_an_older_sopsy_still_decrypts_and_moves() {
-    let machine = Machine::new();
-    machine.init("keychain").assert().success();
-    let index = machine.sandbox.read("vaults.txt");
-    let old = index.replace("\nkeychain age1", "\nage1");
-    std::fs::write(machine.path().join("sopsy-keychain.txt"), &old).unwrap();
-    std::fs::remove_file(machine.path().join("vaults.txt")).unwrap();
-
-    machine.decrypt().assert().success().stdout(plaintext());
-    assert_eq!(machine.sandbox.read("vaults.txt"), index);
-    assert_eq!(machine.sandbox.read("sopsy-keychain.txt"), old);
-}
-
-#[test]
 fn a_locked_1password_is_explained() {
     let machine = Machine::with_key();
     machine.op.lock();
@@ -508,4 +494,25 @@ fn a_damaged_keys_file_does_not_hide_the_1password_key() {
         .success()
         .stdout(plaintext())
         .stderr(predicate::str::contains("is damaged"));
+}
+
+/// The list of vault keys is checked first, or the item would be left in
+/// 1Password for nothing.
+#[test]
+fn no_item_is_made_when_the_key_could_not_be_listed() {
+    let machine = Machine::with_key();
+    machine.op.take_calls();
+    std::fs::remove_file(machine.path().join("vaults.txt")).unwrap();
+    std::fs::create_dir(machine.path().join("vaults.txt")).unwrap();
+    machine
+        .sopsy()
+        .args(["join", "alan", "--store", "1password"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("could not read"));
+    let calls = machine.op.take_calls();
+    assert!(
+        !calls.iter().any(|call| call.contains("item create")),
+        "{calls:?}"
+    );
 }

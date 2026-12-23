@@ -1,16 +1,20 @@
-//! The vault index: which vault holds the secret of which public key.
+//! Which vault holds the secret of which public key.
 //!
-//! One line per key, `<vault-id> <public_key> [<locator>]`, in
-//! `vaults.txt` in sopsy's own directory ([`crate::user_files`]). `#` starts a
-//! comment. It holds no secret.
+//! Two lists, neither with a secret in it. `#` starts a comment.
 //!
-//! sopsy 2.3 and older kept `sopsy-keychain.txt` beside the user's keys file, one
-//! public key per line. Its
-//! keys are copied here the first time the index is read, and again whenever an
-//! older sopsy adds one. That file is left alone, so an older sopsy still works.
+//! - `sopsy-keychain.txt`, beside the user's keys file, has the keys in the OS
+//!   keyring, one public key per line. Older versions of sopsy read and write
+//!   it too, so versions can be mixed.
+//! - `vaults.txt` has the keys in every other vault, one line each:
+//!   `<vault-id> <public_key> [<locator>]`. It is in sopsy's own directory
+//!   ([`crate::user_files`]).
 //!
-//! Every change is made under a lock and replaces the file in one step, so a
-//! reader never sees half a file and two writers never drop each other's line.
+//! When the user names a keys file with `SOPSY_KEYS_FILE`, both are beside that
+//! file and nowhere else: that variable says exactly which keys to use, and a
+//! mistyped path must not fall back to others.
+//!
+//! No line is ever lost: a change gets everything the file holds, only adds to
+//! it, and replaces the file in one step.
 
 use std::fs::File;
 use std::io::ErrorKind;
@@ -18,12 +22,11 @@ use std::path::{Path, PathBuf};
 
 use super::VaultKind;
 use crate::error::{Error, Result};
-use crate::keystore::{Replacement, keys_file, link_target, read_regular_file};
+use crate::keystore::{self, Replacement, keys_file, link_target, read_regular_file};
 use crate::user_files;
 
-const INDEX_NAME: &str = "vaults.txt";
-const LEGACY_KEYCHAIN_INDEX_NAME: &str = "sopsy-keychain.txt";
-const LOCK_NAME: &str = "vaults.lock";
+const KEYCHAIN_LIST: &str = "sopsy-keychain.txt";
+const VAULTS_LIST: &str = "vaults.txt";
 
 /// How often a change starts again when another program changed the file.
 const ATTEMPTS: usize = 5;
@@ -41,8 +44,8 @@ pub(super) struct IndexEntry {
 }
 
 impl IndexEntry {
-    /// Read one line. `None` for a comment, a blank line, or a vault this
-    /// sopsy does not know (a newer one wrote it).
+    /// Read one line of `vaults.txt`. `None` for a comment, a blank line, or a
+    /// vault this sopsy does not know (a newer one wrote it).
     fn parse(line: &str) -> Option<Self> {
         let (vault_id, rest) = line.trim().split_once(char::is_whitespace)?;
         let vault = VaultKind::ALL
@@ -57,6 +60,9 @@ impl IndexEntry {
     }
 
     fn to_line(&self) -> String {
+        if self.vault == VaultKind::Keychain {
+            return self.public_key.clone();
+        }
         let mut line = format!("{} {}", self.vault.id(), self.public_key);
         if let Some(locator) = &self.locator {
             line.push(' ');
@@ -66,79 +72,103 @@ impl IndexEntry {
     }
 }
 
-/// The index file's path; `None` when sopsy has no directory of its own, without
-/// a home directory say.
-fn index_file() -> Option<PathBuf> {
-    user_files::path(INDEX_NAME)
-}
-
-/// Every key in the index, after copying over any the old keychain index has.
-pub(super) fn entries() -> Result<Vec<IndexEntry>> {
-    let contents = match index_file() {
-        Some(path) => read_or_empty(&path)?,
-        None => String::new(),
-    };
-    let missing = legacy_lines_missing_from(&contents)?;
-    if missing.is_empty() {
-        return Ok(parse(&contents));
+/// The file that lists the keys in `vault`; `None` when sopsy has no directory of
+/// its own, without a home directory say.
+fn list_of(vault: VaultKind) -> Option<PathBuf> {
+    if vault == VaultKind::Keychain {
+        Some(keys_file().with_file_name(KEYCHAIN_LIST))
+    } else if keystore::is_keys_file_named() {
+        Some(keys_file().with_file_name(VAULTS_LIST))
+    } else {
+        user_files::path(VAULTS_LIST)
     }
-    // Reading must work even where nothing can be written, such as a
-    // read-only home directory, so a failed copy is not an error.
-    let merged = update(|_| {}).map_or_else(|_| append(contents, &missing), |(_, merged)| merged);
-    Ok(parse(&merged))
 }
 
-/// Add `entry`, with `label` as a comment, and return the index file's path.
-/// An entry that is already there is left as it is.
+/// Every key in the lists that count now.
+pub(super) fn entries() -> Result<Vec<IndexEntry>> {
+    let mut entries = Vec::new();
+    let mut read = Vec::new();
+    for vault in VaultKind::ALL {
+        let Some(path) = list_of(vault).filter(|path| !read.contains(path)) else {
+            continue;
+        };
+        entries.extend(parse(vault, &read_or_empty(&path)?));
+        read.push(path);
+    }
+    Ok(entries)
+}
+
+/// Add `entry`, with `label` as a comment, and return the path of the list. An
+/// entry that is already there is left as it is.
 pub(super) fn register(label: &str, entry: &IndexEntry) -> Result<PathBuf> {
-    let (path, _) = update(|contents| {
-        if !parse(contents).contains(entry) {
+    update(entry.vault, |contents| {
+        if !parse(entry.vault, contents).contains(entry) {
             let label = label.replace(char::is_control, " ");
-            *contents = append(
-                std::mem::take(contents),
-                &[format!("# sopsy: {label}"), entry.to_line()],
-            );
+            append(contents, &format!("# sopsy: {label}"));
+            append(contents, &entry.to_line());
         }
-    })?;
-    Ok(path)
+    })
 }
 
-/// Change the index under its lock, copying the old keychain index first.
-/// Returns the index file's path and its new contents.
-///
-/// No line is ever lost: `change` gets everything the file holds, the file is
-/// replaced in one step, and the change starts again when a program that does
-/// not take the lock, such as an editor, wrote to it meanwhile.
-fn update(change: impl Fn(&mut String)) -> Result<(PathBuf, String)> {
-    let path = index_file().ok_or_else(|| {
+/// Fail when [`register`] could not add a key in `vault`. Goes as far as
+/// writing a temporary file beside the list, and changes nothing.
+pub(super) fn ensure_can_register(vault: VaultKind) -> Result<()> {
+    let (_, target) = prepare_list_of(vault)?;
+    let current = read_or_empty(&target)?;
+    Replacement::write(&target, current.as_bytes()).map_err(|err| {
+        Error::Validation(format!(
+            "sopsy could not add a new key to {}, so none was made: {err}",
+            target.display()
+        ))
+    })?;
+    Ok(())
+}
+
+/// The path of the list for `vault`, and the file at the end of the symlinks
+/// there, in a directory that exists.
+fn prepare_list_of(vault: VaultKind) -> Result<(PathBuf, PathBuf)> {
+    let path = list_of(vault).ok_or_else(|| {
         Error::Validation(
             "no home directory to keep sopsy's list of vault keys in: set SOPSY_CONFIG_DIR to an \
              absolute path"
                 .into(),
         )
     })?;
-    user_files::prepare_directory_of(&path)?;
-    let lock = File::options()
-        .create(true)
-        .append(true)
-        .open(path.with_file_name(LOCK_NAME))?;
-    lock.lock()?;
-
+    if path.parent() == keys_file().parent() {
+        keystore::prepare_directory_of(&path)?;
+    } else {
+        user_files::prepare_directory_of(&path)?;
+    }
     // A dotfile manager may link this file elsewhere: replace the file at the
     // end of the link, not the link.
     let target = link_target(&path)?;
     crate::real_home_guard::refuse_write(&target)?;
+    Ok((path, target))
+}
+
+/// Change the list for `vault` and return its path.
+///
+/// `change` starts again when a program that takes no lock, such as an editor
+/// or sopsy 2.3, wrote to the file meanwhile.
+fn update(vault: VaultKind, change: impl Fn(&mut String)) -> Result<PathBuf> {
+    let (path, target) = prepare_list_of(vault)?;
+    // The directory itself is locked, so no lock file is left beside the
+    // user's keys file. Some network file systems cannot do that; the check
+    // before the replacement still holds there.
+    let _lock = File::open(target.parent().unwrap_or(Path::new(".")))
+        .and_then(|directory| directory.lock().map(|()| directory))
+        .ok();
     for _ in 0..ATTEMPTS {
         let before = read_or_empty(&target)?;
-        let mut contents = append(before.clone(), &legacy_lines_missing_from(&before)?);
+        let mut contents = before.clone();
         change(&mut contents);
         if contents == before {
-            return Ok((path, contents));
+            return Ok(path);
         }
         let replacement = Replacement::write(&target, contents.as_bytes())?;
         if read_or_empty(&target)? == before {
             replacement.replace()?;
-            return Ok((path, contents));
+            return Ok(path);
         }
     }
     Err(Error::Validation(format!(
@@ -147,46 +177,28 @@ fn update(change: impl Fn(&mut String)) -> Result<(PathBuf, String)> {
     )))
 }
 
-/// The old keychain index as lines of this one, comments included, without
-/// the keys `contents` already lists. Empty when no key is missing.
-fn legacy_lines_missing_from(contents: &str) -> Result<Vec<String>> {
-    let legacy = read_or_empty(&keys_file().with_file_name(LEGACY_KEYCHAIN_INDEX_NAME))?;
-    let known = parse(contents);
-    let mut lines = Vec::new();
-    let mut comments = Vec::new();
-    for line in legacy.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        if line.starts_with('#') {
-            comments.push(line.to_string());
-            continue;
-        }
-        let entry = IndexEntry {
-            vault: VaultKind::Keychain,
-            public_key: line.to_string(),
-            locator: None,
-        };
-        if known.contains(&entry) {
-            comments.clear();
-        } else {
-            lines.append(&mut comments);
-            lines.push(entry.to_line());
-        }
+/// The keys in `contents`, the list for `vault`.
+fn parse(vault: VaultKind, contents: &str) -> Vec<IndexEntry> {
+    let lines = contents.lines().map(str::trim);
+    if vault != VaultKind::Keychain {
+        return lines.filter_map(IndexEntry::parse).collect();
     }
-    Ok(lines)
+    lines
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|public_key| IndexEntry {
+            vault,
+            public_key: public_key.to_string(),
+            locator: None,
+        })
+        .collect()
 }
 
-fn parse(contents: &str) -> Vec<IndexEntry> {
-    contents.lines().filter_map(IndexEntry::parse).collect()
-}
-
-fn append(mut contents: String, lines: &[String]) -> String {
-    for line in lines {
-        if !contents.is_empty() && !contents.ends_with('\n') {
-            contents.push('\n');
-        }
-        contents.push_str(line);
+fn append(contents: &mut String, line: &str) {
+    if !contents.is_empty() && !contents.ends_with('\n') {
         contents.push('\n');
     }
-    contents
+    contents.push_str(line);
+    contents.push('\n');
 }
 
 /// A missing file is empty; one that cannot be read is an error, because
@@ -206,9 +218,11 @@ fn read_or_empty(path: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keystore::KEYS_FILE_ENV;
     use crate::test_support::EnvGuard;
+    use VaultKind::{Keychain, OnePassword};
 
-    /// Point sopsy at a new directory for both files.
+    /// Point sopsy at a new directory: both lists are beside the named keys file.
     fn home() -> (tempfile::TempDir, EnvGuard) {
         let dir = tempfile::tempdir().unwrap();
         let env = EnvGuard::with_user_files_in(dir.path());
@@ -229,155 +243,140 @@ mod tests {
 
     #[test]
     fn lines_round_trip_and_the_rest_is_skipped() {
-        let in_keychain = entry(VaultKind::Keychain, "age1a", None);
-        let in_1password = entry(
-            VaultKind::OnePassword,
-            "age1b",
-            Some("op://v/i/f account=ada"),
-        );
+        let in_1password = entry(OnePassword, "age1b", Some("op://v/i/f account=ada"));
         let contents = format!(
-            "# sopsy: ada\n{}\n\n  {}  \n# keychain age1no\nfuturevault age1c x\nage1bare\n",
-            in_keychain.to_line(),
+            "# sopsy: ada\n\n  {}  \n# 1password age1no\nfuturevault age1c x\nage1bare\n",
             in_1password.to_line()
         );
-        assert_eq!(parse(&contents), [in_keychain, in_1password]);
+        assert_eq!(parse(OnePassword, &contents), [in_1password]);
+
+        let in_keychain = entry(Keychain, "age1a", None);
+        let contents = format!("# sopsy: ada\n\n  {}  \n# age1no\n", in_keychain.to_line());
+        assert_eq!(parse(Keychain, &contents), [in_keychain]);
+    }
+
+    /// The bytes sopsy 2.3 writes, so that it reads them too.
+    #[test]
+    #[serial_test::serial]
+    fn a_keychain_key_is_listed_as_an_older_sopsy_does() {
+        let (dir, _env) = home();
+        std::fs::write(dir.path().join(KEYCHAIN_LIST), "# sopsy: alan\nage1old").unwrap();
+        let path = register("ada", &entry(Keychain, "age1a", None)).unwrap();
+        assert_eq!(path, dir.path().join(KEYCHAIN_LIST));
+        assert_eq!(
+            read(&dir, KEYCHAIN_LIST),
+            "# sopsy: alan\nage1old\n# sopsy: ada\nage1a\n"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
     #[serial_test::serial]
     fn registering_twice_keeps_one_line_and_one_safe_comment() {
         let (dir, _env) = home();
-        let added = entry(VaultKind::OnePassword, "age1b", Some("op://v/i/password"));
+        let added = entry(OnePassword, "age1b", Some("op://v/i/password"));
         for _ in 0..2 {
-            let path = register("ada\nkeychain age1evil", &added).unwrap();
-            assert_eq!(path, dir.path().join(INDEX_NAME));
+            register("ada\n1password age1evil", &added).unwrap();
         }
         assert_eq!(
-            read(&dir, INDEX_NAME),
-            "# sopsy: ada keychain age1evil\n1password age1b op://v/i/password\n"
+            read(&dir, VAULTS_LIST),
+            "# sopsy: ada 1password age1evil\n1password age1b op://v/i/password\n"
         );
         assert_eq!(entries().unwrap(), [added]);
     }
 
+    /// Without `SOPSY_KEYS_FILE` the list is sopsy's own; with it, only what is
+    /// beside that file counts.
     #[test]
     #[serial_test::serial]
-    fn the_old_keychain_index_is_copied_on_first_read() {
-        let (dir, _env) = home();
-        let old = "# sopsy: ada\nage1a\n\n# sopsy: alan\nage1b";
-        std::fs::write(dir.path().join(LEGACY_KEYCHAIN_INDEX_NAME), old).unwrap();
-        let expected = ["age1a", "age1b"].map(|key| entry(VaultKind::Keychain, key, None));
-        for _ in 0..2 {
-            assert_eq!(entries().unwrap(), expected);
-            assert_eq!(
-                read(&dir, INDEX_NAME),
-                "# sopsy: ada\nkeychain age1a\n# sopsy: alan\nkeychain age1b\n"
-            );
-        }
-        assert_eq!(read(&dir, LEGACY_KEYCHAIN_INDEX_NAME), old);
-    }
+    fn a_named_keys_file_has_a_list_of_its_own() {
+        let (dir, env) = home();
+        let keys_file = dir.path().join("named/keys.txt");
+        let config = dir.path().join("config");
+        let env = env
+            .set(user_files::CONFIG_DIR_ENV, &config)
+            .remove(KEYS_FILE_ENV)
+            .set(keystore::SOPS_AGE_KEY_FILE_ENV, dir.path().join("keys.txt"));
+        let own = entry(OnePassword, "age1own", Some("op://v/own/password"));
+        assert_eq!(register("ada", &own).unwrap(), config.join(VAULTS_LIST));
 
-    /// An older sopsy keeps writing its own index; its new key joins ours, and
-    /// lines this sopsy does not understand stay.
-    #[test]
-    #[serial_test::serial]
-    fn a_key_an_older_sopsy_adds_later_is_picked_up() {
-        let (dir, _env) = home();
-        std::fs::write(
-            dir.path().join(INDEX_NAME),
-            "keychain age1a\nfuturevault age1f somewhere",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.path().join(LEGACY_KEYCHAIN_INDEX_NAME),
-            "# sopsy: ada\nage1a\n# sopsy: alan\nage1b\n",
-        )
-        .unwrap();
-        assert_eq!(entries().unwrap().len(), 2);
+        let _env = env.set(KEYS_FILE_ENV, &keys_file);
+        assert_eq!(entries().unwrap(), []);
+        let named = entry(OnePassword, "age1named", Some("op://v/named/password"));
         assert_eq!(
-            read(&dir, INDEX_NAME),
-            "keychain age1a\nfuturevault age1f somewhere\n# sopsy: alan\nkeychain age1b\n"
+            register("ada", &named).unwrap(),
+            keys_file.with_file_name(VAULTS_LIST)
         );
+        assert_eq!(entries().unwrap(), [named]);
     }
 
     #[test]
     #[serial_test::serial]
     fn writers_at_the_same_time_lose_no_line() {
-        let (dir, _env) = home();
-        std::fs::write(dir.path().join(LEGACY_KEYCHAIN_INDEX_NAME), "age1old\n").unwrap();
+        let (_dir, _env) = home();
         std::thread::scope(|scope| {
             for writer in 0..8 {
                 scope.spawn(move || {
                     let key = format!("age1n{writer}");
-                    register("ada", &entry(VaultKind::Keychain, &key, None)).unwrap();
+                    register("ada", &entry(Keychain, &key, None)).unwrap();
                 });
                 scope.spawn(|| entries().unwrap());
             }
         });
-        assert_eq!(entries().unwrap().len(), 9);
+        assert_eq!(entries().unwrap().len(), 8);
     }
 
-    #[cfg(unix)]
     #[test]
     #[serial_test::serial]
-    fn a_directory_that_cannot_be_written_still_reads() {
+    fn a_list_that_cannot_be_read_is_reported_early_and_never_written_over() {
         let (dir, _env) = home();
-        std::fs::write(dir.path().join(LEGACY_KEYCHAIN_INDEX_NAME), "age1a\n").unwrap();
-        // A directory where the lock file goes makes every write fail, for
-        // root too.
-        std::fs::create_dir(dir.path().join(LOCK_NAME)).unwrap();
-        assert_eq!(
-            entries().unwrap(),
-            [entry(VaultKind::Keychain, "age1a", None)]
-        );
-        assert!(!dir.path().join(INDEX_NAME).exists());
-        assert!(register("ada", &entry(VaultKind::Keychain, "age1b", None)).is_err());
+        for vault in VaultKind::ALL {
+            let list = list_of(vault).unwrap();
+            std::fs::write(&list, [0xff, 0xfe]).unwrap();
+            for err in [
+                ensure_can_register(vault).unwrap_err(),
+                register("ada", &entry(vault, "age1a", None)).unwrap_err(),
+                entries().unwrap_err(),
+            ] {
+                assert!(err.to_string().contains("could not read"), "{err}");
+            }
+            assert_eq!(std::fs::read(&list).unwrap(), [0xff, 0xfe]);
+            std::fs::remove_file(&list).unwrap();
+            ensure_can_register(vault).unwrap();
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        }
     }
 
     #[test]
     #[serial_test::serial]
-    fn an_unreadable_index_is_never_written_over() {
-        let (dir, _env) = home();
-        std::fs::write(dir.path().join(INDEX_NAME), [0xff, 0xfe]).unwrap();
-        let err = register("ada", &entry(VaultKind::Keychain, "age1a", None)).unwrap_err();
-        assert!(err.to_string().contains("could not read"), "{err}");
-        assert!(entries().is_err());
-        assert_eq!(
-            std::fs::read(dir.path().join(INDEX_NAME)).unwrap(),
-            [0xff, 0xfe]
-        );
-    }
-
-    #[test]
-    #[serial_test::serial]
-    fn without_a_directory_the_old_index_is_read_and_a_new_key_refused() {
+    fn without_a_directory_only_the_keychain_works() {
         let (dir, env) = home();
         // A relative directory names none.
-        let _env = env.set(user_files::CONFIG_DIR_ENV, "relative");
-        std::fs::write(dir.path().join(LEGACY_KEYCHAIN_INDEX_NAME), "age1a\n").unwrap();
-        let old = entry(VaultKind::Keychain, "age1a", None);
-        assert_eq!(entries().unwrap(), [old]);
-        let err = register("ada", &entry(VaultKind::Keychain, "age1b", None)).unwrap_err();
+        let _env = env
+            .set(user_files::CONFIG_DIR_ENV, "relative")
+            .remove(KEYS_FILE_ENV)
+            .set(keystore::SOPS_AGE_KEY_FILE_ENV, dir.path().join("keys.txt"));
+        let kept = entry(Keychain, "age1a", None);
+        register("ada", &kept).unwrap();
+        assert_eq!(entries().unwrap(), [kept]);
+        let err = ensure_can_register(OnePassword).unwrap_err();
         assert!(err.to_string().contains("SOPSY_CONFIG_DIR"), "{err}");
     }
 
     #[cfg(unix)]
     #[test]
     #[serial_test::serial]
-    fn a_linked_index_stays_linked_and_private() {
+    fn a_linked_list_stays_linked_and_private() {
         use std::os::unix::fs::PermissionsExt;
         let (dir, _env) = home();
         let dotfiles = tempfile::tempdir().unwrap();
         let real = dotfiles.path().join("vaults");
         std::fs::write(&real, "").unwrap();
-        let link = dir.path().join(INDEX_NAME);
+        let link = dir.path().join(VAULTS_LIST);
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        register("ada", &entry(VaultKind::Keychain, "age1a", None)).unwrap();
+        register("ada", &entry(OnePassword, "age1a", None)).unwrap();
         assert!(link.is_symlink());
-        assert!(
-            std::fs::read_to_string(&real)
-                .unwrap()
-                .contains("keychain age1a")
-        );
+        assert!(std::fs::read_to_string(&real).unwrap().contains("age1a"));
         let mode = std::fs::metadata(&real).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
@@ -387,29 +386,26 @@ mod tests {
     #[serial_test::serial]
     fn a_line_another_program_adds_meanwhile_is_kept() {
         let (dir, _env) = home();
-        let index = dir.path().join(INDEX_NAME);
+        let list = dir.path().join(KEYCHAIN_LIST);
         let runs = std::cell::Cell::new(0);
-        update(|contents| {
+        update(Keychain, |contents| {
             if runs.replace(runs.get() + 1) == 0 {
-                std::fs::write(&index, "keychain age1editor\n").unwrap();
+                std::fs::write(&list, "age1editor\n").unwrap();
             }
-            contents.push_str("keychain age1ours\n");
+            contents.push_str("age1ours\n");
         })
         .unwrap();
         assert_eq!(runs.get(), 2);
-        assert_eq!(
-            read(&dir, INDEX_NAME),
-            "keychain age1editor\nkeychain age1ours\n"
-        );
+        assert_eq!(read(&dir, KEYCHAIN_LIST), "age1editor\nage1ours\n");
 
         // One that never stops writing is left in peace.
-        let err = update(|contents| {
+        let err = update(Keychain, |contents| {
             runs.set(runs.get() + 1);
-            std::fs::write(&index, runs.get().to_string()).unwrap();
+            std::fs::write(&list, runs.get().to_string()).unwrap();
             contents.push('x');
         })
         .unwrap_err();
         assert!(err.to_string().contains("keeps changing"), "{err}");
-        assert_eq!(read(&dir, INDEX_NAME), runs.get().to_string());
+        assert_eq!(read(&dir, KEYCHAIN_LIST), runs.get().to_string());
     }
 }

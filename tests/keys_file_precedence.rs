@@ -153,11 +153,4 @@ fn a_keyring_only_setup_drops_the_inherited_key_file() {
         .env("SOPS_AGE_KEY_FILE", &inherited)
         .env("SOPSY_KEYCHAIN_BIN", &keyring);
     assert_eq!(child_env(&mut cmd), "KEYFILE=<unset>\nAGEKEY=dummy");
-    // It could be a typo as well, so sopsy says which file it did not find.
-    let stderr = cmd.output().unwrap().stderr;
-    let stderr = String::from_utf8_lossy(&stderr);
-    assert!(
-        stderr.contains("missing.txt, which does not exist"),
-        "{stderr}"
-    );
 }

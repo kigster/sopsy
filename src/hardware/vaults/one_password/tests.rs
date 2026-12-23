@@ -349,10 +349,12 @@ fn an_error_that_echoes_the_secret_is_redacted() {
 #[serial_test::serial]
 fn a_saved_key_that_cannot_be_indexed_says_where_it_is() {
     let fake = Fake::new();
-    std::fs::create_dir(fake.path().join("vaults.lock")).unwrap();
+    std::fs::create_dir(fake.path().join("vaults.txt")).unwrap();
+    assert!(VaultKind::OnePassword.ensure_can_record().is_err());
     let err = save_key().unwrap_err().to_string();
     assert!(
-        err.contains("saved in 1Password (op://myvault/item0/password)"),
+        err.contains("saved in 1Password (op://myvault/item0/password)")
+            && err.contains("delete it there"),
         "{err}"
     );
 }

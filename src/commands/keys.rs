@@ -75,8 +75,9 @@ pub(crate) fn generate(
     warn_if_weak(ui, store, key.store.store().is_none(), allowed);
     // Before a key is made, or it would exist with nowhere to save its handle.
     crate::real_home_guard::refuse_write(&crate::keystore::keys_file())?;
-    if store.kind() == StoreKind::Hardware {
-        crate::keystore::ensure_can_store()?;
+    match store {
+        Store::Vault(vault) => vault.ensure_can_record()?,
+        Store::Enclave | Store::YubiKey => crate::keystore::ensure_can_store()?,
     }
     let placement = place_in_vault(ui, key, store)?;
 

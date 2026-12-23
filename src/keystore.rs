@@ -33,7 +33,6 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Once;
 
 use crate::error::{Error, Result};
 use crate::hardware::vaults::{self, SopsIdentities};
@@ -87,6 +86,12 @@ pub fn keys_file() -> PathBuf {
     let path = resolve_keys_file();
     crate::real_home_guard::assert_test_path(&path);
     path
+}
+
+/// Whether the user names the keys file to use with [`KEYS_FILE_ENV`]. Then only
+/// that file counts, and what is listed beside it.
+pub(crate) fn is_keys_file_named() -> bool {
+    std::env::var_os(KEYS_FILE_ENV).is_some()
 }
 
 fn resolve_keys_file() -> PathBuf {
@@ -316,9 +321,8 @@ fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
 ///   `SOPS_AGE_KEY_FILE`.
 /// - A `SOPSY_KEYS_FILE` that does not exist is still handed to `sops`, so a
 ///   mistyped or vanished path fails loudly instead of falling back to another
-///   identity. The one exception is a vault-only setup (some key comes from a
-///   vault, and there is no file): then the inherited variable is removed, with
-///   a warning.
+///   identity. The one exception is a vault-only setup (a key listed beside that
+///   path comes from a vault): then the inherited variable is removed.
 /// - Keys kept in the OS keyring are read and handed to this child process
 ///   only, via `SOPS_AGE_KEY`; `sops` merges them with the key file.
 /// - Keys kept in 1Password are not read here: `sops` gets a command that
@@ -331,7 +335,6 @@ fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
 /// A user-supplied `SOPS_AGE_KEY` (e.g. a restored break-glass key) is never
 /// touched.
 pub fn configure_sops_env(cmd: &mut Command) {
-    static MISSING_KEYS_FILE: Once = Once::new();
     if std::env::var_os(SOPS_AGE_KEY_ENV).is_some() {
         return;
     }
@@ -353,18 +356,10 @@ pub fn configure_sops_env(cmd: &mut Command) {
         cmd.env(SOPS_AGE_KEY_ENV, secrets.join("\n"));
         return;
     }
-    let explicit = std::env::var_os(KEYS_FILE_ENV).is_some();
+    let explicit = is_keys_file_named();
     if path.exists() || (explicit && !has_vault_key) {
         cmd.env(SOPS_AGE_KEY_FILE_ENV, &path);
     } else if explicit {
-        // The vaults do not depend on the keys file, so this may be a typo.
-        MISSING_KEYS_FILE.call_once(|| {
-            crate::ui::stderr::warn(format!(
-                "{KEYS_FILE_ENV} names {}, which does not exist; sops gets only the keys in your \
-                 vaults",
-                path.display()
-            ));
-        });
         cmd.env_remove(SOPS_AGE_KEY_FILE_ENV);
     }
     if !secrets.is_empty() {

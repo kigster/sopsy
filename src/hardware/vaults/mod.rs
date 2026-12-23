@@ -107,6 +107,12 @@ impl VaultKind {
         self.adapter().prepare(request)
     }
 
+    /// Fail when [`Self::save`] could not record a key. For use before the key
+    /// is made, which would otherwise be left in the vault for nothing.
+    pub fn ensure_can_record(self) -> Result<()> {
+        index::ensure_can_register(self)
+    }
+
     /// Save `key` at `placement` and record it in the index. Returns a
     /// description of where it went.
     pub fn save(self, key: &NewKey<'_>, placement: &Placement) -> Result<String> {
@@ -123,7 +129,8 @@ impl VaultKind {
                 path.display()
             )),
             Err(err) => Err(Error::Validation(format!(
-                "the key is saved in {}{}, but sopsy could not record that: {err}",
+                "the key is saved in {}{}, but sopsy could not record that, so it is not used; \
+                 delete it there and try again: {err}",
                 self.display_name(),
                 entry
                     .locator
