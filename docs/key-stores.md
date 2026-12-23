@@ -257,7 +257,7 @@ An age key lives in the YubiKey's PIV application, so sopsy needs a model that h
 
 - **Recognizing one.** The USB name is enough for most YubiKeys. A FIDO Edition with firmware 5.8 and a YubiKey 5 with OTP switched off are both called `YubiKey FIDO+CCID`, so sopsy asks `ykman` about those.
 - **No PIV.** `sopsy doctor` and `--store yubikey` say so and name the model, and `auto` goes on to the next store. sopsy does not count such a YubiKey when it asks which one to use.
-- **PIV switched off.** `ykman config usb --enable PIV` switches it on.
+- **PIV switched off.** `ykman config usb --enable PIV` switches it on. With more than one YubiKey plugged in, say which: `ykman --device SERIAL config usb --enable PIV`, where `ykman list` shows each serial.
 - **sopsy cannot tell,** because `ykman` is not installed or gives no clear answer: `doctor` says so instead of "available". `auto` and `--store yubikey` use the YubiKey after a warning. If it has no PIV after all, making the key fails. Pick another store with `--store`, or install `ykman` with `sopsy deps`.
 
 ### Which YubiKey key types sopsy makes

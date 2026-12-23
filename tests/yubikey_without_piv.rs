@@ -140,7 +140,7 @@ fn piv_that_is_switched_off_is_named_with_the_way_to_switch_it_on() {
         .assert()
         .failure()
         .stderr(contains("PIV, which sopsy needs, is switched off"))
-        .stderr(contains("ykman config usb --enable PIV"));
+        .stderr(contains("`ykman config usb --enable PIV`"));
     assert!(!fixture.made_a_yubikey_key());
 }
 
@@ -212,4 +212,18 @@ fn two_yubikeys_of_one_model_give_the_reason_once() {
     let output = fixture.sopsy(&NEW_YUBIKEY_KEY).assert().failure();
     let error = String::from_utf8_lossy(&output.get_output().stderr).into_owned();
     assert_eq!(error.matches(NO_PIV).count(), 1, "{error}");
+}
+
+/// With more than one plugged in, `ykman` must be told which.
+#[test]
+fn the_way_to_switch_piv_on_names_the_device_when_there_are_several() {
+    let advice = "`ykman --device SERIAL config usb --enable PIV`";
+    let second = BIO_ON_MACOS.replace("01100000", "01300000");
+    let two = Fixture::new(&[BIO_ON_MACOS, &second], &[FIVE_LISTED, BIO_LISTED])
+        .piv("22222222", "Disabled     ");
+    two.sopsy(&["doctor"])
+        .assert()
+        .success()
+        .stdout(contains(advice))
+        .stdout(contains("22222222").not());
 }
