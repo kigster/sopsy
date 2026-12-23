@@ -7,7 +7,7 @@ The keys file (`keys.txt`) lists a member's own age identities. A Secure Enclave
 - **Only valid identities are saved.** sopsy makes the checks `sops` and age make: the Bech32 text and checksum, the plugin name, the length of a secret key. It checks all the lines it adds, so a line break in a name cannot add a bad one.
 - **A change is one step.** The new file is written beside the old one, synced, and renamed over it with mode 0600. When `keys.txt` is a symlink, the link stays and its target is replaced.
 - **Two runs at once lose nothing.** sopsy takes a lock in the backups directory, not beside `keys.txt`, which belongs to `sops`. An editor or a plugin takes no lock, so sopsy also compares the file just before the rename and starts again when it changed.
-- **sopsy checks that it can add to the file before it makes a hardware key.** Otherwise a file it refuses (encrypted, too large, a pipe) would cost a YubiKey slot on every try.
+- **sopsy checks that it can add to the file before it makes a hardware key.** Otherwise a file it refuses (encrypted, too large, a pipe, one it cannot write) would cost a YubiKey slot on every try. The check takes the steps of the save: it creates the folder or repairs its mode, and writes an empty temporary file there. A name with a line break is refused before any kind of key is made.
 - **Only a regular file of up to 1 MiB is read.** Reading a pipe would take the keys away from `sops`.
 
 ## Backups

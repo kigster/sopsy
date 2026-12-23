@@ -60,6 +60,7 @@ pub(crate) fn generate(
     extra_args: &[String],
     next: NextStep,
 ) -> Result<GeneratedIdentity> {
+    crate::keystore::check_label(label)?;
     let store = choose_store(ui, key, allowed)?;
     if store == Store::YubiKey && key.post_quantum.key_type() == age::KeyType::PostQuantum {
         key_tools::offer_post_quantum_plugin(ui)?;
