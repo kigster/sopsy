@@ -27,6 +27,12 @@ pub(super) fn confirm(ui: &Ui, args: &InitArgs, root: &Path, existing: &Existing
             "Other encrypted files are not re-keyed: they stay readable by the people they are \
              encrypted for now, and by nobody else.",
         );
+    } else if matches!(existing, Existing::Unreadable(_)) {
+        ui.warn(format!(
+            "The `encrypted_globs` in {CONFIG_FILE_NAME} cannot be read, so there may be other \
+             encrypted files that sopsy does not see. They are not re-keyed: only the people they \
+             are encrypted for now can read them."
+        ));
     }
     if ui.consents_to_starting_over() {
         return Ok(());

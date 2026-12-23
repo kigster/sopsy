@@ -498,6 +498,96 @@ fn overwrite_replaces_an_unreadable_file_and_keeps_an_ignored_copy() {
     }
 }
 
+/// The globs of an unreadable `.sopsy.yml` are unknown, so a file only they
+/// select is never found: say that there may be one.
+#[test]
+fn overwrite_says_that_an_unreadable_file_may_hide_encrypted_files() {
+    let repository = Repository::new();
+    std::fs::create_dir(repository.path("deep")).unwrap();
+    std::fs::rename(
+        repository.path("config/app.env.encrypted"),
+        repository.path("deep/app.enc"),
+    )
+    .unwrap();
+    std::fs::remove_file(repository.path(".sops.yaml")).unwrap();
+    let ada = repository.ada.public_key.as_str();
+    let overwrite = ["--overwrite", "-A", "any", "-p", ada];
+
+    repository.edit_only(|raw| raw.replace("deep/*.encrypted", "deep/*.enc") + "x: 1\nx: 2\n");
+    let printed = repository.succeeds(&[&INIT, &overwrite]);
+    assert!(
+        printed.contains("there may be other encrypted files"),
+        "{printed}"
+    );
+
+    // The new file can be read and selects nothing else, so nothing is hidden.
+    let printed = repository.succeeds(&[&INIT, &overwrite]);
+    assert!(!printed.contains("ther encrypted files"), "{printed}");
+}
+
+/// Nothing says who the members are, and a newcomer's key opens none of the
+/// files that are here.
+#[test]
+fn a_first_init_lists_the_encrypted_files_it_cannot_open() {
+    let repository = Repository::new();
+    for name in [".sopsy.yml", ".sopsy.sha", ".sops.yaml"] {
+        std::fs::remove_file(repository.path(name)).unwrap();
+    }
+    // Neither is encrypted.
+    std::fs::write(repository.path("notes.encrypted"), "plain\n").unwrap();
+    std::fs::write(repository.path("notes.txt"), "ENC[\n").unwrap();
+    let newcomer = repository.newcomer("newcomer").public_key;
+    let before = repository.files();
+
+    // Refused at the first thing it needs, and the files are already listed.
+    let output = repository
+        .sopsy()
+        .env("SOPSY_SOPS_BIN", "/nonexistent/sops")
+        .args(INIT)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert!(printed.contains("a new key cannot read them"), "{printed}");
+    let listed: Vec<&str> = printed
+        .lines()
+        .filter(|line| line.contains("  - "))
+        .collect();
+    assert_eq!(listed.len(), 2, "{printed}");
+    assert!(listed[0].ends_with("  - .env.encrypted"), "{printed}");
+    assert!(
+        listed[1].ends_with("  - config/app.env.encrypted"),
+        "{printed}"
+    );
+    assert!(repository.files() == before);
+
+    let printed = repository.succeeds(&[&INIT, &["-A", "any", "-p", &newcomer]]);
+    assert!(
+        printed.contains("not encrypted for the key you passed"),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("  - config/app.env.encrypted"),
+        "{printed}"
+    );
+    assert!(printed.contains("from git"), "{printed}");
+}
+
+/// The former admin's key opens every file, so there is nothing to warn about.
+#[test]
+fn a_first_init_is_quiet_about_files_the_key_opens() {
+    let repository = Repository::new();
+    for name in [".sopsy.yml", ".sopsy.sha", ".sops.yaml"] {
+        std::fs::remove_file(repository.path(name)).unwrap();
+    }
+    let ada = repository.ada.public_key.as_str();
+    let printed = repository.succeeds(&[&INIT, &["-A", "any", "-p", ada]]);
+    assert!(
+        !printed.contains("already has encrypted files"),
+        "{printed}"
+    );
+}
+
 #[test]
 fn git_stages_only_what_a_flag_changed() {
     let repository = Repository::new();
