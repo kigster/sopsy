@@ -176,6 +176,13 @@ fn real_home() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").map(Into::into)
 }
 
+/// Where sopsy keeps the developer's own list files, for tests that check they
+/// are refused.
+#[cfg(test)]
+pub(crate) fn developers_config_directory() -> PathBuf {
+    real_home().unwrap().join(".config/sopsy")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

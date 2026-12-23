@@ -170,6 +170,7 @@ Secrets reach your programs without a plaintext file: `sopsy run` puts them in o
 - **Config integrity checksum** - `.sopsy.sha` (SHA-256 of `.sopsy.yml` + the admin public key) is refreshed on every write and verified on every read, so hand edits are surfaced instead of silently trusted; `sopsy doctor` repairs it.
 - **SOPS key rotation** - every membership change re-wraps the existing secrets via `sops updatekeys`.
 - **Safe defaults & a CI gate** - `sopsy check` enforces nine hygiene invariants and exits non-zero on any violation.
+- **A list of your projects** - sopsy notes, on your machine only, the folders you use it in, so a later release can rotate your key in all of them. It holds no secrets; `SOPSY_REMEMBER_PROJECTS=0` turns it off ([details](docs/how-it-works.md#the-list-of-your-projects)).
 - **`--git` staging** - a global flag that `git add`s exactly the files a command changed and prints ready-to-paste commit/push/PR instructions ([details](docs/commands.md#global-flags)).
 - **Readable, colorful output** - key moments (init complete, members approved, ceremony hand-offs, check failures) render as full-width colored banners; with `--no-color`, pipes, or `NO_COLOR` they degrade to plain bordered boxes so logs stay clean.
 
@@ -318,7 +319,7 @@ The CLI is `clap`-based, so `sopsy --help` and `sopsy <command> --help` are alwa
 
 | Document | What it covers |
 | --- | --- |
-| [How sopsy works](docs/how-it-works.md) | The [encryption and team onboarding flow](docs/how-it-works.md#encryption--team-onboarding-flow), the architecture, the `init` bootstrap flow, how encryption flows, the files sopsy manages, and why it works on real files only. |
+| [How sopsy works](docs/how-it-works.md) | The [encryption and team onboarding flow](docs/how-it-works.md#encryption--team-onboarding-flow), the architecture, the `init` bootstrap flow, how encryption flows, the files sopsy manages, the list of your projects, and why it works on real files only. |
 | [Key stores](docs/key-stores.md) | How sopsy picks a key store; Secure Enclave, YubiKey and keychain keys; moving off the old `file` store; break-glass keys; post-quantum keys. |
 | [Team scenarios](docs/team-scenarios.md) | One team, several key stores: the repository's store policy, and cutting down Touch ID and PIN prompts across worktrees with direnv. |
 | [Command reference](docs/commands.md) | Every command and flag, the global flags and the environment variables. |

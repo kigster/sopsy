@@ -17,6 +17,8 @@ pub fn run(ui: &Ui, args: &DotenvRunArgs) -> Result<()> {
     let mode = Inheritance::from_flags(args.with_current_env, args.ignore_disallow_list);
     let lists = environment::lists_for(mode)?;
     let vars = shell_variables(ui, &args.file, &lists)?;
+    // Before any plaintext is on disk, and before the shell replaces sopsy.
+    crate::projects::remember_current();
     let inherited = environment::inherited(mode, &lists, std::env::vars_os());
     let temp = shell::write_temp_file(&exports::export_lines(&vars))?;
     let command = shell::shell_command(&temp, &args.command, inherited);

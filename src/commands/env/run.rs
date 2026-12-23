@@ -34,6 +34,8 @@ pub fn run(ui: &Ui, args: &RunArgs) -> Result<()> {
 
     let files: Vec<&Path> = args.files.iter().map(PathBuf::as_path).collect();
     let vars = decrypt_variables(ui, &files, args.file_type)?;
+    // Now, because the command is about to replace sopsy.
+    crate::projects::remember_current();
 
     if args.pristine {
         // stdout belongs to the command, so this goes to stderr. sopsy is

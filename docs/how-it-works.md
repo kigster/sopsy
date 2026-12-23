@@ -104,6 +104,8 @@ flowchart TD
 | `hardware/`   | Private-key stores: `enclave.rs` wraps `age-plugin-se`, `yubikey.rs` wraps `age-plugin-yubikey` (and `ykman`), `keychain.rs` wraps `security` / `secret-tool`. |
 | `keystore.rs` | The per-user `keys.txt` that holds identity handles, and the `SOPS_AGE_KEY_FILE` it points `sops` at.            |
 | `age.rs`      | Wraps `age-keygen` for portable keys (break-glass and CI).                                                       |
+| `projects/`   | The [list of your projects](#the-list-of-your-projects), checked after a command succeeds.                       |
+| `user_files/` | Finds sopsy's own per-user directory, and reads and appends to CSV files there.                                  |
 | `git/`        | Repo root, tracked files, ignore status, `.gitignore` editing.                                                   |
 | `error.rs`    | `Error`/`Result`; the binary maps any `Err` to a non-zero exit.                                                  |
 
@@ -192,6 +194,36 @@ creation_rules:
   - path_regex: '\.encrypted$'
     age: 'age1se1qg8vw…'
 ```
+
+## The list of your projects
+
+sopsy remembers which projects you use it in, so that a later release can rotate your key in all of them at once. After a command succeeds in a git repository with a `.sopsy.yml`, sopsy checks that the repository is on the list and adds it if it is not.
+
+**Where:** `projects.csv` in `$XDG_CONFIG_HOME/sopsy/`, or in `~/.config/sopsy/` when that variable is unset, on macOS too. `SOPSY_CONFIG_DIR` names another directory. Only you can read it (mode 0600). It may be a symlink, for example into your dotfiles.
+
+**What:** one row per project, and nothing else about it.
+
+| Column | Value |
+| --- | --- |
+| `first_used` | When sopsy added the project, in UTC. |
+| `location` | The kind of storage it is on: `local`, `mounted`, `network` or `unknown`. |
+| `mount_point` | Where that storage is mounted, for `mounted` and `network`. |
+| `path` | The root of the repository. For a linked git worktree, the main checkout. |
+
+**Privacy:** the list holds no secrets, keys or names, and sopsy never sends it anywhere. It does show anyone who can read your files which folders you keep secrets in. If you back up or publish your dotfiles, leave it out.
+
+**Turning it off:** set `SOPSY_REMEMBER_PROJECTS=0`, and delete the file if you like. sopsy also skips it whenever `CI` is set.
+
+During the same check, sopsy drops the projects that are gone, which depends on the location:
+
+| Location | Meaning | Dropped when |
+| --- | --- | --- |
+| `local` | The volume that holds `/` or your home directory. | The folder or its `.sopsy.yml` is gone. |
+| `mounted` | Any other volume of this machine, internal or external. | The same, but only while the volume is mounted. |
+| `network` | NFS, SMB, sshfs and the like. | Never. sopsy does not even look, since a dead server could hang it. |
+| `unknown` | sopsy could not tell. | Never. |
+
+A project that comes back is added again the next time you use sopsy in it. Rows sopsy does not understand stay as they are. The check prints nothing, and if the file cannot be read or written, your command works as usual.
 
 ## Why sopsy works on real files only
 
