@@ -67,7 +67,13 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 > [!WARNING]
 >
 > <details>
-> <summary><h4>Breaking changes between 2.0.0 → 2.4.0</h4></summary>
+> <summary><h4>Breaking changes between 2.0.0 → 2.4.1</h4></summary>
+>
+> **Breaking changes between 2.4.0 → 2.4.1**
+>
+> - **`sopsy edit` refuses when a damaged `keys.txt` holds a private key,** such as `AGE-SECRET-KEY-…`, since your editor would inherit it. Repair the line the error names. With only Secure Enclave and YubiKey handles in the file, `edit` works as before.
+> - **`sopsy init` with a `SOPSY_KEYS_FILE` that supplies no key stops before it writes to the repository,** when it is about to make the break-glass key. Correct the path, or unset the variable. With `--no-emergency-keys` or `-y` it goes on as before.
+> - **A folder of your own for the keys file is no longer closed to mode 0700.** This is the folder of a file that `SOPSY_KEYS_FILE` or `SOPS_AGE_KEY_FILE` names, unless sopsy creates it. `sopsy doctor` warns when other users can write there. The default folder is closed as before.
 >
 > **Breaking changes between 2.3.0 → 2.4.0**
 >
@@ -226,7 +232,7 @@ brew install sops age age-plugin-se age-plugin-yubikey ykman   # age-plugin-se: 
 
 > [!TIP]
 >
-> If you installed sopsy via `brew install kigster/tap/sopsy`, these are pulled in automatically - you can skip this section. On Linux, run `sopsy deps` once: it adds `age-plugin-se`, which encrypts to a teammate's `age1se1…` key, if it is missing.
+> If you installed sopsy via `brew install kigster/tap/sopsy`, these are pulled in automatically - you can skip this section.
 
 | Tool                 | Purpose                                                          |
 | -------------------- | ---------------------------------------------------------------- |
@@ -255,7 +261,7 @@ New software and portable keys are post-quantum, and every member needs **sops 3
 brew install kigster/tap/sopsy
 ```
 
-This is the simplest path: it installs a **prebuilt binary** (no Rust toolchain required) **and** pulls the tools sopsy orchestrates - `sops`, `age`, `age-plugin-yubikey`, `ykman` and, on macOS 26 or newer, `age-plugin-se` - automatically, on macOS and on Linux (Homebrew on Linux). You can skip the [Prerequisites](#prerequisites) step on a Mac; on Linux, `sopsy deps` adds `age-plugin-se` if it is missing.
+This is the simplest path: it installs a **prebuilt binary** (no Rust toolchain required) **and** pulls the tools sopsy orchestrates - `sops`, `age`, `age-plugin-yubikey`, `ykman` and, on macOS 26 or newer, `age-plugin-se` - automatically, on macOS and on Linux (Homebrew on Linux). On Linux the formula installs `age-plugin-se` too, which encrypts to a teammate's `age1se1…` key. You can skip the [Prerequisites](#prerequisites) step.
 
 > [!IMPORTANT]
 >
