@@ -14,8 +14,8 @@
 //!    `keys.txt` that `sops` auto-discovers, and [`restore`] brings back one of
 //!    the [`backups`] made before each change.
 //! 2. [`configure_sops_env`] points `sops` at that file via
-//!    `SOPS_AGE_KEY_FILE`, so discovery is deterministic across `sops`/`age`
-//!    versions and platforms. `SOPSY_KEYS_FILE` wins over an inherited
+//!    `SOPS_AGE_KEY_FILE`, unless `sops` reads it anyway or needs its
+//!    identities in another order ([`file_order`]). `SOPSY_KEYS_FILE` wins over an inherited
 //!    `SOPS_AGE_KEY_FILE`. Keys in a vault ([`crate::hardware::vaults`])
 //!    reach `sops` through `SOPS_AGE_KEY` or `SOPS_AGE_KEY_CMD`. A user-supplied
 //!    `SOPS_AGE_KEY` turns all of this off.
@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Once;
 
+use crate::access::EncryptedFile;
 use crate::error::{Error, Result};
 use crate::hardware::vaults;
 use crate::key_command::{self, KEY_COMMAND_ENV};
@@ -44,6 +45,7 @@ mod bech32;
 mod bound;
 mod change;
 mod contents;
+mod file_order;
 mod files;
 mod folder;
 mod health;
@@ -53,6 +55,7 @@ mod public_key;
 mod restore;
 #[cfg(test)]
 pub(crate) mod samples;
+mod sops_default;
 mod sources;
 mod used_first;
 
@@ -87,6 +90,10 @@ pub const SOPS_AGE_KEY_ENV: &str = "SOPS_AGE_KEY";
 /// `SOPS_AGE_KEY_FILE` and the platform default; used by tests to keep identities out of the real per-user
 /// keys file, and available to anyone who wants sopsy to manage a separate file.
 pub const KEYS_FILE_ENV: &str = "SOPSY_KEYS_FILE";
+/// Where sopsy tells what `sops` starts, such as `sopsy vault-key`, which keys
+/// file it is when it takes [`SOPS_AGE_KEY_FILE_ENV`] from their environment.
+/// The lists of vault keys are kept beside that file. Not for users to set.
+const WITHHELD_KEYS_FILE_ENV: &str = "SOPSY_WITHHELD_KEYS_FILE";
 
 /// The user's home directory, if discoverable.
 pub(crate) fn home_dir() -> Option<PathBuf> {
@@ -118,7 +125,8 @@ fn resolve_keys_file() -> PathBuf {
     if let Some(explicit) = named::named() {
         return PathBuf::from(explicit);
     }
-    if let Some(explicit) = std::env::var_os(SOPS_AGE_KEY_FILE_ENV) {
+    let inherited = [SOPS_AGE_KEY_FILE_ENV, WITHHELD_KEYS_FILE_ENV];
+    if let Some(explicit) = inherited.iter().find_map(std::env::var_os) {
         return PathBuf::from(explicit);
     }
     default_keys_file()
@@ -350,13 +358,20 @@ fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
 }
 
 /// Point `cmd` (a `sops` invocation) at the local identities, unless the user
-/// already supplied a literal key.
+/// already supplied a literal key. `opened` is the file `sops` is to decrypt, if
+/// it is to decrypt one.
 ///
 /// - `SOPS_AGE_KEY_FILE` is set to the [`keys_file`] (hardware handles, and
-///   any secret key an older sopsy left there) when it exists, which removes any ambiguity about the
-///   platform default path across `sops`/`age` versions. Since [`keys_file`]
-///   prefers [`KEYS_FILE_ENV`], `SOPSY_KEYS_FILE` replaces an inherited
-///   `SOPS_AGE_KEY_FILE`.
+///   any secret key an older sopsy left there) when it exists. Since
+///   [`keys_file`] prefers [`KEYS_FILE_ENV`], `SOPSY_KEYS_FILE` replaces an
+///   inherited `SOPS_AGE_KEY_FILE`.
+/// - A [`keys_file`] that `sops` reads anyway, its default one, is not named to
+///   it, and an inherited variable is removed: `sops` would offer every
+///   identity in it twice.
+/// - For any other keys file, when an identity for `opened` is below one that is
+///   not, the identities go in `SOPS_AGE_KEY` instead, those for `opened`
+///   first ([`file_order`]). Only a file of Secure Enclave and YubiKey handles
+///   alone goes there this way, so never a secret.
 /// - A `SOPSY_KEYS_FILE` that does not exist is still handed to `sops`, unless a
 ///   key listed beside that path comes from a vault: then the inherited variable
 ///   is removed. `sops` alone would not fail over such a path, so
@@ -373,6 +388,11 @@ fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
 /// A user-supplied `SOPS_AGE_KEY` (e.g. a restored break-glass key) is never
 /// touched.
 pub fn configure_sops_env(cmd: &mut Command) {
+    configure_sops_env_opening(cmd, None);
+}
+
+/// [`configure_sops_env`] for a `sops` that is to decrypt `opened`.
+pub(crate) fn configure_sops_env_opening(cmd: &mut Command, opened: Option<&Path>) {
     if std::env::var_os(SOPS_AGE_KEY_ENV).is_some() {
         return;
     }
@@ -392,15 +412,17 @@ pub fn configure_sops_env(cmd: &mut Command) {
         Err(err) => crate::ui::stderr::warn(format!("your vault keys are not used: {err}")),
     }
     let path = keys_file();
-    let from_file = identities_of_damaged_file(&path);
+    let from_file = identities_for_variable(&path, opened);
     if !from_file.is_empty() {
-        cmd.env_remove(SOPS_AGE_KEY_FILE_ENV);
+        withhold_keys_file(cmd, &path);
         secrets.extend(from_file);
         cmd.env(SOPS_AGE_KEY_ENV, secrets.join("\n"));
         return;
     }
     let explicit = is_keys_file_named();
-    if path.exists() || (explicit && !has_vault_key) {
+    if sops_default::is_surely_read_by_sops(&path) {
+        withhold_keys_file(cmd, &path);
+    } else if path.exists() || (explicit && !has_vault_key) {
         cmd.env(SOPS_AGE_KEY_FILE_ENV, &path);
     } else if explicit {
         cmd.env_remove(SOPS_AGE_KEY_FILE_ENV);
@@ -408,6 +430,13 @@ pub fn configure_sops_env(cmd: &mut Command) {
     if !secrets.is_empty() {
         cmd.env(SOPS_AGE_KEY_ENV, secrets.join("\n"));
     }
+}
+
+/// Keep `sops` from reading the keys file at `path` a second time, or in its
+/// own order.
+fn withhold_keys_file(cmd: &mut Command, path: &Path) {
+    cmd.env_remove(SOPS_AGE_KEY_FILE_ENV);
+    cmd.env(WITHHELD_KEYS_FILE_ENV, path);
 }
 
 /// How the user's vault keys get to `sops`.
@@ -450,13 +479,67 @@ pub(crate) fn explain_failed_decryption() -> Option<String> {
     vaults::explain_failed_decryption()
 }
 
+/// The identities `sops` gets in `SOPS_AGE_KEY` in place of the keys file at
+/// `path`: those of a damaged file, or of one whose order would hide the key for
+/// `opened`. Empty when `sops` can have the file as it is.
+fn identities_for_variable(path: &Path, opened: Option<&Path>) -> Vec<String> {
+    let recipients = file_order::recipients_of_file(opened);
+    let mut identities = identities_of_damaged_file(path);
+    if !identities.is_empty() {
+        // `sops` cannot read the damaged file, so this order holds.
+        file_order::sort(&mut identities, &recipients);
+    } else if !sops_default::is_read_by_sops(path)
+        && let Ok(Some(contents)) = files::read(path)
+    {
+        identities = file_order::reordered(&contents, &recipients).unwrap_or_default();
+    }
+    identities
+        .iter()
+        .map(|identity| identity.text().to_string())
+        .collect()
+}
+
+/// Why the order of the identities may be what kept `sops` from opening
+/// `opened`, where sopsy does not change that order.
+pub(crate) fn explain_identity_order(opened: &Path) -> Option<String> {
+    if std::env::var_os(SOPS_AGE_KEY_ENV).is_some() {
+        return None;
+    }
+    let file = EncryptedFile::read(opened).filter(|file| !file.has_key_groups)?;
+    let path = keys_file();
+    let contents = files::read(&path).ok().flatten().unwrap_or_default();
+    if sops_default::is_read_by_sops(&path) {
+        return file_order::advice(
+            &path,
+            &contents,
+            &file.recipients,
+            "which sops reads by itself",
+        );
+    }
+    let in_this_file = (!file_order::holds_hardware_keys_only(&contents))
+        .then(|| {
+            file_order::advice(
+                &path,
+                &contents,
+                &file.recipients,
+                "which holds more than hardware keys",
+            )
+        })
+        .flatten();
+    in_this_file.or_else(|| {
+        let default = sops_default::path_read_by_sops();
+        let also_read = files::read(&default).ok().flatten()?;
+        file_order::warning_of_other_keys(&default, &also_read, &file.recipients)
+    })
+}
+
 /// The valid identities of the keys file at `path` when it also has a malformed
 /// line, which is reported once on stderr. Empty for a good file, and for one
 /// with nothing valid in it, which `sops` then reports itself.
 ///
 /// `sops` 3.11 and newer goes on when it cannot parse one of its key sources. An
 /// older one stops, if the damaged file is the one it always reads.
-fn identities_of_damaged_file(path: &Path) -> Vec<String> {
+fn identities_of_damaged_file(path: &Path) -> Vec<contents::Identity> {
     let Ok(Some(contents)) = files::read(path) else {
         return Vec::new();
     };
@@ -469,10 +552,9 @@ fn identities_of_damaged_file(path: &Path) -> Vec<String> {
     if malformed.is_empty() {
         return Vec::new();
     }
-    let usable: Vec<String> = identities
-        .iter()
-        .filter(|identity| identity.is_usable())
-        .map(|identity| identity.text().to_string())
+    let usable: Vec<contents::Identity> = identities
+        .into_iter()
+        .filter(contents::Identity::is_usable)
         .collect();
     static WARNING: Once = Once::new();
     WARNING.call_once(|| {

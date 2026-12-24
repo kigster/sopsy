@@ -54,7 +54,12 @@ pub(crate) struct EncryptedFile {
 
 impl EncryptedFile {
     /// Read `path`, or `None` when it has no `sops` metadata sopsy can read.
+    /// A pipe is not even opened: that alone lets its writer go on, and what it
+    /// writes would be lost to `sops`.
     pub(crate) fn read(path: &Path) -> Option<Self> {
+        if !std::fs::metadata(path).ok()?.is_file() {
+            return None;
+        }
         let contents = crate::regular_file::read(path, SIZE_LIMIT).ok()?;
         Self::parse(std::str::from_utf8(&contents).ok()?)
     }

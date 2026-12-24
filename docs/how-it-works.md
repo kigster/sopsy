@@ -91,7 +91,7 @@ flowchart TD
     main --> preflight["preflight.rs<br/>tool check before a command"] --> tools
     commands --> tools["tools/<br/>versions, installs, upgrades"] --> pmbin([brew · cargo])
     commands --> age["age.rs"] --> agebin([age-keygen])
-    commands --> keystore["keystore.rs<br/>keys.txt + SOPS_AGE_KEY_FILE"]
+    commands --> keystore["keystore.rs<br/>keys.txt and how sops gets it"]
     commands --> git["git/"] --> gitbin([git])
     sops --> keystore
     keystore & tools & hardware --> userfiles["user_files/<br/>keys-backups/ · deps-manifest.csv<br/>vaults.txt · projects.csv"]
@@ -110,7 +110,7 @@ flowchart TD
 | `tools/`      | Knows which version of each external tool a kind of key needs, and installs and upgrades them through `brew.rs` and `cargo.rs`. |
 | `preflight.rs` | Checks sops, and the tools the repository's keys need, before a command runs. |
 | `key_command.rs` | The hidden command through which `sops` gets a key from a vault, so sopsy does not hold it. |
-| `keystore.rs` | The per-user `keys.txt` that holds identity handles, the `SOPS_AGE_KEY_FILE` it points `sops` at, and the [backups](key-stores.md#backups-of-your-keys-file) of it. |
+| `keystore.rs` | The per-user `keys.txt` that holds identity handles, how `sops` gets them, and the [backups](key-stores.md#backups-of-your-keys-file) of it. |
 | `age.rs`      | Wraps `age-keygen` for portable keys (break-glass and CI).                                                       |
 | `access/`     | Who could still open a project without this machine, read from the encrypted files without decrypting them.      |
 | `projects/`   | The [list of your projects](#the-list-of-your-projects), checked after a command succeeds.                       |
@@ -146,7 +146,7 @@ sequenceDiagram
     participant Plugin as age-plugin-se
     participant SE as Secure Enclave
     You->>Sopsy: sopsy decrypt .env.encrypted
-    Sopsy->>Sops: sops --decrypt (SOPS_AGE_KEY_FILE = keys.txt)
+    Sopsy->>Sops: sops --decrypt (reads keys.txt)
     Sops->>Plugin: unwrap the file's data key for your age1… key
     Plugin->>SE: decrypt request
     SE->>You: Touch ID prompt

@@ -726,7 +726,8 @@ fn updatekeys_file(file: &Path) -> Result<()> {
     if output.status.success() {
         return Ok(());
     }
-    Err(sops::failure(
+    Err(sops::failure_opening(
+        file,
         output.status.code(),
         String::from_utf8_lossy(&output.stderr).trim(),
     ))
