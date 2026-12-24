@@ -8,8 +8,8 @@
 use std::path::Path;
 
 use super::backups::Backups;
-use super::contents::Identity;
-use super::{damaged, file_order, line_numbers};
+use super::damaged::{self, Handover};
+use super::{file_order, line_numbers};
 use crate::error::{Error, Result};
 use crate::shell_words;
 
@@ -17,25 +17,31 @@ use crate::shell_words;
 /// the editor's environment. Silent otherwise. For use before anything starts.
 pub(super) fn ensure_no_private_key(path: &Path) -> Result<()> {
     match damaged::read(path) {
-        Some(file) => admit(path, &file.usable),
+        Some(file) => admit(path, &file),
         None => Ok(()),
     }
 }
 
-/// Refuse `identities`, which are about to go into the environment of the
-/// editor, when one of them may be a private key.
-pub(super) fn admit(path: &Path, identities: &[Identity]) -> Result<()> {
-    if file_order::are_hardware_handles(identities) {
+/// Refuse what is about to go into the environment of the editor, when one of
+/// the identities may be a private key.
+pub(super) fn admit(path: &Path, handover: &Handover) -> Result<()> {
+    if file_order::are_hardware_handles(&handover.usable) {
         return Ok(());
     }
     // Only a damaged file puts anything else there.
-    let malformed = damaged::read(path).map_or_else(Vec::new, |file| file.malformed_lines);
-    Err(refusal(path, &malformed))
+    Err(refusal(path, handover))
 }
 
-/// The error, which names lines and never what is on them.
-fn refusal(path: &Path, malformed: &[usize]) -> Error {
-    let lines = line_numbers(malformed);
+/// The error, which names lines and what is wrong with each, and never what is
+/// on them.
+fn refusal(path: &Path, handover: &Handover) -> Error {
+    let lines = line_numbers(&handover.malformed_lines());
+    let reasons: Vec<String> = handover
+        .malformed
+        .iter()
+        .map(|(line, flaw)| format!("line {line} ({flaw})"))
+        .collect();
+    let reasons = reasons.join(", ");
     let restore = newest_backup_of(path)
         .and_then(|name| shell_words::argument(&name))
         .map(|name| {
@@ -46,7 +52,7 @@ fn refusal(path: &Path, malformed: &[usize]) -> Error {
         })
         .unwrap_or_default();
     Error::Validation(format!(
-        "{} is damaged ({lines}), and sops rejects all of a damaged file. sopsy would then have \
+        "{} is damaged at {reasons}, and sops rejects all of a damaged file. sopsy would then have \
          to pass the keys in it to sops in SOPS_AGE_KEY, a private key among them, and your \
          editor and its plugins would inherit that, so nothing was edited. Correct {lines} of \
          the file, or put `#` in front of what is not a key.{restore} Then run `sopsy edit` \

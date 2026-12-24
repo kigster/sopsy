@@ -399,7 +399,7 @@ pub fn configure_sops_env(cmd: &mut Command) {
 
 /// [`configure_sops_env`] for a `sops` that is to decrypt `opened`.
 pub(crate) fn configure_sops_env_opening(cmd: &mut Command, opened: Option<&Path>) {
-    let admit_all = |_: &Path, _: &[contents::Identity]| Ok::<(), Infallible>(());
+    let admit_all = |_: &Path, _: &damaged::Handover| Ok::<(), Infallible>(());
     let Ok(()) = configure(cmd, opened, admit_all);
 }
 
@@ -424,7 +424,7 @@ pub(crate) fn ensure_editor_gets_no_private_key() -> Result<()> {
 fn configure<E>(
     cmd: &mut Command,
     opened: Option<&Path>,
-    admit: impl FnOnce(&Path, &[contents::Identity]) -> std::result::Result<(), E>,
+    admit: impl FnOnce(&Path, &damaged::Handover) -> std::result::Result<(), E>,
 ) -> std::result::Result<(), E> {
     if std::env::var_os(SOPS_AGE_KEY_ENV).is_some() {
         return Ok(());
@@ -446,10 +446,10 @@ fn configure<E>(
     }
     let path = keys_file();
     let from_file = identities_for_variable(&path, opened);
-    if !from_file.is_empty() {
+    if !from_file.usable.is_empty() {
         admit(&path, &from_file)?;
         withhold_keys_file(cmd, &path);
-        secrets.extend(from_file.iter().map(|one| one.text().to_string()));
+        secrets.extend(from_file.usable.iter().map(|one| one.text().to_string()));
         cmd.env(SOPS_AGE_KEY_ENV, secrets.join("\n"));
         return Ok(());
     }
@@ -517,18 +517,18 @@ pub(crate) fn explain_failed_decryption() -> Option<String> {
 /// The identities `sops` gets in `SOPS_AGE_KEY` in place of the keys file at
 /// `path`: those of a damaged file, or of one whose order would hide the key for
 /// `opened`. Empty when `sops` can have the file as it is.
-fn identities_for_variable(path: &Path, opened: Option<&Path>) -> Vec<contents::Identity> {
+fn identities_for_variable(path: &Path, opened: Option<&Path>) -> damaged::Handover {
     let recipients = file_order::recipients_of_file(opened);
-    let mut identities = identities_of_damaged_file(path);
-    if !identities.is_empty() {
+    let mut handover = identities_of_damaged_file(path);
+    if !handover.usable.is_empty() {
         // `sops` cannot read the damaged file, so this order holds.
-        file_order::sort(&mut identities, &recipients);
+        file_order::sort(&mut handover.usable, &recipients);
     } else if !sops_default::is_read_by_sops(path)
         && let Ok(Some(contents)) = files::read(path)
     {
-        identities = file_order::reordered(&contents, &recipients).unwrap_or_default();
+        handover.usable = file_order::reordered(&contents, &recipients).unwrap_or_default();
     }
-    identities
+    handover
 }
 
 /// Why the order of the identities may be what kept `sops` from opening
@@ -571,13 +571,9 @@ pub(crate) fn explain_identity_order(opened: &Path) -> Option<String> {
 ///
 /// `sops` 3.11 and newer goes on when it cannot parse one of its key sources. An
 /// older one stops, if the damaged file is the one it always reads.
-fn identities_of_damaged_file(path: &Path) -> Vec<contents::Identity> {
-    let Some(damaged::Damaged {
-        malformed_lines,
-        usable,
-    }) = damaged::read(path)
-    else {
-        return Vec::new();
+fn identities_of_damaged_file(path: &Path) -> damaged::Handover {
+    let Some(file) = damaged::read(path) else {
+        return damaged::Handover::default();
     };
     static WARNING: Once = Once::new();
     WARNING.call_once(|| {
@@ -585,15 +581,15 @@ fn identities_of_damaged_file(path: &Path) -> Vec<contents::Identity> {
             "{} is damaged ({}), and sops rejects all of a damaged file. {} Run `sopsy doctor` \
              for details, and `sopsy keys restore` to repair the file.",
             path.display(),
-            line_numbers(&malformed_lines),
-            match usable.len() {
+            line_numbers(&file.malformed_lines()),
+            match file.usable.len() {
                 0 => "It has no valid identity.".to_string(),
                 1 => "sopsy goes on with its one valid identity.".to_string(),
                 count => format!("sopsy goes on with its {count} valid identities."),
             }
         ));
     });
-    usable
+    file
 }
 
 #[cfg(test)]
@@ -701,7 +697,7 @@ mod tests {
 
         let (result, passed) = configure(format!("{secret}\nbad\n{handle}\n"));
         let message = result.unwrap_err().to_string();
-        assert!(message.contains("(line 2)") && !passed, "{message}");
+        assert!(message.contains("at line 2 (") && !passed, "{message}");
         assert!(!message.contains(&secret), "{message}");
 
         let (result, passed) = configure(format!("{handle}\nbad\n"));

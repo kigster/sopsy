@@ -127,13 +127,20 @@ impl Machine {
 
 #[test]
 fn edit_refuses_when_a_private_key_would_reach_the_editor() {
-    for prefix in ["AGE-SECRET-KEY-", "AGE-SECRET-KEY-PQ-", "AGE-PLUGIN-PQ-"] {
+    for prefix in [
+        "AGE-SECRET-KEY-",
+        "AGE-SECRET-KEY-PQ-",
+        "AGE-PLUGIN-PQ-",
+        // Other plugins, whatever their names begin with.
+        "AGE-PLUGIN-SE-FOO-",
+        "AGE-PLUGIN-YUBIKEY-X-",
+    ] {
         let machine = Machine::new();
         let private = identity(prefix);
         machine.write_keys(&[ENCLAVE_HANDLE, &private, DAMAGED_LINE]);
         let before = std::fs::read(machine.path(".env.encrypted")).unwrap();
         machine.edit().assert().failure().stderr(
-            contains("keys.txt is damaged (line 3)")
+            contains("keys.txt is damaged at line 3 (damaged: its checksum does not match)")
                 .and(contains("SOPS_AGE_KEY"))
                 .and(contains("Correct line 3"))
                 .and(contains(DAMAGED_LINE).not())
@@ -164,6 +171,19 @@ fn edit_goes_on_when_every_valid_identity_is_a_hardware_handle() {
         .stderr(contains("is damaged (line 2)"));
     let environment = machine.editor_environment().unwrap();
     assert!(environment.contains(YUBIKEY_HANDLE), "{environment}");
+}
+
+/// Such a line looks right to the eye, so the reason is what helps.
+#[test]
+fn the_refusal_says_what_is_wrong_with_each_line() {
+    let machine = Machine::new();
+    let spaced = format!(" {} ", identity("AGE-SECRET-KEY-"));
+    machine.write_keys(&[&spaced, "nonsense"]);
+    machine.edit().assert().failure().stderr(
+        contains("at line 1 (has spaces around the identity), line 2 (not an age identity)")
+            .and(contains("Correct lines 1, 2"))
+            .and(contains(spaced.trim()).not()),
+    );
 }
 
 #[test]

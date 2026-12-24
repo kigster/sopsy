@@ -74,9 +74,10 @@ pub(super) fn sort(identities: &mut [Identity], recipients: &BTreeSet<String>) -
 /// handles count.
 pub(super) fn are_hardware_handles(identities: &[Identity]) -> bool {
     identities.iter().all(|one| {
-        [enclave::IDENTITY_PREFIX, yubikey::IDENTITY_PREFIX]
-            .iter()
-            .any(|prefix| one.text().starts_with(prefix))
+        // The last `1` ends the name: the data of an identity has none.
+        one.text().rsplit_once('1').is_some_and(|(name, _)| {
+            [enclave::IDENTITY_PREFIX, yubikey::IDENTITY_PREFIX].contains(&name)
+        })
     })
 }
 
@@ -247,7 +248,13 @@ mod tests {
         .concat();
         let mine = recipients(&["age1se1qmine"]);
         assert!(holds_hardware_keys_only(wrong_order.as_bytes()));
-        for secret in [sample_secret_key(1), sample_handle("PQ", 3)] {
+        // A plugin whose name only begins as a hardware one does is another.
+        for secret in [
+            sample_secret_key(1),
+            sample_handle("PQ", 3),
+            sample_handle("SE-FOO", 3),
+            sample_handle("YUBIKEY-X", 3),
+        ] {
             let keys = format!("{wrong_order}{secret}\n");
             assert_eq!(usable_identities(keys.as_bytes()).len(), 3);
             assert!(!holds_hardware_keys_only(keys.as_bytes()));
