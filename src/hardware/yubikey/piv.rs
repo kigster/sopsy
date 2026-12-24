@@ -117,13 +117,14 @@ fn ask_ykman(count: usize) -> Vec<Device> {
     let Some(list) = answer(&["list"]) else {
         return vec![unknown(no_answer); count];
     };
-    let mut devices: Vec<Device> = list
-        .lines()
-        .filter_map(Listed::parse)
+    let plugged_in: Vec<Listed> = list.lines().filter_map(Listed::parse).collect();
+    let several = plugged_in.len() > 1;
+    let mut devices: Vec<Device> = plugged_in
+        .into_iter()
         .filter(|listed| listed.interfaces.contains("CCID") && !listed.interfaces.contains("OTP"))
         .map(|listed| Device {
             piv: listed
-                .piv()
+                .piv(several)
                 .unwrap_or_else(|| Piv::Unknown(no_answer.to_string())),
             serial: listed.serial.and_then(|serial| serial.parse().ok()),
         })
@@ -156,7 +157,8 @@ impl<'a> Listed<'a> {
         })
     }
 
-    fn piv(&self) -> Option<Piv> {
+    /// `several` YubiKeys are plugged in, so a command must say which.
+    fn piv(&self, several: bool) -> Option<Piv> {
         let none = || {
             Piv::Missing(format!(
                 "this YubiKey has no PIV, which sopsy needs ({})",
@@ -169,11 +171,19 @@ impl<'a> Listed<'a> {
         let serial = self.serial?;
         match piv_over_usb(&answer(&["--device", serial, "info"])?)? {
             State::Enabled => Some(Piv::Present),
-            State::Disabled => Some(Piv::Missing(format!(
-                "PIV, which sopsy needs, is switched off on this YubiKey ({}); \
-                 `ykman config usb --enable PIV` switches it on",
-                self.name
-            ))),
+            State::Disabled => {
+                // A placeholder: a serial number identifies its owner's key.
+                let (device, hint) = if several {
+                    ("--device SERIAL ", " (`ykman list` shows each serial)")
+                } else {
+                    ("", "")
+                };
+                Some(Piv::Missing(format!(
+                    "PIV, which sopsy needs, is switched off on this YubiKey ({}); \
+                     `ykman {device}config usb --enable PIV` switches it on{hint}",
+                    self.name
+                )))
+            }
             State::Absent => Some(none()),
         }
     }
@@ -298,7 +308,7 @@ mod tests {
         );
         for name in ["YubiKey Bio - FIDO Edition", "Security Key NFC"] {
             let line = format!("{name} (5.8.0) [FIDO+CCID]");
-            let piv = Listed::parse(&line).unwrap().piv();
+            let piv = Listed::parse(&line).unwrap().piv(false);
             assert!(
                 matches!(&piv, Some(Piv::Missing(why)) if why.ends_with(&format!("({name})"))),
                 "{piv:?}"
@@ -306,7 +316,7 @@ mod tests {
         }
         let denied = Listed::parse("YubiKey [FIDO+CCID] <access denied>").unwrap();
         assert_eq!(denied.serial, None);
-        assert_eq!(denied.piv(), None);
+        assert_eq!(denied.piv(false), None);
         assert_eq!(Listed::parse("No YubiKeys detected."), None);
     }
 

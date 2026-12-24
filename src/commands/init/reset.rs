@@ -9,7 +9,7 @@ use crate::commands::recipient::{collect_encrypted_files, sops_yaml_age_keys};
 use crate::commands::secrets::back_up_ignored;
 use crate::config::{CONFIG_FILE_NAME, Config, DotenvPolicy};
 use crate::error::{Error, Result};
-use crate::ui::Ui;
+use crate::ui::{Ui, printable};
 
 /// List what `--overwrite` loses in `root` and get consent: `-y`, or a yes at a
 /// terminal. A repository with nothing to lose is not asked about.
@@ -109,7 +109,7 @@ fn members(config: &Config) -> String {
         } else {
             ""
         };
-        format!("{}{pending}", member.name)
+        format!("{}{pending}", printable(&member.name))
     });
     names.collect::<Vec<_>>().join(", ")
 }

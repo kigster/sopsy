@@ -16,7 +16,7 @@ use crate::cli::InitArgs;
 use crate::commands::{key_tools, keys};
 use crate::config::{CONFIG_FILE_NAME, Config, KeyPolicy, Recipient};
 use crate::error::{Error, Result};
-use crate::ui::Ui;
+use crate::ui::{Ui, printable};
 
 /// Run `init` again in `root`, whose `.sopsy.yml` holds `existing`.
 pub(super) fn run(ui: &Ui, args: &InitArgs, root: &Path, existing: &Config) -> Result<()> {
@@ -57,7 +57,7 @@ pub(super) fn run(ui: &Ui, args: &InitArgs, root: &Path, existing: &Config) -> R
         crate::fs_guard::write_real_repo_file(&sops_yaml, render_sops_yaml(&keys.join(",")))?;
         ui.success(format!(
             "Wrote .sops.yaml creation rules for the active members: {}.",
-            names.join(", ")
+            printable(names.join(", "))
         ));
     }
     ensure_env_example(ui, root)?;
@@ -124,7 +124,8 @@ fn rename_member(config: &mut Config, args: &InitArgs) -> Result<()> {
     if let Some(name) = name {
         if position(config, |member| member.name == name).is_some_and(|other| other != index) {
             return Err(Error::Validation(format!(
-                "another member is already called `{name}`; nothing was changed"
+                "another member is already called `{}`; nothing was changed",
+                printable(name)
             )));
         }
         config.recipients[index].name = name.to_string();
@@ -136,7 +137,7 @@ fn rename_member(config: &mut Config, args: &InitArgs) -> Result<()> {
                 "`{}` is listed with another username, so this may be someone else of the same \
                  name. Nothing was changed. To change the username, pass the member's \
                  --age-public-key too; to ask for access, run `sopsy join`",
-                config.recipients[index].name
+                printable(&config.recipients[index].name)
             )));
         }
         config.recipients[index].username = Some(username.to_string());
@@ -156,7 +157,7 @@ fn not_a_member(args: &InitArgs) -> Error {
     let who = if args.public_key.is_some() {
         "--age-public-key names a key that is".to_string()
     } else if let Some(name) = &args.recipient_name {
-        format!("`{name}` is")
+        format!("`{}` is", printable(name))
     } else {
         "--username names someone who is".to_string()
     };

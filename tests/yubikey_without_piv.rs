@@ -11,6 +11,7 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 use predicates::str::contains;
 use support::machine::Machine;
+use support::terminal::Terminal;
 
 /// `ioreg -p IOUSB -w0`, the line of one device.
 const BIO_ON_MACOS: &str = "  +-o YubiKey FIDO+CCID@01100000  <class IOUSBHostDevice, id 0x10003a2b1, \
@@ -140,7 +141,7 @@ fn piv_that_is_switched_off_is_named_with_the_way_to_switch_it_on() {
         .assert()
         .failure()
         .stderr(contains("PIV, which sopsy needs, is switched off"))
-        .stderr(contains("ykman config usb --enable PIV"));
+        .stderr(contains("`ykman config usb --enable PIV`"));
     assert!(!fixture.made_a_yubikey_key());
 }
 
@@ -202,4 +203,67 @@ fn a_name_with_otp_needs_no_question() {
         assert!(fixture.made_a_yubikey_key());
         assert_eq!(fixture.ykman_calls(), [] as [String; 0]);
     }
+}
+
+#[test]
+fn two_yubikeys_of_one_model_give_the_reason_once() {
+    let second = BIO_ON_MACOS.replace("01100000", "01300000");
+    let other = BIO_LISTED.replace("11111111", "44444444");
+    let fixture = Fixture::new(&[BIO_ON_MACOS, &second], &[BIO_LISTED, &other]);
+    let output = fixture.sopsy(&NEW_YUBIKEY_KEY).assert().failure();
+    let error = String::from_utf8_lossy(&output.get_output().stderr).into_owned();
+    assert_eq!(error.matches(NO_PIV).count(), 1, "{error}");
+}
+
+/// With more than one plugged in, `ykman` must be told which.
+#[test]
+fn the_way_to_switch_piv_on_names_the_device_when_there_are_several() {
+    let advice = "`ykman --device SERIAL config usb --enable PIV`";
+    let second = BIO_ON_MACOS.replace("01100000", "01300000");
+    let two = Fixture::new(&[BIO_ON_MACOS, &second], &[FIVE_LISTED, BIO_LISTED])
+        .piv("22222222", "Disabled     ");
+    two.sopsy(&["doctor"])
+        .assert()
+        .success()
+        .stdout(contains(advice))
+        .stdout(contains("22222222").not());
+}
+
+#[test]
+fn ykman_is_asked_once_in_a_run() {
+    let fixture = Fixture::new(&[BIO_ON_MACOS], &[FIVE_LISTED]).piv("22222222", "Enabled      ");
+    fixture.sopsy(&["doctor"]).assert().success();
+    assert_eq!(fixture.ykman_calls(), ["list", "--device 22222222 info"]);
+}
+
+/// `ykman` would make the YubiKey forget its PIN, so a command that decrypts
+/// goes by the USB name. It asks for the key only at a terminal.
+#[test]
+fn decrypting_goes_by_the_usb_name_and_does_not_start_ykman() {
+    let fixture = Fixture::new(&[BIO_ON_LINUX], &[FIVE_LISTED]);
+    fixture.machine.repository_lists("age1yubikey1qmine");
+    fixture.machine.owns_yubikey_key("age1yubikey1qmine");
+    std::fs::write(
+        fixture.machine.path("repo/.sopsy.yml"),
+        "recipients:\n  - name: ada\n    public_key: age1yubikey1qmine\n    username: ada\n    \
+         store: yubikey\n",
+    )
+    .unwrap();
+    let decrypt = || {
+        let mut command = fixture
+            .machine
+            .at_a_terminal(&["decrypt", ".env.encrypted"]);
+        command.env("USER", "ada");
+        Terminal::start(command)
+    };
+
+    let mut plugged_in = decrypt();
+    plugged_in.expect("A=1");
+    assert!(plugged_in.finish().success(), "{}", plugged_in.output);
+    assert_eq!(fixture.machine.log("ykman"), "");
+
+    // It is the same question that asks for a YubiKey that is not there.
+    std::fs::write(fixture.machine.path("usb.txt"), "").unwrap();
+    decrypt().expect("No YubiKey detected. Insert it");
+    assert_eq!(fixture.machine.log("ykman"), "");
 }

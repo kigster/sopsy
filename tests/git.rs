@@ -422,3 +422,32 @@ fn changed_since_keeps_non_utf8_names() {
     let changed = git::changed_since(dir.path(), "main").unwrap();
     assert_eq!(changed, vec![std::path::PathBuf::from(name)]);
 }
+
+/// A file name is not a pattern: staging `*.encrypted` leaves its neighbours.
+#[cfg(unix)]
+#[test]
+fn stage_takes_each_name_literally() {
+    let dir = init_repo();
+    for name in ["*.encrypted", "other.encrypted", "?.env", "a.env"] {
+        std::fs::write(dir.path().join(name), "x").unwrap();
+    }
+    let named = [dir.path().join("*.encrypted"), dir.path().join("?.env")];
+
+    git::stage(dir.path(), &named).unwrap();
+
+    let mut staged = git::tracked_files(dir.path()).unwrap();
+    staged.sort();
+    assert_eq!(staged, [Path::new("*.encrypted"), Path::new("?.env")]);
+}
+
+/// git reads a leading `:` as pathspec magic, so `:b` would be asked about as
+/// `b`.
+#[cfg(unix)]
+#[test]
+fn is_ignored_takes_a_leading_colon_as_part_of_the_name() {
+    let dir = init_repo();
+    std::fs::write(dir.path().join(".gitignore"), ":b\n").unwrap();
+
+    assert!(git::is_ignored(dir.path(), Path::new(":b")).unwrap());
+    assert!(!git::is_ignored(dir.path(), Path::new(":c")).unwrap());
+}

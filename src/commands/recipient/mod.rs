@@ -181,6 +181,21 @@ pub(crate) fn sops_config_path(repo: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// [`Ui::select`] among member `names`, which are shown with their control
+/// characters escaped; the name picked is returned as it is.
+fn select_member(ui: &Ui, prompt: &str, flag: &str, mut names: Vec<String>) -> Result<String> {
+    let shown: Vec<String> = names.iter().map(printable).collect();
+    let picked = ui.select(prompt, flag, shown.clone())?;
+    let mut matching = (0..shown.len()).filter(|&index| shown[index] == picked);
+    match (matching.next(), matching.next()) {
+        (Some(index), None) => Ok(names.swap_remove(index)),
+        _ => Err(Error::Validation(format!(
+            "several members are shown as `{picked}`, so sopsy cannot tell which you picked; \
+             pass the name with {flag}"
+        ))),
+    }
+}
+
 /// Add a recipient to both configuration files and re-encrypt existing secrets.
 fn add(ui: &Ui, args: &RecipientAddArgs) -> Result<()> {
     ui.header("sopsy recipient add");
@@ -230,7 +245,8 @@ fn add(ui: &Ui, args: &RecipientAddArgs) -> Result<()> {
     // Reject duplicates by name or by key.
     if config.recipient(&name).is_some() {
         return Err(Error::Validation(format!(
-            "a recipient named `{name}` already exists"
+            "a recipient named `{}` already exists",
+            printable(&name)
         )));
     }
     if let Some(existing) = config
@@ -240,7 +256,7 @@ fn add(ui: &Ui, args: &RecipientAddArgs) -> Result<()> {
     {
         return Err(Error::Validation(format!(
             "public key is already registered as `{}`",
-            existing.name
+            printable(&existing.name)
         )));
     }
 
@@ -261,7 +277,8 @@ fn add(ui: &Ui, args: &RecipientAddArgs) -> Result<()> {
     };
     config.recipients.push(recipient);
     config.save_to_dir(&repo)?;
-    ui.success(format!("recorded `{name}` in {CONFIG_FILE_NAME}"));
+    let shown = printable(&name);
+    ui.success(format!("recorded `{shown}` in {CONFIG_FILE_NAME}"));
 
     // Append to every age-based creation rule in `.sops.yaml`.
     let modified = add_key_to_sops_yaml(&sops_config, &public_key)?;
@@ -276,14 +293,14 @@ fn add(ui: &Ui, args: &RecipientAddArgs) -> Result<()> {
     }
 
     if args.break_glass {
-        ui.info(format!("`{name}` is marked as the break-glass recipient"));
+        ui.info(format!("`{shown}` is marked as the break-glass recipient"));
     }
 
     if let Err(err) = run_updatekeys(ui, &repo, args.no_updatekeys, Fallback::Warn) {
         return Err(snapshot.roll_back(ui, err, "no recipient was added"));
     }
 
-    ui.success(format!("recipient `{name}` added"));
+    ui.success(format!("recipient `{shown}` added"));
     maybe_stage(ui, &repo, &format!("Add sopsy recipient {name}"))?;
     Ok(())
 }
@@ -306,7 +323,7 @@ fn remove(ui: &Ui, args: &RecipientRemoveArgs) -> Result<()> {
                     "there are no recipients to remove".into(),
                 ));
             }
-            ui.select("Recipient to remove:", "--name", options)?
+            select_member(ui, "Recipient to remove:", "--name", options)?
         }
     };
     let name = name.trim().to_string();
@@ -314,7 +331,7 @@ fn remove(ui: &Ui, args: &RecipientRemoveArgs) -> Result<()> {
     let recipient = config
         .recipient(&name)
         .cloned()
-        .ok_or_else(|| Error::Validation(format!("no recipient named `{name}`")))?;
+        .ok_or_else(|| Error::Validation(format!("no recipient named `{}`", printable(&name))))?;
 
     // Safety rails: never strand the repository.
     if config.recipients.len() == 1 {
@@ -342,7 +359,8 @@ fn remove(ui: &Ui, args: &RecipientRemoveArgs) -> Result<()> {
 
     config.recipients.retain(|r| r.name != name);
     config.save_to_dir(&repo)?;
-    ui.success(format!("removed `{name}` from {CONFIG_FILE_NAME}"));
+    let shown = printable(&name);
+    ui.success(format!("removed `{shown}` from {CONFIG_FILE_NAME}"));
 
     let modified = remove_key_from_sops_yaml(&sops_config, &recipient.public_key)?;
     if modified == 0 {
@@ -359,7 +377,7 @@ fn remove(ui: &Ui, args: &RecipientRemoveArgs) -> Result<()> {
         return Err(snapshot.roll_back(ui, err, "no recipient was removed"));
     }
 
-    ui.success(format!("recipient `{name}` removed"));
+    ui.success(format!("recipient `{shown}` removed"));
     maybe_stage(ui, &repo, &format!("Remove sopsy recipient {name}"))?;
     Ok(())
 }
@@ -520,8 +538,11 @@ fn list(ui: &Ui) -> Result<()> {
         .iter()
         .map(|r| {
             [
-                truncate(&r.name, NAME_COL_MAX),
-                truncate(r.username.as_deref().unwrap_or(""), USERNAME_COL_MAX),
+                truncate(&printable(&r.name), NAME_COL_MAX),
+                truncate(
+                    &printable(r.username.as_deref().unwrap_or("")),
+                    USERNAME_COL_MAX,
+                ),
                 truncate(&r.public_key, KEY_COL_MAX),
                 match r.effective_store() {
                     Some(store) => format!("{store} ({})", store.kind().as_str()),
@@ -529,7 +550,7 @@ fn list(ui: &Ui) -> Result<()> {
                     None => String::new(),
                 },
                 if r.break_glass { "★ yes" } else { "" }.to_string(),
-                approved_cell(r),
+                printable(approved_cell(r)),
             ]
         })
         .collect();
@@ -817,6 +838,20 @@ fn age_keys_to_value(keys: &[String]) -> Value {
 mod tests {
     use super::*;
     use assert_fs::TempDir;
+
+    #[test]
+    fn a_picked_member_is_shown_escaped_and_returned_as_named() {
+        use crate::ui::{Answer, Key};
+        let pick = |names: &[&str], keys: Vec<Key>| {
+            let ui = Ui::scripted(vec![Answer::Keys(keys)]);
+            let names = names.iter().map(ToString::to_string).collect();
+            select_member(&ui, "Which?", "--name", names)
+        };
+        let second = vec![Key::Down, Key::Submit];
+        assert_eq!(pick(&["ada", "a\nb"], second).unwrap(), "a\nb");
+        let err = pick(&["a\nb", r"a\nb"], vec![Key::Submit]).unwrap_err();
+        assert!(err.to_string().contains("several members"), "{err}");
+    }
 
     #[test]
     fn truncate_shortens_only_long_values() {
