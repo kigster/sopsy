@@ -152,6 +152,8 @@ Edit an encrypted file with your editor through SOPS - "the missing DX" wrapper 
 | `--editor <EDITOR>` | Editor to use. Overrides `$EDITOR`. Resolution: `--editor` → `$EDITOR` → `$VISUAL` → `vi`. |
 | `-- <sops args>`    | Everything after `--` is forwarded verbatim to `sops` (can override sopsy's defaults).     |
 
+`edit` refuses when your [keys file is damaged](key-stores.md#backups-of-your-keys-file) and holds a private key, such as `AGE-SECRET-KEY-…`: the editor would inherit that key. The error names the line to repair.
+
 ```bash
 # Use your $EDITOR (or vi):
 sopsy edit .env.encrypted

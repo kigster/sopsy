@@ -18,6 +18,8 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::error::{Error, RefusedLink, Result, SymlinkFix};
 
+mod standard_input;
+
 /// How many links [`symlink_target`] follows before it stops, as the kernel
 /// does with `ELOOP`.
 const MAX_LINK_HOPS: usize = 40;
@@ -191,6 +193,9 @@ pub(crate) mod race {
 const PRIVATE_MODE: u32 = 0o600;
 
 fn refuse_one(path: &Path, fix: SymlinkFix) -> Result<()> {
+    if fix == SymlinkFix::UseTarget && standard_input::is_named_by(path) {
+        return Err(standard_input::refusal(path));
+    }
     match symlink_target(path) {
         Some(target) => Err(Error::Symlink(RefusedLink {
             link: below_cwd(path),

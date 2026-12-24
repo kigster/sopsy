@@ -76,9 +76,17 @@ pub(crate) fn command() -> Result<Command> {
 }
 
 fn command_opening(file: Option<&Path>) -> Result<Command> {
+    command_with_keys(|command| {
+        crate::keystore::configure_sops_env_opening(command, file);
+        Ok(())
+    })
+}
+
+/// A `sops` command to which `add_keys` gives the user's keys.
+fn command_with_keys(add_keys: impl FnOnce(&mut Command) -> Result<()>) -> Result<Command> {
     refuse_linked_config()?;
     let mut command = Command::new(sops_bin());
-    crate::keystore::configure_sops_env_opening(&mut command, file);
+    add_keys(&mut command)?;
     crate::hardware_guard::protect(&mut command);
     Ok(command)
 }
@@ -90,6 +98,16 @@ fn command_opening(file: Option<&Path>) -> Result<Command> {
 pub(crate) fn decrypting_command(file: &Path) -> Result<Command> {
     crate::keystore::ensure_named_keys_open([file])?;
     let command = command_opening(Some(file))?;
+    yubikey_touch::announce(file);
+    Ok(command)
+}
+
+/// [`decrypting_command`] for the run that starts the user's editor, which
+/// inherits what `sops` gets.
+fn editing_command(file: &Path) -> Result<Command> {
+    crate::keystore::ensure_named_keys_open([file])?;
+    let command =
+        command_with_keys(|command| crate::keystore::configure_sops_env_for_editor(command, file))?;
     yubikey_touch::announce(file);
     Ok(command)
 }
@@ -275,7 +293,7 @@ pub fn ensure_available() -> Result<()> {
 /// stdio is inherited so the editor takes over the terminal. When `editor` is
 /// `Some`, the `EDITOR` environment variable is set for the child process.
 pub fn edit(file: &Path, editor: Option<&str>, sops_args: &[String]) -> Result<()> {
-    let mut command = decrypting_command(file)?;
+    let mut command = editing_command(file)?;
     if let Some(editor) = editor {
         command.env("EDITOR", editor);
     }
