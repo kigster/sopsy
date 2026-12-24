@@ -36,6 +36,9 @@ The keys file (`keys.txt`) lists a member's own age identities. A Secure Enclave
 ## Reading a damaged file
 
 - **sopsy goes on with the valid identities.** It warns on stderr with the line numbers and passes the valid identities to `sops` in `SOPS_AGE_KEY`. It writes no temporary file, and does not change `keys.txt`.
+- **`sopsy edit` refuses when one of them may be a private key.** `sops` starts the editor with its own environment, so the key would reach the editor and its plugins. Anything but a Secure Enclave or YubiKey handle counts, an `AGE-PLUGIN-PQ-1…` identity too. With handles only, nothing secret is exposed, and `edit` goes on.
+- **The refusal comes first**, before a YubiKey is asked for or anything is written. It is checked again on what goes to `sops`, since the file may change in between.
+- **It names the line, never what is on it, and only repairs that work:** correcting the line or commenting it out, and `sopsy keys restore` when there is a backup of the file. `sopsy doctor` repairs no keys file.
 - **A good file costs no extra process.** `sops` gets the file itself, except where the order of its identities would hide the right one (see below).
 - `sops` also reads its default keys file on every run. From 3.11 on, it carries on when that one is damaged. An older `sops` stops, and sopsy cannot prevent it.
 - A file encrypted with a passphrase is left to `sops`, which asks for the passphrase. sopsy adds nothing to it.
@@ -47,7 +50,7 @@ The keys file (`keys.txt`) lists a member's own age identities. A Secure Enclave
 - **The identities for the file's recipients come first**, then those nothing says anything about, then those noted for other keys. Each group keeps its order, and none is left out.
 - **A match is proven by a YubiKey handle, or else noted in the comments** of the keys file.
 - **A keys file of your own is handed over in that order**, in `SOPS_AGE_KEY`, only when its own order is worse, and only when every identity in it is a Secure Enclave or YubiKey handle. Anything else may be a private key, as an `AGE-PLUGIN-PQ-1…` identity is, and the environment reaches the editor of `sopsy edit`.
-- **A damaged file is handed over with all its valid identities**, private keys among them, in that order too: `sops` could not use it otherwise.
+- **A damaged file is handed over with all its valid identities**, private keys among them, in that order too: `sops` could not use it otherwise. Not to the `sops` of `sopsy edit` (see above).
 - **`sops` always reads its default keys file**, and reads its sources in no fixed order, so sopsy cannot reorder that one. When `sops` finds no key, sopsy names the entry to move to the top.
 - **sopsy does not name the default file to `sops`** in `SOPS_AGE_KEY_FILE`, which would offer every identity twice. It tells what `sops` starts where the file is, since the lists of vault keys are beside it.
 - On macOS with `XDG_CONFIG_HOME` set, the file is named all the same when it is the one in `~/Library`: a `sops` older than 3.8.1 reads only that one, and only if told or if the variable is unset.

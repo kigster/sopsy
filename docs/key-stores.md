@@ -102,7 +102,7 @@ The keys file lists every hardware key you have, and a Secure Enclave key exists
 
 - Before each change, it saves a dated copy in `keys-backups/` in sopsy's own directory (`$XDG_CONFIG_HOME/sopsy/`, or `~/.config/sopsy/`; `SOPSY_CONFIG_DIR` names another), readable only by you. It keeps the newest 20. If it cannot save a copy, it does not change the file.
 - It saves only valid identities, and replaces the file in one step.
-- If a line is malformed anyway, say after an edit by hand, `sops` rejects the whole file. sopsy warns with the line number and decrypts with the valid identities. This needs sops 3.11 or newer.
+- If a line is malformed anyway, say after an edit by hand, `sops` rejects the whole file. sopsy warns with the line number and decrypts with the valid identities. This needs sops 3.11 or newer. `sopsy edit` is the exception: when one of those identities may be a private key, it refuses until the file is repaired, since your editor would inherit the key.
 
 ```bash
 sopsy keys restore                                          # list the backups
@@ -324,7 +324,7 @@ On a YubiKey still at factory settings, `age-plugin-yubikey` makes you choose a 
 With no Secure Enclave and no YubiKey, the next choice is the OS keyring: the macOS login Keychain (through `security`) or the Linux Secret Service, i.e. GNOME Keyring or KWallet (through `secret-tool`). sopsy generates a regular age key with `age-keygen` and files it under the service `sopsy`, with the public key as the account name.
 
 - The secret goes in through stdin, so it never shows up in a process list, and it is never written to disk in plaintext. A list beside `keys.txt`, `sopsy-keychain.txt`, holds only the public keys.
-- To decrypt, sopsy gives `sops` a command that prints the key from the keyring (`SOPS_AGE_KEY_CMD`), so neither sopsy nor your editor in `sopsy edit` gets it. With a sops older than 3.12.0, or a `SOPS_AGE_KEY_CMD` of your own, sopsy reads the key itself and passes it to `sops` in `SOPS_AGE_KEY`. The editor that `sops` starts then sees that variable too. The same goes for a [damaged `keys.txt`](#backups-of-your-keys-file): its valid identities reach `sops`, and so the editor, in that variable. They are useless without the hardware, but an old sopsy may have left a secret key in the file.
+- To decrypt, sopsy gives `sops` a command that prints the key from the keyring (`SOPS_AGE_KEY_CMD`), so neither sopsy nor your editor in `sopsy edit` gets it. With a sops older than 3.12.0, or a `SOPS_AGE_KEY_CMD` of your own, sopsy reads the key itself and passes it to `sops` in `SOPS_AGE_KEY`. The editor that `sops` starts then sees that variable too. A [damaged `keys.txt`](#backups-of-your-keys-file) puts its valid identities there too. The editor sees them only when all are Secure Enclave or YubiKey handles, which are useless without the hardware; otherwise `sopsy edit` refuses.
 - No PIN or touch is asked: the keyring is unlocked with your login session.
 
 ```text

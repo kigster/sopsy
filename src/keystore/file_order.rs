@@ -72,7 +72,7 @@ pub(super) fn sort(identities: &mut [Identity], recipients: &BTreeSet<String>) -
 /// Whether every identity is a handle of a key that hardware holds. Any other
 /// may be the key itself: an `AGE-PLUGIN-PQ-1…` identity is one, so only known
 /// handles count.
-fn are_hardware_handles(identities: &[Identity]) -> bool {
+pub(super) fn are_hardware_handles(identities: &[Identity]) -> bool {
     identities.iter().all(|one| {
         [enclave::IDENTITY_PREFIX, yubikey::IDENTITY_PREFIX]
             .iter()

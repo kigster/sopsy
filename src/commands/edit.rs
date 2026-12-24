@@ -30,6 +30,8 @@ pub fn run(ui: &Ui, args: &EditArgs) -> Result<()> {
     if !args.file.exists() {
         return Err(Error::FileNotFound(args.file.clone()));
     }
+    // Before a YubiKey is asked for, or a vault is read.
+    crate::keystore::ensure_editor_gets_no_private_key()?;
 
     let editor = resolve_editor(args.editor.as_deref());
     ui.debug(format!("using editor `{editor}`"));

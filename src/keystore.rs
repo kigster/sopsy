@@ -31,6 +31,7 @@
 //! for a classic key) are real secret material
 //! and are deliberately **not** stored here — they live offline only.
 
+use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Once;
@@ -45,6 +46,8 @@ mod bech32;
 mod bound;
 mod change;
 mod contents;
+mod damaged;
+mod editor;
 mod file_order;
 mod files;
 mod folder;
@@ -383,18 +386,48 @@ fn recipients_in(contents: &str, identity_prefix: &str) -> Vec<String> {
 ///   `SOPS_AGE_KEY`, as sopsy may read those.
 /// - When the file has a malformed line, `sops` would reject all of it. The
 ///   valid identities then go in `SOPS_AGE_KEY` too, instead of the file, and
-///   a warning names the bad lines.
+///   a warning names the bad lines. [`configure_sops_env_for_editor`] refuses
+///   that when one of them may be a private key.
 ///
 /// A user-supplied `SOPS_AGE_KEY` (e.g. a restored break-glass key) is never
 /// touched.
+///
+/// For the editor of `sopsy edit` use [`configure_sops_env_for_editor`].
 pub fn configure_sops_env(cmd: &mut Command) {
     configure_sops_env_opening(cmd, None);
 }
 
 /// [`configure_sops_env`] for a `sops` that is to decrypt `opened`.
 pub(crate) fn configure_sops_env_opening(cmd: &mut Command, opened: Option<&Path>) {
+    let admit_all = |_: &Path, _: &[contents::Identity]| Ok::<(), Infallible>(());
+    let Ok(()) = configure(cmd, opened, admit_all);
+}
+
+/// [`configure_sops_env`] for a `sops` that starts the user's editor, which
+/// inherits what `sops` gets. Fails when a damaged keys file would put a private
+/// key there.
+pub(crate) fn configure_sops_env_for_editor(cmd: &mut Command, opened: &Path) -> Result<()> {
+    configure(cmd, Some(opened), editor::admit)
+}
+
+/// [`configure_sops_env_for_editor`]'s refusal, before anything is started or
+/// asked for.
+pub(crate) fn ensure_editor_gets_no_private_key() -> Result<()> {
     if std::env::var_os(SOPS_AGE_KEY_ENV).is_some() {
-        return;
+        return Ok(());
+    }
+    editor::ensure_no_private_key(&keys_file())
+}
+
+/// Set up `cmd`, once `admit` agrees to the identities from the keys file that
+/// are to go into its environment.
+fn configure<E>(
+    cmd: &mut Command,
+    opened: Option<&Path>,
+    admit: impl FnOnce(&Path, &[contents::Identity]) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    if std::env::var_os(SOPS_AGE_KEY_ENV).is_some() {
+        return Ok(());
     }
     let mut secrets = Vec::new();
     let mut has_vault_key = false;
@@ -414,10 +447,11 @@ pub(crate) fn configure_sops_env_opening(cmd: &mut Command, opened: Option<&Path
     let path = keys_file();
     let from_file = identities_for_variable(&path, opened);
     if !from_file.is_empty() {
+        admit(&path, &from_file)?;
         withhold_keys_file(cmd, &path);
-        secrets.extend(from_file);
+        secrets.extend(from_file.iter().map(|one| one.text().to_string()));
         cmd.env(SOPS_AGE_KEY_ENV, secrets.join("\n"));
-        return;
+        return Ok(());
     }
     let explicit = is_keys_file_named();
     if sops_default::is_surely_read_by_sops(&path) {
@@ -430,6 +464,7 @@ pub(crate) fn configure_sops_env_opening(cmd: &mut Command, opened: Option<&Path
     if !secrets.is_empty() {
         cmd.env(SOPS_AGE_KEY_ENV, secrets.join("\n"));
     }
+    Ok(())
 }
 
 /// Keep `sops` from reading the keys file at `path` a second time, or in its
@@ -482,7 +517,7 @@ pub(crate) fn explain_failed_decryption() -> Option<String> {
 /// The identities `sops` gets in `SOPS_AGE_KEY` in place of the keys file at
 /// `path`: those of a damaged file, or of one whose order would hide the key for
 /// `opened`. Empty when `sops` can have the file as it is.
-fn identities_for_variable(path: &Path, opened: Option<&Path>) -> Vec<String> {
+fn identities_for_variable(path: &Path, opened: Option<&Path>) -> Vec<contents::Identity> {
     let recipients = file_order::recipients_of_file(opened);
     let mut identities = identities_of_damaged_file(path);
     if !identities.is_empty() {
@@ -494,9 +529,6 @@ fn identities_for_variable(path: &Path, opened: Option<&Path>) -> Vec<String> {
         identities = file_order::reordered(&contents, &recipients).unwrap_or_default();
     }
     identities
-        .iter()
-        .map(|identity| identity.text().to_string())
-        .collect()
 }
 
 /// Why the order of the identities may be what kept `sops` from opening
@@ -540,29 +572,20 @@ pub(crate) fn explain_identity_order(opened: &Path) -> Option<String> {
 /// `sops` 3.11 and newer goes on when it cannot parse one of its key sources. An
 /// older one stops, if the damaged file is the one it always reads.
 fn identities_of_damaged_file(path: &Path) -> Vec<contents::Identity> {
-    let Ok(Some(contents)) = files::read(path) else {
+    let Some(damaged::Damaged {
+        malformed_lines,
+        usable,
+    }) = damaged::read(path)
+    else {
         return Vec::new();
     };
-    let identities = contents::identities(&contents);
-    let malformed: Vec<usize> = identities
-        .iter()
-        .filter(|identity| identity.entry.flaw.is_some())
-        .map(|identity| identity.entry.line)
-        .collect();
-    if malformed.is_empty() {
-        return Vec::new();
-    }
-    let usable: Vec<contents::Identity> = identities
-        .into_iter()
-        .filter(contents::Identity::is_usable)
-        .collect();
     static WARNING: Once = Once::new();
     WARNING.call_once(|| {
         crate::ui::stderr::warn(format!(
             "{} is damaged ({}), and sops rejects all of a damaged file. {} Run `sopsy doctor` \
              for details, and `sopsy keys restore` to repair the file.",
             path.display(),
-            line_numbers(&malformed),
+            line_numbers(&malformed_lines),
             match usable.len() {
                 0 => "It has no valid identity.".to_string(),
                 1 => "sopsy goes on with its one valid identity.".to_string(),
@@ -652,6 +675,39 @@ mod tests {
             assert!(!err.contains("1CLASSIC"), "{err}");
         }
         assert!(!keys.parent().unwrap().exists(), "nothing was created");
+    }
+
+    /// The keys file may be damaged while sopsy waits for a YubiKey, after the
+    /// first look, so the check is made on what goes to `sops`.
+    #[serial_test::serial]
+    #[test]
+    fn the_editor_never_gets_a_private_key_of_a_damaged_file() {
+        let dir = assert_fs::TempDir::new().unwrap();
+        let keys = dir.path().join("keys.txt");
+        let _env = KeysFileEnv::set(KEYS_FILE_ENV, &keys);
+        let _no_key = EnvGuard::new().remove(SOPS_AGE_KEY_ENV);
+        let secret = identity::sample_secret_key(1);
+        let handle = identity::sample_handle("SE", 1);
+        let opened = dir.path().join(".env.encrypted");
+        let configure = |contents: String| {
+            std::fs::write(&keys, contents).unwrap();
+            let mut command = Command::new("sops");
+            let result = configure_sops_env_for_editor(&mut command, &opened);
+            let passed = command
+                .get_envs()
+                .any(|(name, value)| name == SOPS_AGE_KEY_ENV && value.is_some());
+            (result, passed)
+        };
+
+        let (result, passed) = configure(format!("{secret}\nbad\n{handle}\n"));
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains("(line 2)") && !passed, "{message}");
+        assert!(!message.contains(&secret), "{message}");
+
+        let (result, passed) = configure(format!("{handle}\nbad\n"));
+        assert!(result.is_ok() && passed);
+        let (result, passed) = configure(format!("{secret}\n"));
+        assert!(result.is_ok() && !passed, "a good file goes by its path");
     }
 
     #[test]
