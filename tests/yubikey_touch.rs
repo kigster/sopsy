@@ -458,3 +458,25 @@ fn a_keys_file_that_is_a_pipe_is_left_to_sops() {
         );
     }
 }
+
+/// `sops` gets the YubiKey's handle first, and the notice still tells of that
+/// key, with the policies noted for it in the keys file.
+#[test]
+fn the_notice_names_the_same_key_when_the_identities_are_reordered() {
+    for command in COMMANDS {
+        let machine = Machine::new("once", "cached");
+        machine.keys(&format!(
+            "# public key: {MAC}\n{MAC_HANDLE}\n\n\
+             # PIN policy: once\n# Touch policy: cached\n{HANDLE}\n"
+        ));
+        machine.sops(&format!(
+            "[ -z \"$SOPS_AGE_KEY_FILE\" ] && \
+             [ \"$(printf '%s\\n' \"$SOPS_AGE_KEY\" | sed -n 1p)\" = {HANDLE} ]"
+        ));
+        machine
+            .sopsy(command)
+            .assert()
+            .success()
+            .stderr(contains(NOTICE));
+    }
+}
