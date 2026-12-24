@@ -63,3 +63,33 @@ fn secret_scan_keeps_its_pull_request_and_manual_triggers() {
         "secret-scan must still be runnable by hand"
     );
 }
+
+/// Code that only macOS compiles is linted nowhere else.
+#[test]
+fn ci_lints_on_macos_too_without_secrets() {
+    let ci = workflow("ci.yml");
+    let jobs = ci["jobs"].as_mapping().expect("`jobs` should be a map");
+    let job = jobs
+        .values()
+        .find(|job| {
+            job["runs-on"]
+                .as_str()
+                .is_some_and(|runner| runner.starts_with("macos-"))
+        })
+        .expect("CI should have a macOS job");
+    let written = serde_yaml_ng::to_string(job).unwrap();
+    assert!(
+        written.contains("cargo clippy --all-targets --all-features -- -D warnings"),
+        "{written}"
+    );
+    assert!(!written.contains("secrets."), "{written}");
+}
+
+#[test]
+fn ci_can_only_read_and_its_jobs_cannot_run_for_hours() {
+    let ci = workflow("ci.yml");
+    assert_eq!(ci["permissions"]["contents"].as_str(), Some("read"));
+    for (name, job) in ci["jobs"].as_mapping().expect("`jobs` should be a map") {
+        assert!(job.get("timeout-minutes").is_some(), "{name:?}");
+    }
+}

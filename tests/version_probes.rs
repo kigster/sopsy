@@ -56,6 +56,17 @@ fn impatient(machine: &Machine, arguments: &[&str]) -> Command {
     command
 }
 
+/// Check every case at the same time. Each waits seconds for a silent tool and
+/// has a [`Machine`] of its own.
+fn at_once<Case: Sync>(cases: &[Case], check: impl Fn(&Case) + Sync) {
+    std::thread::scope(|scope| {
+        let check = &check;
+        for case in cases {
+            scope.spawn(move || check(case));
+        }
+    });
+}
+
 /// As behind a proxy that never answers: sops asks GitHub for its latest release
 /// unless the variable is set.
 #[test]
@@ -156,7 +167,7 @@ const NEW_YUBIKEY_KEY: [&str; 4] = ["recipient", "keygen", "--store", "yubikey"]
 
 #[test]
 fn a_silent_sops_stops_a_new_key_instead_of_making_it_classic() {
-    for flags in [&[][..], &["--pq"]] {
+    at_once(&[&[][..], &["--pq"]], |flags| {
         let machine = Machine::new();
         sops_hangs_when(&machine, "true");
         impatient(&machine, &[&NEW_KEYCHAIN_KEY[..], flags].concat())
@@ -169,7 +180,11 @@ fn a_silent_sops_stops_a_new_key_instead_of_making_it_classic() {
             ))
             .stderr(contains("upgrade it").not());
         assert!(!machine.log("age-keygen").contains("-pq"), "{flags:?}");
-    }
+    });
+}
+
+#[test]
+fn a_silent_sops_does_not_stop_a_classic_key() {
     // Any sops reads a classic key.
     let machine = Machine::new();
     sops_hangs_when(&machine, "true");
@@ -223,7 +238,7 @@ fn a_sops_that_falls_silent_later_never_gives_a_classic_key() {
         &["recipient", "ci", "--pipe-to", "cat > ../stored"],
         &["recipient", "break-glass", "-o", "bg"],
     ];
-    for arguments in commands {
+    at_once(&commands, |arguments| {
         let results: Vec<bool> = std::thread::scope(|scope| {
             let runs: Vec<_> = (1..=6)
                 .map(|answers| {
@@ -238,7 +253,7 @@ fn a_sops_that_falls_silent_later_never_gives_a_classic_key() {
             (false, true),
             "{arguments:?}: {results:?}"
         );
-    }
+    });
 }
 
 #[test]
@@ -265,7 +280,7 @@ fn a_slow_first_start_of_sops_does_not_weaken_a_key() {
 #[test]
 fn a_silent_yubikey_plugin_is_asked_again_before_a_key_is_made() {
     let plugin = "homebrew/opt/age-plugin-yubikey/bin/age-plugin-yubikey";
-    for flags in [&[][..], &["--pq"]] {
+    at_once(&[&[][..], &["--pq"]], |flags| {
         let machine = Machine::new();
         hangs_when(&machine.path(plugin), "--version", "true");
         impatient(&machine, &[&NEW_YUBIKEY_KEY[..], flags].concat())
@@ -276,7 +291,12 @@ fn a_silent_yubikey_plugin_is_asked_again_before_a_key_is_made() {
                  No key was made; try again",
             ));
         assert!(!machine.log("age-plugin-yubikey").contains("--generate"));
-    }
+    });
+}
+
+#[test]
+fn the_helper_is_still_checked_once_a_yubikey_plugin_answers() {
+    let plugin = "homebrew/opt/age-plugin-yubikey/bin/age-plugin-yubikey";
     // Once it answers, the helper its keys need is still checked.
     let machine = Machine::new();
     machine.without_helpers();
@@ -288,14 +308,16 @@ fn a_silent_yubikey_plugin_is_asked_again_before_a_key_is_made() {
         .stdout(contains("age1tagpq1qnew"));
 }
 
+const NEW_ENCLAVE_KEY: [&str; 4] = ["recipient", "keygen", "--store", "enclave"];
+const ENCLAVE_PLUGIN: &str = "homebrew/opt/age-plugin-se/bin/age-plugin-se";
+
 #[test]
 fn a_silent_enclave_plugin_is_asked_again_before_a_key_is_made() {
-    const NEW_ENCLAVE_KEY: [&str; 4] = ["recipient", "keygen", "--store", "enclave"];
-    let plugin = "homebrew/opt/age-plugin-se/bin/age-plugin-se";
-    for flags in [&[][..], &["--pq"], &["--", "--recipient-type=tag"]] {
+    let cases = [&[][..], &["--pq"], &["--", "--recipient-type=tag"]];
+    at_once(&cases, |flags| {
         let machine = Machine::new();
         machine.enclave("0.3.0");
-        hangs_when(&machine.path(plugin), "--version", "true");
+        hangs_when(&machine.path(ENCLAVE_PLUGIN), "--version", "true");
         impatient(&machine, &[&NEW_ENCLAVE_KEY[..], flags].concat())
             .assert()
             .failure()
@@ -304,11 +326,19 @@ fn a_silent_enclave_plugin_is_asked_again_before_a_key_is_made() {
                  No key was made; try again, or pass --no-pq for a classic key",
             ));
         assert!(!machine.log("age-plugin-se").contains("keygen"));
-    }
+    });
+}
+
+#[test]
+fn a_slow_or_silent_enclave_plugin_does_not_stop_every_key() {
     // A slow first start does not weaken the key.
     let machine = Machine::new();
     machine.enclave("0.3.0");
-    hangs_when(&machine.path(plugin), "--version", &first_time(&machine));
+    hangs_when(
+        &machine.path(ENCLAVE_PLUGIN),
+        "--version",
+        &first_time(&machine),
+    );
     impatient(&machine, &NEW_ENCLAVE_KEY)
         .assert()
         .success()
@@ -316,7 +346,7 @@ fn a_silent_enclave_plugin_is_asked_again_before_a_key_is_made() {
     // An `age1se1…` key does not depend on the version.
     let machine = Machine::new();
     machine.enclave("0.3.0");
-    hangs_when(&machine.path(plugin), "--version", "true");
+    hangs_when(&machine.path(ENCLAVE_PLUGIN), "--version", "true");
     impatient(&machine, &[&NEW_ENCLAVE_KEY[..], &["--no-pq"]].concat())
         .assert()
         .success()

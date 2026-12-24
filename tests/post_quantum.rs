@@ -379,6 +379,24 @@ fn doctor_reports_an_old_sops_without_upgrading_it() {
 }
 
 #[test]
+fn doctor_does_not_judge_a_sops_whose_version_is_unreadable() {
+    let sb = Sandbox::new("garbled", Brew::Missing);
+    std::fs::write(
+        sb.file(".sops.yaml"),
+        "creation_rules:\n  - path_regex: \\.encrypted$\n    age: age1pq1hybridqqqq\n",
+    )
+    .unwrap();
+    sb.sopsy()
+        .arg("doctor")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            ".sops.yaml lists post-quantum recipients, and the version of sops is not known",
+        ))
+        .stdout(predicate::str::contains("cannot read").not());
+}
+
+#[test]
 fn doctor_confirms_a_current_sops() {
     let sb = Sandbox::new("3.13.3", Brew::Missing);
     sb.sopsy()

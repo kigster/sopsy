@@ -7,12 +7,12 @@
 use std::ffi::OsStr;
 use std::io::{ErrorKind, IsTerminal};
 use std::process::Command;
-use std::sync::{Mutex, MutexGuard, mpsc};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use crate::error::{Error, Result};
 use crate::file_state::FileState;
-use crate::time_limit;
+use crate::time_limit::{self, Slow};
 use crate::ui::stderr;
 
 /// How long a tool may take to tell its version. That takes milliseconds, but
@@ -77,21 +77,6 @@ fn state(binary: &OsStr) -> Option<FileState> {
     FileState::of(&which::which(binary).ok()?).ok()
 }
 
-/// Do `work`, and `tell` the user when it is not done after `patience`.
-fn telling_after<T>(patience: Duration, tell: impl FnOnce() + Send, work: impl FnOnce() -> T) -> T {
-    let (done, waiting) = mpsc::channel::<()>();
-    std::thread::scope(|scope| {
-        scope.spawn(move || {
-            if waiting.recv_timeout(patience) == Err(mpsc::RecvTimeoutError::Timeout) {
-                tell();
-            }
-        });
-        let result = work();
-        drop(done);
-        result
-    })
-}
-
 fn printed_within(tool: &str, binary: &OsStr, limit: Duration) -> Result<String> {
     let no_answer = || Error::NoAnswer {
         tool: tool.to_string(),
@@ -112,9 +97,11 @@ fn printed_within(tool: &str, binary: &OsStr, limit: Duration) -> Result<String>
             stderr::info(format!("waiting for `{tool} --version`…"));
         }
     };
-    let output = match telling_after(limit / SLOW_SHARE, explain, || {
-        time_limit::output(&mut command, limit)
-    }) {
+    let slow = Slow {
+        after: limit / SLOW_SHARE,
+        tell: &explain,
+    };
+    let output = match time_limit::answer(&mut command, None, limit, Some(slow)) {
         Err(err) if err.kind() == ErrorKind::TimedOut => {
             silent().extend(file);
             return Err(no_answer());
@@ -214,17 +201,5 @@ mod tests {
             );
         }
         assert_eq!(std::fs::read_to_string(log).unwrap(), "run\n");
-    }
-
-    #[test]
-    fn only_slow_work_is_explained() {
-        let told = std::sync::atomic::AtomicBool::new(false);
-        let tell = || told.store(true, std::sync::atomic::Ordering::SeqCst);
-        assert_eq!(telling_after(Duration::from_secs(60), tell, || 1), 1);
-        assert!(!told.load(std::sync::atomic::Ordering::SeqCst));
-        telling_after(Duration::from_millis(1), tell, || {
-            std::thread::sleep(Duration::from_millis(300));
-        });
-        assert!(told.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

@@ -352,3 +352,89 @@ fn a_failed_rekey_says_that_the_stored_key_opens_nothing() {
         .stderr(contains("run `sopsy recipient break-glass` again"));
     assert_eq!(machine.repository_files(), before);
 }
+
+/// Registering the emergency key re-keys, which takes a private key.
+#[test]
+fn init_stops_before_writing_when_it_could_not_register_the_emergency_key() {
+    let started_over = [&INIT[..], &["--overwrite"]].concat();
+    type Case<'a> = (fn() -> Machine, &'a [&'a str]);
+    let cases: [Case; 3] = [
+        (uninitialized, &INIT),
+        // Set up earlier, without an emergency key.
+        (repository, &INIT),
+        (repository, &started_over),
+    ];
+    for (machine, arguments) in cases {
+        let machine = machine();
+        let keys_file = machine.path("keys.txt");
+        if keys_file.exists() {
+            std::fs::remove_file(&keys_file).unwrap();
+        }
+        let before = machine.repository_files();
+        // Only a run at a terminal makes an emergency key.
+        let mut sopsy = machine.at_a_terminal(arguments);
+        sopsy.env("SOPSY_ASSUME_YES", "1");
+        let mut terminal = Terminal::start(sopsy);
+        terminal.expect("which does not exist");
+        assert!(!terminal.finish().success());
+        assert_eq!(machine.repository_files(), before, "{arguments:?}");
+    }
+}
+
+#[test]
+fn init_without_an_emergency_key_needs_no_private_key() {
+    let machine = uninitialized();
+    std::fs::remove_file(machine.path("keys.txt")).unwrap();
+    let mut sopsy = machine.at_a_terminal(&[&INIT[..], &["--no-emergency-keys"]].concat());
+    sopsy.env("SOPSY_ASSUME_YES", "1");
+    let mut terminal = Terminal::start(sopsy);
+    assert!(terminal.finish().success(), "{}", terminal.output);
+}
+
+/// Rules that list a key no keys file holds are left to `sops`, as the re-key
+/// itself does.
+#[test]
+fn init_leaves_rules_with_another_kind_of_key_to_sops() {
+    // A first `init`, and one in a repository that has members.
+    for has_members in [false, true] {
+        let machine = if has_members {
+            repository()
+        } else {
+            uninitialized()
+        };
+        std::fs::write(
+            machine.path("repo/.sops.yaml"),
+            "creation_rules:\n  - path_regex: \\.encrypted$\n    age: age1qmine\n    pgp: ABCD\n",
+        )
+        .unwrap();
+        let _ = std::fs::remove_file(machine.path("repo/.env.encrypted"));
+        std::fs::remove_file(machine.path("keys.txt")).unwrap();
+        let mut sopsy = machine.at_a_terminal(&INIT);
+        sopsy.env("SOPSY_ASSUME_YES", "1");
+        let mut terminal = Terminal::start(sopsy);
+        assert!(terminal.finish().success(), "{}", terminal.output);
+        assert!(is_registered(&machine), "{has_members}");
+    }
+}
+
+/// The rules are kept, and encrypt to age keys alone.
+#[test]
+fn init_stops_before_writing_when_the_kept_rules_list_age_keys_only() {
+    for has_members in [false, true] {
+        let machine = if has_members {
+            repository()
+        } else {
+            uninitialized()
+        };
+        machine.repository_lists("age1qmine");
+        std::fs::remove_file(machine.path("repo/.env.encrypted")).unwrap();
+        std::fs::remove_file(machine.path("keys.txt")).unwrap();
+        let before = machine.repository_files();
+        let mut sopsy = machine.at_a_terminal(&INIT);
+        sopsy.env("SOPSY_ASSUME_YES", "1");
+        let mut terminal = Terminal::start(sopsy);
+        terminal.expect("which does not exist");
+        assert!(!terminal.finish().success());
+        assert_eq!(machine.repository_files(), before, "{has_members}");
+    }
+}

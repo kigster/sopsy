@@ -7,7 +7,9 @@
 //! sops matches a rule's `path_regex` against the file's path relative to the
 //! directory holding `.sops.yaml`; callers pass repository-relative paths.
 
-use std::collections::BTreeSet;
+mod other_keys;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -35,6 +37,9 @@ struct CreationRule {
     /// Recipients in groups, which `sops` then uses instead of `age`.
     #[serde(default)]
     key_groups: Value,
+    /// Every other setting, the keys of other kinds among them.
+    #[serde(flatten)]
+    other: BTreeMap<String, Value>,
 }
 
 impl CreationRule {
