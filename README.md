@@ -51,7 +51,7 @@ sopsy does not replace SOPS. It sits on top of SOPS and age and handles the team
 
 Watch sopsy in action: the [Asciinema demo](https://asciinema.org/a/IEWV1JX2Qh12mwbs), or the site's [animation simulation](https://sopsy-cli.dev/#demo) and [terminal demo](https://sopsy-cli.dev/start/#demo).
 
-**In a terminal:** Grace sets up a repository with a YubiKey, Alan joins with the Secure Enclave of his Mac, and Grace approves. Recorded with sopsy 2.4 and simulated hardware.
+**In a terminal:** Grace sets up a repository with a YubiKey, Alan joins with the Secure Enclave of his Mac, and Grace approves. The hardware is simulated for the recording.
 
 ![Terminal recording: Grace sets up a repository with a YubiKey, Alan joins with a Secure Enclave key, Grace approves, and Alan uses the secret](https://sopsy-cli.dev/demos/terminal.gif?v=2.4)
 
