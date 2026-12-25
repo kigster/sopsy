@@ -234,12 +234,13 @@ pub(crate) fn failure(code: Option<i32>, message: &str) -> Error {
     let explanation = (code == Some(COULD_NOT_RETRIEVE_KEY))
         .then(crate::keystore::explain_failed_decryption)
         .flatten();
+    let message = crate::no_access::with_short_keys(message, Path::new("."));
     Error::ProcessFailed {
         tool: SOPS_BIN.to_string(),
         code: code.unwrap_or(-1),
         message: match explanation {
             Some(explanation) => format!("{message}\n\n{explanation}"),
-            None => message.to_string(),
+            None => message,
         },
     }
 }
@@ -247,6 +248,13 @@ pub(crate) fn failure(code: Option<i32>, message: &str) -> Error {
 /// [`failure`] of a run that was to decrypt `file`, which also says when the
 /// order of the keys file may be why.
 pub(crate) fn failure_opening(file: &Path, code: Option<i32>, message: &str) -> Error {
+    if code == Some(COULD_NOT_RETRIEVE_KEY)
+        && let Some(refusal) = crate::no_access::refusal(file, message)
+    {
+        return refusal;
+    }
+    // The names are those of the project the file is in.
+    let message = &crate::no_access::with_short_keys(message, file);
     let order = (code == Some(COULD_NOT_RETRIEVE_KEY))
         .then(|| crate::keystore::explain_identity_order(file))
         .flatten();

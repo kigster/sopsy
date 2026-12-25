@@ -32,6 +32,11 @@ pub fn run(ui: &Ui, args: &EditArgs) -> Result<()> {
     }
     // Before a YubiKey is asked for, or a vault is read.
     crate::keystore::ensure_editor_gets_no_private_key()?;
+    // What sops says while editing goes straight to the terminal, so a file that
+    // surely cannot be opened is refused before sops starts.
+    if let Some(refusal) = crate::no_access::refusal_before_editing(&args.file) {
+        return Err(refusal);
+    }
 
     let editor = resolve_editor(args.editor.as_deref());
     ui.debug(format!("using editor `{editor}`"));

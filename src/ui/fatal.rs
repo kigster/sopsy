@@ -15,6 +15,19 @@ use super::Ui;
 /// The user's color preference: `false` after `--no-color`.
 static COLOR_FLAG: AtomicBool = AtomicBool::new(true);
 
+/// Whether the user asked for `--verbose`, for errors made where no [`Ui`] is.
+static VERBOSE_FLAG: AtomicBool = AtomicBool::new(false);
+
+/// Record the parsed `--verbose` for [`is_verbose`].
+pub fn set_verbose_flag(verbose: bool) {
+    VERBOSE_FLAG.store(verbose, Ordering::Relaxed);
+}
+
+/// Whether `run` recorded `--verbose`.
+pub(crate) fn is_verbose() -> bool {
+    VERBOSE_FLAG.load(Ordering::Relaxed)
+}
+
 /// Record the parsed color preference for [`print_fatal`].
 pub fn set_color_flag(color: bool) {
     COLOR_FLAG.store(color, Ordering::Relaxed);

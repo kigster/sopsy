@@ -39,7 +39,8 @@ mod secret_screen;
 pub mod stderr;
 mod typed_word;
 
-pub use fatal::{print_fatal, set_color_flag};
+pub(crate) use fatal::is_verbose;
+pub use fatal::{print_fatal, set_color_flag, set_verbose_flag};
 
 /// Whether the last line printed is blank, so a prompt doesn't add a second.
 static AT_BLANK_LINE: AtomicBool = AtomicBool::new(false);

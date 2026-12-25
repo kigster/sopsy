@@ -15,6 +15,7 @@
 //! - `fs_guard` — the real-files-only rule: refuse a symlink, never follow it.
 //! - [`commands`] — one module per subcommand.
 //! - [`sops`], [`hardware`], [`age`], [`git`], [`brew`] — helpers wrapping external tools.
+//! - `no_access` — what to say when a file cannot be opened.
 //! - `platform` — the operating system, architecture and macOS release.
 //! - `preflight` — the startup check that sops reads post-quantum keys.
 //! - `projects` — the list of projects sopsy is used in.
@@ -41,6 +42,7 @@ pub mod help;
 pub(crate) mod installer_guard;
 pub(crate) mod key_command;
 pub mod keystore;
+pub(crate) mod no_access;
 pub(crate) mod platform;
 pub(crate) mod preflight;
 pub(crate) mod projects;
@@ -82,6 +84,7 @@ pub fn run() -> Result<()> {
         Err(err) => return handle_parse_error(err),
     };
     ui::set_color_flag(cli.global.resolve_color());
+    ui::set_verbose_flag(cli.global.verbose);
     let ui = Ui::new(
         cli.global.resolve_color(),
         cli.global.verbose,
