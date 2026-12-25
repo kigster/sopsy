@@ -67,7 +67,12 @@ These and more features are described and demonstrated at <https://sopsy-cli.dev
 > [!WARNING]
 >
 > <details>
-> <summary><h4>Breaking changes between 2.0.0 → 2.4.1</h4></summary>
+> <summary><h4>Breaking changes between 2.0.0 → 2.4.2</h4></summary>
+>
+> **Breaking changes between 2.4.1 → 2.4.2**
+>
+> - **A script that searches sopsy's output for `✔` has to look for `✓` now.** The old sign is also an emoji, which some programs draw grey and too wide.
+> - **When you can't open a file, sopsy says why in its own words** and names who can, instead of passing on the whole message from `sops`. The exit code is the same. `--verbose` still shows the original.
 >
 > **Breaking changes between 2.4.0 → 2.4.1**
 >
