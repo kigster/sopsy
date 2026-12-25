@@ -270,8 +270,8 @@ One YubiKey is several devices in one: it holds separate applications, each with
 
 - **PIV,** the smart card application, switched on for USB.
 - **P-256 keys in PIV.** The YubiKey 4 and 5 series have them.
-- **One free slot** for each key. sopsy uses the 20 "retired" PIV slots, 82 to 95.
-- **A PIV PIN that you know.** It is not the PIN of your passkeys.
+- **One free slot** for each key. sopsy uses the 20 "retired" PIV slots, 82 to 95 in hexadecimal, and numbers them 1 to 20.
+- **A PIV PIN that you know.** It is not the PIN of your passkeys, except on a Bio - Multi-protocol Edition, where both share one.
 
 It does not need FIDO2, OATH, OpenPGP or a fingerprint reader. A YubiKey Bio - FIDO Edition has the fingerprint reader but no PIV, so sopsy cannot use it.
 
