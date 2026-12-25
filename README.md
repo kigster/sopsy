@@ -307,7 +307,7 @@ You'll still need `sops`, `age`, and `age-plugin-se` or `age-plugin-yubikey` for
 
 ### Docker (Linux, amd64 and arm64)
 
-To try sopsy, or run it in CI, without installing anything: `docker build -t sopsy - < Dockerfile`, as in [sopsy in Docker](docs/docker.md).
+To try sopsy, or run it in CI, without installing anything, run `docker build -t sopsy - < Dockerfile` in a clone of this repository: see [sopsy in Docker](docs/docker.md).
 
 ### From source
 
@@ -388,6 +388,7 @@ The CLI is `clap`-based, so `sopsy --help` and `sopsy <command> --help` are alwa
 | [Key stores](docs/key-stores.md) | How sopsy picks a key store; Secure Enclave, YubiKey, keychain and 1Password keys; moving off the old `file` store; break-glass keys; post-quantum keys. |
 | [Team scenarios](docs/team-scenarios.md) | One team, several key stores: the repository's store policy, and cutting down Touch ID and PIN prompts across worktrees with direnv. |
 | [Command reference](docs/commands.md) | Every command and flag, the global flags and the environment variables. |
+| [sopsy in Docker](docs/docker.md) | The image with sopsy and its tools: using it on Linux and in CI, keys, and file ownership. |
 | [Using sopsy in CI](docs/ci.md) | The `sopsy check` gate, and decrypting secrets in a pipeline with `sopsy recipient ci`. |
 | [Member guide](docs/guide-member.md) | Joining a sopsy-managed repo with `sopsy join`, day-to-day workflow, and troubleshooting. |
 | [Owner guide](docs/guide-owner.md) | Bootstrapping, break-glass, the join/approve membership lifecycle, and offboarding. |

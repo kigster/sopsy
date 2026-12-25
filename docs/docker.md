@@ -27,11 +27,18 @@ docker build -t sopsy --build-arg SOPSY_VERSION=X.Y.Z \
 Run it in your repository, which is mounted on `/work`:
 
 ```bash
-docker run --rm --user "$(id -u):$(id -g)" -e SOPS_AGE_KEY -v "$PWD:/work" sopsy decrypt .env.encrypted
-just docker-run decrypt .env.encrypted   # the same, from a clone of this repository
+docker run --rm --init --user "$(id -u):$(id -g)" -e SOPS_AGE_KEY -v "$PWD:/work" sopsy decrypt .env.encrypted
 ```
 
-The image's command is `sopsy`, so its arguments follow the image name. `bash`, `sh`, `sops`, `age`, `age-keygen` and `git` run as named: `docker run --rm -it -v "$PWD:/work" sopsy bash` opens a shell.
+With `just` and a clone of sopsy, this does the same for the directory you are in:
+
+```bash
+just -f <sopsy clone>/justfile docker-run decrypt .env.encrypted
+```
+
+Mount the root of the repository: from a subdirectory or a linked worktree, `.git` is outside the mount, and sopsy reports that it is not inside a git repository. Keep `--init`, so that Ctrl-C stops the command `sopsy run` starts.
+
+The image's command is `sopsy`, so its arguments follow the image name. `bash`, `sh`, `sops`, `age`, `age-keygen` and `git` run as named: `docker run --rm -it --init -v "$PWD:/work" sopsy bash` opens a shell.
 
 ## The key
 
@@ -47,7 +54,7 @@ A container has no key store: no Secure Enclave, no keyring, and no YubiKey. Giv
 
 The image runs as the user `sopsy`, UID 1000. On Linux a bind mount keeps the host's owners, so pass `--user "$(id -u):$(id -g)"`, as above. Without it, when your UID is not 1000:
 
-- `git` refuses the repository as owned by someone else, so `sopsy check` reports that it is not inside one.
+- `git` refuses the repository: `sopsy check` stops with `fatal: detected dubious ownership in repository at '/work'`.
 - Writing a file fails with `permission denied`.
 
 Docker Desktop and OrbStack on a Mac translate owners, so there it works either way.
