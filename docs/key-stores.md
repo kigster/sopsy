@@ -292,7 +292,7 @@ What the main applications are for:
 
 So your sopsy keys can share a YubiKey with your passkeys and codes. Using one of the others in between makes the YubiKey forget the PIN, so sopsy asks for it again. On a Bio - Multi-protocol Edition, a reset erases the sopsy keys and the passkeys together.
 
-- **Which one do I have?** `sopsy doctor` says whether yours works. `ykman info` shows the model, the firmware and its applications. It prints the serial number too, so cut that before you share the output.
+- **Which one do I have?** `sopsy doctor` says whether yours has PIV. `ykman info` shows the model, the firmware and its applications. It prints the serial number too, so cut that before you share the output.
 - **Firmware cannot be upgraded.** A YubiKey keeps the version it was made with.
 - **Recognizing one.** The USB name is enough for most YubiKeys. A FIDO Edition with firmware 5.8 and a YubiKey 5 with OTP switched off are both called `YubiKey FIDO+CCID`, so sopsy asks `ykman` about those.
 - **No PIV.** `sopsy doctor` and `--store yubikey` say so and name the model, and `auto` goes on to the next store. sopsy does not count such a YubiKey when it asks which one to use.
