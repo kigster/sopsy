@@ -3,7 +3,7 @@
 //! `inquire`'s multi-select styles every unchecked row alike, so it cannot
 //! colour a row by whether it is checked. Here the row under the cursor is
 //! bold yellow behind a `❯` ([`POINTER_ENV`] picks another one-cell glyph,
-//! such as a Nerd Font arrow), checked rows are green with `[✔]`, and unchecked rows are
+//! such as a Nerd Font arrow), checked rows are green with `[✓]`, and unchecked rows are
 //! plain with `[ ]`. An optional column after the checkbox marks each option
 //! supported by this machine (✅) or not (🟥), under a header that points at
 //! both columns:
@@ -14,8 +14,8 @@
 //!       ┃   Method supported by this hardware?
 //!       ┃   ┃    (If this machine lacks a method other machines may support)
 //!   ━━━━┻━━━┻━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-//!    ❯ [✔]  🟥   enclave — Secure Enclave (a Mac with Apple Silicon or a T2 chip)
-//!      [✔]  ✅   yubikey — YubiKey (hardware)
+//!    ❯ [✓]  🟥   enclave — Secure Enclave (a Mac with Apple Silicon or a T2 chip)
+//!      [✓]  ✅   yubikey — YubiKey (hardware)
 //! ```
 //!
 //! [`Checklist::single`] is the pick-one variant: the same pointer and
@@ -38,14 +38,14 @@ const POINTER: char = '❯';
 pub(crate) const POINTER_ENV: &str = "SOPSY_POINTER";
 const HINT: &str = "    Select or deselect with a space bar.";
 const SINGLE_HINT: &str = "    Move with ↑↓ and press Enter to choose.";
-/// Header over the availability column, its `┃`s above the ✔ and the mark.
+/// Header over the availability column, its `┃`s above the ✓ and the mark.
 const COLUMN_HEADER: [&str; 3] = [
     "      ┃   Method supported by this hardware?",
     "      ┃   ┃    (If this machine lacks a method other machines may support)",
     "  ━━━━┻━━━┻━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
 ];
-/// Terminal cells before an option's text: `     [✔]  ✅   `, or without the
-/// availability column `     [✔]  `.
+/// Terminal cells before an option's text: `     [✓]  ✅   `, or without the
+/// availability column `     [✓]  `.
 const TEXT_COLUMN: usize = 15;
 const TEXT_COLUMN_NO_MARK: usize = 10;
 /// Terminal cells before an option's text in a pick-one list: `   ❯ `.
@@ -199,7 +199,8 @@ impl Checklist {
                 let head = if self.single {
                     format!("   {pointer} ")
                 } else {
-                    format!("   {pointer} [{}]  ", if checked { '✔' } else { ' ' })
+                    let mark = if checked { super::CHECK_MARK } else { " " };
+                    format!("   {pointer} [{mark}]  ")
                 };
                 let mark = match self.available.get(i) {
                     None => "",
@@ -394,8 +395,8 @@ mod tests {
                 "      ┃   Method supported by this hardware?",
                 "      ┃   ┃    (If this machine lacks a method other machines may support)",
                 "  ━━━━┻━━━┻━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
-                "   ❯ [✔]  🟥   enclave",
-                "     [✔]  ✅   yubikey",
+                "   ❯ [✓]  🟥   enclave",
+                "     [✓]  ✅   yubikey",
             ]
         );
     }
@@ -454,7 +455,7 @@ mod tests {
     fn rows_without_the_availability_column() {
         assert_eq!(
             list().rows(false, 0),
-            ["   ❯ [ ]  enclave", "     [✔]  yubikey", "     [ ]  file"]
+            ["   ❯ [ ]  enclave", "     [✓]  yubikey", "     [ ]  file"]
         );
     }
 

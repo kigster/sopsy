@@ -39,7 +39,12 @@ mod secret_screen;
 pub mod stderr;
 mod typed_word;
 
-pub use fatal::{print_fatal, set_color_flag};
+pub(crate) use fatal::is_verbose;
+pub use fatal::{print_fatal, set_color_flag, set_verbose_flag};
+
+/// The sign of success. Not U+2714, which is also an emoji: some programs draw
+/// that one grey and two cells wide, over the space after it.
+pub(crate) const CHECK_MARK: &str = "✓";
 
 /// Whether the last line printed is blank, so a prompt doesn't add a second.
 static AT_BLANK_LINE: AtomicBool = AtomicBool::new(false);
@@ -292,11 +297,11 @@ impl Ui {
         }
     }
 
-    /// Print a green `✔` success line.
+    /// Print a green `✓` success line.
     pub fn success(&self, msg: impl AsRef<str>) {
         out!(
             "{} {}",
-            self.paint("✔", Style::new().green().bold()),
+            self.paint(CHECK_MARK, Style::new().green().bold()),
             msg.as_ref()
         );
     }
@@ -349,7 +354,11 @@ impl Ui {
     /// Print a green full-width success banner (major happy endings: `init`
     /// finished, members approved, all checks passed).
     pub fn banner_success(&self, msg: impl AsRef<str>) {
-        self.banner("✔", msg.as_ref(), Style::new().black().on_green().bold());
+        self.banner(
+            CHECK_MARK,
+            msg.as_ref(),
+            Style::new().black().on_green().bold(),
+        );
     }
 
     /// Print a blue full-width informational banner.
@@ -488,7 +497,7 @@ impl Ui {
         pb.set_style(
             ProgressStyle::with_template("{spinner:.cyan} {msg}")
                 .unwrap_or_else(|_| ProgressStyle::default_spinner())
-                .tick_strings(&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏", "✔"]),
+                .tick_strings(&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏", CHECK_MARK]),
         );
         pb.set_message(message.into());
         pb.enable_steady_tick(Duration::from_millis(80));

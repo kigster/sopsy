@@ -39,7 +39,7 @@ use crate::shell_words::option_value;
 use crate::sops::{CreationRules, suffix};
 use crate::ui::{Ui, printable};
 
-/// Record a simple boolean invariant: print a `✔`/`✗` line and remember the
+/// Record a simple boolean invariant: print a `✓`/`✗` line and remember the
 /// failure key so the caller can fail the process with a useful summary.
 fn report(ui: &Ui, ok: bool, pass: &str, fail: &str, key: &str, failures: &mut Vec<String>) {
     if ok {

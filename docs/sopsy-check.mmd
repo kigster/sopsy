@@ -9,5 +9,5 @@ flowchart TD
       i5 --> i6["6 · every encrypted file carries sops metadata"]
       i6 --> i7["7 · a break-glass recipient is configured"]
       i7 --> verdict{any failures?}
-      verdict -- no --> ok(["✔ all checks passed · exit 0"])
+      verdict -- no --> ok(["✓ all checks passed · exit 0"])
       verdict -- yes --> fail(["✗ checks failed · exit 1"])

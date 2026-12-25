@@ -128,7 +128,7 @@ It reports seven groups:
 - **Repository** - git presence, `.sops.yaml` (and whether it lists post-quantum recipients your sops cannot read), `.sopsy.yml` presence and parsing (and whether it still names the removed `file` store), [settings this sopsy does not know](how-it-works.md#settings-from-a-newer-sopsy) by name, and the `.sopsy.sha` integrity checksum. A missing or stale checksum is **repaired** here - the doctor's one write - so after a legitimate manual edit of `.sopsy.yml`, run `sopsy doctor` and commit both files.
 - **Recipients** - a loud reminder if no break-glass recipient is configured.
 - **If this machine were lost** - whether anyone could still open this project, and how many of the other projects sopsy [has seen on this machine](how-it-works.md#the-list-of-your-projects). [What counts as another way in](key-stores.md#more-than-one-way-in).
-  - ✔ a key known to be outside this machine opens every encrypted file sopsy manages. When that rests only on a key in 1Password, the line says "as long as the item is still in 1Password", since sopsy does not check.
+  - ✓ a key known to be outside this machine opens every encrypted file sopsy manages. When that rests only on a key in 1Password, the line says "as long as the item is still in 1Password", since sopsy does not check.
   - ✗ every key of a file is on this machine, with the fix. A project that looks like a trial, as one straight from `sopsy init` does, gets a mild note instead.
   - ⚠ sopsy cannot tell: it does not know where a key is, or there is a file it did not look at. It says which.
   - It also reports files encrypted for other keys than `.sops.yaml` lists. A project on a network drive is never touched, only counted as skipped.
@@ -451,6 +451,31 @@ When the output file already exists, a terminal asks first; a script fails unles
 > [!NOTE]
 >
 > Structured formats (`dotenv`/`yaml`/`json`/`ini`) encrypt **values only**, so keys and structure stay readable and diffable in Git. Everything else is `binary` (the whole file is encrypted as one opaque blob).
+
+## When a file cannot be opened
+
+`decrypt`, `run`, `dotenv`, `edit`, `set`, `unset`, `rotate-data-key` and the commands that re-encrypt files need one of your keys on the file's list. When sopsy knows that none is, it says so in place of the error of `sops`:
+
+```text
+✗ You can't open .env.encrypted yet: none of your keys is on its list.
+
+  It opens for: Grace Hopper (YubiKey)
+
+  To ask for access:  sopsy join "Your Name"
+  To see the full message from sops, add --verbose
+```
+
+With a pending request of yours in `.sopsy.yml`, it says that the request is waiting, and how to approve it. When a member on the list has your user name, it says that the listed key is not on this machine.
+
+When a key on this machine may be for the file and sopsy cannot prove which key it is, it says `sopsy can't tell whether one of your keys is on its list`, names who the file opens for, and says how to ask for access.
+
+In every other case you get the error of `sops`, with each long public key cut to its start, after the member's name:
+
+```text
+Grace Hopper (age1tagpq15s7g9l…): FAILED
+```
+
+That is so when one of your keys is on the list (the YubiKey is not plugged in, a wrong PIN, Touch ID cancelled), when a plugin gave a reason, and when there may be keys sopsy does not see: `SOPS_AGE_KEY`, `SOPS_AGE_KEY_CMD` or `SOPS_KEYSERVICE` is set, `--keyservice` is passed, the file has an SSH or KMS recipient or key groups, or your keys file has a line sopsy cannot read. `--verbose` shows what `sops` said, unchanged.
 
 ## `sopsy types`
 

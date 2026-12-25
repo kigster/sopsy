@@ -44,7 +44,7 @@ pub(super) fn check(ui: &Ui, lists_others: bool) {
 }
 
 /// What sopsy does not check about a key in a password manager, and says after a
-/// ✔ that rests on one.
+/// ✓ that rests on one.
 const WHILE_THE_ITEM_IS_THERE: &str = "as long as the item is still in 1Password";
 
 /// `1 file`, or `3 files`.

@@ -16,9 +16,9 @@ pub fn warn(msg: impl AsRef<str>) {
     print("⚠", Style::new().yellow().bold(), msg.as_ref());
 }
 
-/// Print a green `✔` line to stderr.
+/// Print a green `✓` line to stderr.
 pub fn success(msg: impl AsRef<str>) {
-    print("✔", Style::new().green().bold(), msg.as_ref());
+    print(super::CHECK_MARK, Style::new().green().bold(), msg.as_ref());
 }
 
 /// Print a blue `ℹ` line to stderr.

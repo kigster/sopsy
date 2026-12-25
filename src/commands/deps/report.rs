@@ -12,7 +12,7 @@ pub(super) struct Outdated {
     pub(super) found: Version,
 }
 
-/// Probe each dependency, print a ✔/⚠ line, and return the ones not on `PATH`.
+/// Probe each dependency, print a ✓/⚠ line, and return the ones not on `PATH`.
 pub(super) fn report_and_collect_missing(ui: &Ui) -> Vec<&'static Package> {
     let mut missing = Vec::new();
     for tool in super::packages() {

@@ -404,7 +404,7 @@ fn doctor_confirms_a_current_sops() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "✔ sops 3.13.3 reads post-quantum age keys",
+            "✓ sops 3.13.3 reads post-quantum age keys",
         ));
 }
 

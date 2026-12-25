@@ -234,12 +234,13 @@ pub(crate) fn failure(code: Option<i32>, message: &str) -> Error {
     let explanation = (code == Some(COULD_NOT_RETRIEVE_KEY))
         .then(crate::keystore::explain_failed_decryption)
         .flatten();
+    let message = crate::no_access::with_short_keys(message, Path::new("."));
     Error::ProcessFailed {
         tool: SOPS_BIN.to_string(),
         code: code.unwrap_or(-1),
         message: match explanation {
             Some(explanation) => format!("{message}\n\n{explanation}"),
-            None => message.to_string(),
+            None => message,
         },
     }
 }
@@ -247,9 +248,19 @@ pub(crate) fn failure(code: Option<i32>, message: &str) -> Error {
 /// [`failure`] of a run that was to decrypt `file`, which also says when the
 /// order of the keys file may be why.
 pub(crate) fn failure_opening(file: &Path, code: Option<i32>, message: &str) -> Error {
-    let order = (code == Some(COULD_NOT_RETRIEVE_KEY))
+    let could_not_open = code == Some(COULD_NOT_RETRIEVE_KEY);
+    let order = could_not_open
         .then(|| crate::keystore::explain_identity_order(file))
         .flatten();
+    // A known reason, such as the order of the keys, says more than sopsy would.
+    if could_not_open
+        && order.is_none()
+        && let Some(refusal) = crate::no_access::refusal(file, message)
+    {
+        return refusal;
+    }
+    // The names are those of the project the file is in.
+    let message = &crate::no_access::with_short_keys(message, file);
     match order {
         Some(order) => failure(code, &format!("{message}\n\n{order}")),
         None => failure(code, message),
@@ -312,14 +323,15 @@ pub fn edit(file: &Path, editor: Option<&str>, sops_args: &[String]) -> Result<(
     } else {
         ""
     };
-    Err(failure_opening(
-        file,
-        status.code(),
-        &format!(
-            "sops exited unsuccessfully while editing {}{advice}",
-            file.display()
-        ),
-    ))
+    let said = format!(
+        "sops exited unsuccessfully while editing {}{advice}",
+        file.display()
+    );
+    Err(if crate::no_access::names_a_key_service(sops_args) {
+        failure(status.code(), &said)
+    } else {
+        failure_opening(file, status.code(), &said)
+    })
 }
 
 /// Encrypt `file` in place with the given `file_type`.

@@ -196,7 +196,7 @@ flowchart TD
 | ------------------------------------------ | --------------------------------------------------------------------------- |
 | `sops` / `age-plugin-se` not found on PATH | `brew install sops age age-plugin-se`, then re-open your shell.             |
 | `edit` fails: *no matching creation rules* | The file name doesn't match a `.sops.yaml` `path_regex`. Rename or ask.     |
-| `edit` fails to decrypt (no key)           | Your key isn't in `.sops.yaml` yet — run `sopsy join` and get approved.     |
+| *You can't open … yet*                     | None of your keys is on the file's list: run `sopsy join` and get approved. |
 | *keys.txt is damaged (line 5)*             | A line of your keys file is malformed. sopsy goes on with the others. `sopsy doctor` says what is wrong; `sopsy keys restore` lists the [backups](key-stores.md#backups-of-your-keys-file) to repair it from. `sopsy edit` refuses instead when the file holds a private key: repair the line first. |
 | Touch ID never prompts / decrypt hangs     | Enclave/Touch ID not enrolled. Check `sopsy doctor` **System** group.       |
 | *Failed to decrypt YubiKey stanza*         | Perhaps a touch was missed. Run the command again, and touch the YubiKey when it blinks: see [Will it need a touch?](key-stores.md#yubikey-keys) |

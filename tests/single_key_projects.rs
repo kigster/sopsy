@@ -19,7 +19,7 @@ const OTHER_MAC: &str = "age1se1qother";
 const BREAK_GLASS: &str = "age1qbreakglass";
 const UNDECLARED: &str = "age1qwho";
 
-const SAFE: &str = "✔ this project: a key outside this machine opens every encrypted file";
+const SAFE: &str = "✓ this project: a key outside this machine opens every encrypted file";
 const CANNOT_TELL: &str =
     "⚠ this project: sopsy cannot tell whether a key outside this machine opens 1 file";
 
@@ -177,7 +177,7 @@ fn a_key_known_to_be_elsewhere_is_another_way_in() {
         let report = home.doctor(&project, &[]);
         assert!(report.contains(expected), "{other}: {report}");
         assert!(!report.contains("nobody"), "{other}: {report}");
-        assert_eq!(report.contains('✔'), expected == SAFE, "{other}: {report}");
+        assert_eq!(report.contains('✓'), expected == SAFE, "{other}: {report}");
     }
 }
 
@@ -262,14 +262,14 @@ fn a_file_with_key_groups_is_not_judged() {
         report.contains("cannot tell who can open 1 file: keys from several key groups"),
         "{report}"
     );
-    assert!(!report.contains('✔'), "{report}");
+    assert!(!report.contains('✓'), "{report}");
     std::fs::write(project.join(".env.encrypted"), &grouped).unwrap();
     let report = home.doctor(&project, &[]);
     assert!(
         report.contains("cannot tell who can open 2 files"),
         "{report}"
     );
-    assert!(!report.contains('✔'), "{report}");
+    assert!(!report.contains('✓'), "{report}");
 }
 
 #[test]
@@ -336,7 +336,7 @@ fn other_projects_are_counted_and_named_only_on_request() {
         "✗ 1 other project can be opened in full only by this machine: run `sopsy doctor --all`",
         "ℹ 1 other project can be opened in full only by this machine, but may be trials",
         "⚠ 2 other projects: cannot tell",
-        "✔ 1 other project can be opened with a key outside this machine",
+        "✓ 1 other project can be opened with a key outside this machine",
         "1 other project without encrypted files",
         "1 other project with files encrypted for other keys",
         "1 other project skipped: on a network drive",
@@ -367,7 +367,7 @@ fn other_projects_are_counted_and_named_only_on_request() {
     for expected in [
         "names your other projects".to_string(),
         format!("✗ {}: nobody could open it again", real.display()),
-        format!("✔ {}: a key outside this machine", safe.display()),
+        format!("✓ {}: a key outside this machine", safe.display()),
         format!("⚠ {}: sopsy cannot tell whether", unknown.display()),
         format!("⚠ {}: cannot be checked: ", broken.display()),
         "/net/share/app: skipped, on a network drive".into(),
@@ -463,7 +463,7 @@ fn a_file_sopsy_did_not_look_at_leaves_no_good_news() {
             "{name}: {report}"
         );
         assert!(report.contains(expected), "{name}: {report}");
-        assert!(!report.contains('✔'), "{name}: {report}");
+        assert!(!report.contains('✓'), "{name}: {report}");
     }
 }
 
@@ -486,7 +486,7 @@ fn a_pipe_in_a_project_hangs_nothing() {
             make_fifo(&root.join(name));
             let report = home.impatient_doctor(&current);
             assert!(
-                name == ".sopsy.sha" || !report.contains("✔ 1 other project"),
+                name == ".sopsy.sha" || !report.contains("✓ 1 other project"),
                 "{name}: {report}"
             );
         }
@@ -641,7 +641,7 @@ fn a_plaintext_key_age_does_not_know_leaves_a_doubt() {
 }
 
 /// Neither the keychain list nor `vaults.txt` is evidence of the same thing.
-/// sopsy does not ask 1Password, so the ✔ says what it takes for granted.
+/// sopsy does not ask 1Password, so the ✓ says what it takes for granted.
 #[test]
 fn a_key_in_one_password_is_another_way_in() {
     const CONDITION: &str = "as long as the item is still in 1Password";
@@ -658,13 +658,13 @@ fn a_key_in_one_password_is_another_way_in() {
     std::fs::write(home.dir.path().join("vaults.txt"), list).unwrap();
     let safe = "a key outside this machine opens every encrypted file sopsy manages";
     let report = home.doctor(&project, &[]);
-    let line = format!("✔ this project: {safe}, {CONDITION}\n");
+    let line = format!("✓ this project: {safe}, {CONDITION}\n");
     assert!(report.contains(&line), "{report}");
 
     // Another way in needs no such condition.
     let sound = home.project("sound", &["APP_TOKEN"], &[HERE, "age1qmine", YUBIKEY]);
     let report = home.doctor(&sound, &[]);
-    let line = format!("✔ this project: {safe}\n");
+    let line = format!("✓ this project: {safe}\n");
     assert!(report.contains(&line), "{report}");
 
     let current = home.project("current", &["HELLO"], &[HERE, YUBIKEY]);
@@ -672,15 +672,15 @@ fn a_key_in_one_password_is_another_way_in() {
     for (others, expected) in [
         (
             &[("local", "", project.as_path())][..],
-            format!("✔ 1 other project {opened}, {CONDITION}\n"),
+            format!("✓ 1 other project {opened}, {CONDITION}\n"),
         ),
         (
             &[("local", "", &project), ("local", "", &sound)],
-            format!("✔ 2 other projects {opened}, 1 of them only {CONDITION}\n"),
+            format!("✓ 2 other projects {opened}, 1 of them only {CONDITION}\n"),
         ),
         (
             &[("local", "", &sound)],
-            format!("✔ 1 other project {opened}\n"),
+            format!("✓ 1 other project {opened}\n"),
         ),
     ] {
         home.list_projects(others);
@@ -690,14 +690,14 @@ fn a_key_in_one_password_is_another_way_in() {
     home.list_projects(&[("local", "", &project), ("local", "", &sound)]);
     let report = home.doctor(&current, &["--all"]);
     for expected in [
-        format!("✔ {}: {safe}, {CONDITION}\n", project.display()),
-        format!("✔ {}: {safe}\n", sound.display()),
+        format!("✓ {}: {safe}, {CONDITION}\n", project.display()),
+        format!("✓ {}: {safe}\n", sound.display()),
     ] {
         assert!(report.contains(&expected), "{expected}: {report}");
     }
 }
 
-/// The whole story: a red line, the fix it names, and then a ✔. An unrelated
+/// The whole story: a red line, the fix it names, and then a ✓. An unrelated
 /// plaintext key on the same machine does not stand in the way.
 #[test]
 fn a_break_glass_key_settles_the_warning() {
@@ -808,14 +808,14 @@ fn a_key_without_a_noted_public_key_leaves_a_doubt() {
     assert!(report.contains("no public key is noted"), "{report}");
     assert!(report.contains("(line 1)"), "{report}");
     assert!(
-        report.contains(CANNOT_TELL) && !report.contains('✔'),
+        report.contains(CANNOT_TELL) && !report.contains('✓'),
         "{report}"
     );
     home.write_keys("age-encryption.org/v1\n");
     let report = home.doctor(&project, &[]);
     assert!(report.contains("encrypted with a passphrase"), "{report}");
     assert!(
-        report.contains(CANNOT_TELL) && !report.contains('✔'),
+        report.contains(CANNOT_TELL) && !report.contains('✓'),
         "{report}"
     );
 }
