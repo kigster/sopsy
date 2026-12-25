@@ -176,7 +176,7 @@ sequenceDiagram
     U->>S: sopsy init -s yubikey
     S->>U: which YubiKey? reuse a slot or make a new one? separate PUK?
     S->>P: generate (slot, PIN policy, touch policy)
-    P->>Y: create the key in a PIV slot (PIN; a touch for a classic key)
+    P->>Y: create the key in a PIV slot (PIN, and a touch for a classic key)
     Y-->>P: public key
     P-->>S: age1tagpq1… + identity handle
     S->>S: handle → keys.txt, recipient → .sops.yaml
@@ -265,6 +265,15 @@ To have every member's `auto` prefer a plugged-in YubiKey over the Secure Enclav
 ### Which YubiKeys work
 
 One YubiKey is several devices in one: it holds separate applications, each with its own keys. An age key lives in the **PIV** application, so sopsy needs a model that has it. A YubiKey that signs you in to websites is not enough: that is FIDO2.
+
+**What a YubiKey needs for sopsy**
+
+- **PIV,** the smart card application, switched on for USB.
+- **P-256 keys in PIV.** The YubiKey 4 and 5 series have them.
+- **One free slot** for each key. sopsy uses the 20 "retired" PIV slots, 82 to 95.
+- **A PIV PIN that you know.** It is not the PIN of your passkeys.
+
+It does not need FIDO2, OATH, OpenPGP or a fingerprint reader. A YubiKey Bio - FIDO Edition has the fingerprint reader but no PIV, so sopsy cannot use it.
 
 **YubiKey compatibility chart**
 
