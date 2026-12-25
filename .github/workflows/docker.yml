@@ -1,0 +1,53 @@
+# Build the Docker image and check it, on both architectures.
+#
+# Runs only when the image can change: it installs released binaries, so the
+# release version, every other version and every checksum are in the Dockerfile.
+# Nothing is pushed to a registry.
+name: Docker image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker/**
+      - .github/workflows/docker.yml
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker/**
+      - .github/workflows/docker.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            os: ubuntu-latest
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      # The Dockerfile arrives on standard input: there is no build context.
+      - name: Build the image
+        run: docker build --tag sopsy - < Dockerfile
+
+      - name: Versions and a round trip
+        run: docker/smoke-test.sh sopsy

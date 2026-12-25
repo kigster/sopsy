@@ -46,6 +46,18 @@ test:
 doctor:
     cargo run -- doctor
 
+# Build the Docker image, sopsy:latest, from the Dockerfile alone
+docker-build:
+    @image_version=$(awk -F= '/^ARG SOPSY_VERSION=/ {print $2}' Dockerfile); \
+    docker build --tag sopsy --tag "sopsy:${image_version:?no ARG SOPSY_VERSION in Dockerfile}" - < Dockerfile
+
+# Run sopsy in that image, on the current directory: just docker-run doctor
+[positional-arguments]
+docker-run *args:
+    @tty=""; if [ -t 0 ] && [ -t 1 ]; then tty="--tty"; fi; \
+    docker run --rm --init --interactive $tty --user "$(id -u):$(id -g)" --env SOPS_AGE_KEY \
+      --volume {{ quote(invocation_directory() + ":/work") }} sopsy "$@"
+
 # List cargo packages
 package:
     cargo package --list

@@ -1,0 +1,3 @@
+# The image is built from the Dockerfile alone. Send nothing else to Docker,
+# so no `.env`, key, `.git` or `target/` can end up in a layer.
+*
