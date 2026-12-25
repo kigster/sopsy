@@ -4,7 +4,6 @@ set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 
 version := `grep -i '^version' Cargo.toml | awk '{print $3}' | tr -d '"'`
 repo := 'git@github.com:kigster/sopsy'
-image_version := `awk -F= '/^ARG SOPSY_VERSION=/ {print $2}' Dockerfile`
 
 [no-exit-message]
 recipes:
@@ -49,13 +48,14 @@ doctor:
 
 # Build the Docker image, sopsy:latest, from the Dockerfile alone
 docker-build:
-    docker build --tag sopsy --tag "sopsy:{{ image_version }}" - < Dockerfile
+    @image_version=$(awk -F= '/^ARG SOPSY_VERSION=/ {print $2}' Dockerfile); \
+    docker build --tag sopsy --tag "sopsy:${image_version:?no ARG SOPSY_VERSION in Dockerfile}" - < Dockerfile
 
 # Run sopsy in that image, on the current directory: just docker-run doctor
 [positional-arguments]
 docker-run *args:
     @tty=""; if [ -t 0 ] && [ -t 1 ]; then tty="--tty"; fi; \
-    docker run --rm --interactive $tty --user "$(id -u):$(id -g)" --env SOPS_AGE_KEY \
+    docker run --rm --init --interactive $tty --user "$(id -u):$(id -g)" --env SOPS_AGE_KEY \
       --volume {{ quote(invocation_directory() + ":/work") }} sopsy "$@"
 
 # List cargo packages
