@@ -23,14 +23,42 @@ pub(super) fn render(
     recipients: &[String],
     members: Option<&[Recipient]>,
 ) -> String {
-    let why = match situation {
-        Situation::RequestWaiting { .. } => "your request to join is waiting for approval",
-        _ => "none of your keys is on its list",
+    let shown = printable(file.display());
+    let headline = match situation {
+        Situation::CannotTell => format!(
+            "sops could not open {shown}, and sopsy can't tell whether one of your keys is on \
+             its list."
+        ),
+        Situation::KeyElsewhere { name } => format!(
+            "You can't open {shown} yet: the key listed for {} is not on this machine.",
+            printable(name)
+        ),
+        Situation::RequestWaiting {
+            name,
+            has_key_here: false,
+        } => format!(
+            "You can't open {shown} yet: the request of {} to join is waiting for approval.",
+            printable(name)
+        ),
+        Situation::RequestWaiting { .. } => {
+            format!("You can't open {shown} yet: your request to join is waiting for approval.")
+        }
+        _ => format!("You can't open {shown} yet: none of your keys is on its list."),
     };
-    let file = printable(file.display());
     let list = opens_for(recipients, members.unwrap_or_default());
-    let next = match situation {
-        Situation::RequestWaiting { name } => {
+    let next = next_step(situation, members.is_some());
+    format!(
+        "{headline}\n\n  It opens for: {list}\n\n{next}  \
+         To see the full message from sops, add --verbose"
+    )
+}
+
+/// What the user can do, in lines of two spaces.
+fn next_step(situation: &Situation, can_join: bool) -> String {
+    let join = "sopsy join \"Your Name\"";
+    let send_key = "send your public key to someone it opens for.";
+    match situation {
+        Situation::RequestWaiting { name, .. } => {
             let approve = match shell_words::argument(name) {
                 Some(name) => format!("sopsy approve {name}"),
                 None => "sopsy approve".to_string(),
@@ -43,26 +71,18 @@ pub(super) fn render(
              has to encrypt it for you.\n",
             printable(name)
         ),
-        Situation::NotListed { namesake } => {
-            let note = namesake.as_ref().map_or_else(String::new, |name| {
-                format!(
-                    "  {} on that list has your user name, but sopsy finds that key nowhere on \
-                     this machine.\n",
-                    printable(name)
-                )
-            });
-            let ask = if members.is_some() {
-                "  To ask for access:  sopsy join \"Your Name\"\n"
-            } else {
-                "  To ask for access, send your public key to someone it opens for.\n"
-            };
-            format!("{note}{ask}")
+        Situation::KeyElsewhere { name } => format!(
+            "  {} has your user name. If that is you, get that key back on this machine \
+             first.\n  If it is somebody else, or the key is gone, ask for access:  {join}\n",
+            printable(name)
+        ),
+        Situation::CannotTell if can_join => {
+            format!("  If none of these is yours, ask for access:  {join}\n")
         }
-    };
-    format!(
-        "You can't open {file} yet: {why}.\n\n  It opens for: {list}\n\n{next}  \
-         To see the full message from sops, add --verbose"
-    )
+        Situation::CannotTell => format!("  If none of these is yours, {send_key}\n"),
+        Situation::NotListed if can_join => format!("  To ask for access:  {join}\n"),
+        Situation::NotListed => format!("  To ask for access, {send_key}\n"),
+    }
 }
 
 /// Who the recipients are: each key once, by name where `.sopsy.yml` has one.

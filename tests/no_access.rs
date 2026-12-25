@@ -134,6 +134,14 @@ fn grace_on_a_yubikey() -> String {
     )
 }
 
+const CANNOT_TELL: &str = "✗ sops could not open .env.encrypted, and sopsy can't tell whether \
+                           one of your keys is on its list.\n";
+
+/// A Secure Enclave key and its handle, and another such key.
+const MAC: &str = "age1se1qvysjzgfpyysjzgfpyysjzgfpyysjzgfpyysjzgfpyysjzgfpyysjlrp25q";
+const MAC_HANDLE: &str = "AGE-PLUGIN-SE-1VESKKEGWFK8LM";
+const OTHER_MAC: &str = "age1se1qt8lw0ual6avlwmwatk888yqnmdamm7xfd0wak53ut6elz5c4swx2g8m3hv";
+
 const NOT_ON_THE_LIST: &str =
     "✗ You can't open .env.encrypted yet: none of your keys is on its list.\n";
 
@@ -183,25 +191,6 @@ fn a_reason_from_a_plugin_is_kept() {
     assert!(!said.contains("You can't open"), "{said}");
     assert!(said.contains("cannot load this identity"), "{said}");
     assert!(!said.contains(&grace()), "{said}");
-}
-
-/// Only a comment says whose an Enclave handle is, so `sops` gets to try
-/// before `edit` says anything.
-#[test]
-fn edit_lets_sops_try_an_enclave_handle() {
-    let project = Project::new();
-    std::fs::write(
-        project.path().join("keys.txt"),
-        "# public key: age1se1qstale\nAGE-PLUGIN-SE-1VESKKEGWFK8LM\n",
-    )
-    .unwrap();
-    project
-        .sopsy()
-        .args(["edit", "--editor", "true", ".env.encrypted"])
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains("identity did not match"))
-        .stderr(predicate::str::contains("none of your keys is on its list"));
 }
 
 /// It goes on with the next file, so each refusal is a warning of its own.
@@ -283,25 +272,6 @@ fn a_member_the_file_is_not_encrypted_for_is_not_told_to_join() {
 }
 
 #[test]
-fn a_key_under_your_user_name_that_is_not_here_is_mentioned() {
-    let project = Project::new();
-    project.members(&member(
-        "Ada Lovelace",
-        &grace(),
-        "  username: ada\n  store: yubikey\n",
-    ));
-    let said = project.refusal();
-    assert!(said.starts_with(NOT_ON_THE_LIST), "{said}");
-    assert!(
-        said.contains(
-            "Ada Lovelace on that list has your user name, but sopsy finds that key nowhere \
-             on this machine.\n"
-        ),
-        "{said}"
-    );
-}
-
-#[test]
 fn without_sopsy_yml_keys_are_named_by_their_start() {
     let project = Project::new();
     assert_eq!(
@@ -377,4 +347,199 @@ fn keys_sopsy_cannot_match_are_not_guessed_about() {
     let good = std::fs::read_to_string(&keys).unwrap();
     std::fs::write(&keys, format!("{good}not an identity\n")).unwrap();
     guesses_nothing(project.refusal());
+}
+
+/// With one identity, age names the plugin when the key merely does not fit,
+/// and sops wraps the line.
+#[test]
+fn a_plugin_named_in_a_plain_no_match_is_no_reason() {
+    let project = Project::new();
+    for plugin in ["se", "yubikey"] {
+        project.says(&format!(
+            "  {}: FAILED\n    - | failed to create reader for decrypting sops data key with\n      \
+             | age: identity did not match any of the recipients: {plugin}\n      \
+             | plugin: incorrect identity for recipient block. Did not find\n      \
+             | keys in locations 'SOPS_AGE_KEY'.\n",
+            grace()
+        ));
+        let said = project.refusal();
+        assert!(said.starts_with(NOT_ON_THE_LIST), "{plugin}: {said}");
+    }
+}
+
+/// A project whose file is for `recipient`, and whose keys file holds an
+/// Enclave handle noted as `noted`'s. The fake plugin says it is `proven`'s,
+/// or fails without it.
+fn enclave_project(recipient: &str, noted: &str, proven: Option<&str>) -> Project {
+    let project = Project::new();
+    project.encrypted_for(&[recipient]);
+    std::fs::write(
+        project.path().join("keys.txt"),
+        format!("# public key: {noted}\n{MAC_HANDLE}\n"),
+    )
+    .unwrap();
+    let answer = proven.map_or("exit 1".to_string(), |key| format!("echo {key}"));
+    support::write_executable(
+        project.path().join("age-plugin-se"),
+        format!(
+            "#!/bin/sh\n\
+             case \"$*\" in\n\
+             --version) echo 'v0.3.0' ;;\n\
+             recipients) cat > \"$(dirname \"$0\")/asked\"; {answer} ;;\n\
+             *) exit 64 ;;\n\
+             esac\n"
+        ),
+    );
+    project
+}
+
+impl Project {
+    fn with_plugin(&self, arguments: &[&str]) -> Command {
+        let mut command = self.sopsy();
+        command
+            .env("SOPSY_AGE_PLUGIN_SE_BIN", self.path().join("age-plugin-se"))
+            .args(arguments);
+        command
+    }
+
+    fn said_with_plugin(&self, arguments: &[&str]) -> String {
+        let output = self.with_plugin(arguments).assert().code(1);
+        let stderr = String::from_utf8(output.get_output().stderr.clone()).unwrap();
+        println!("{stderr}");
+        stderr
+    }
+}
+
+const DECRYPT: &[&str] = &["decrypt", ".env.encrypted"];
+const EDIT: &[&str] = &["edit", "--editor", "true", ".env.encrypted"];
+
+/// A cancelled Touch ID reads like a key that does not fit, so a stale comment
+/// must not decide: the plugin tells which key the handle is for.
+#[test]
+fn an_enclave_handle_proves_its_own_key() {
+    for arguments in [DECRYPT, EDIT] {
+        let listed = enclave_project(MAC, OTHER_MAC, Some(MAC));
+        let said = listed.said_with_plugin(arguments);
+        assert!(!said.contains("You can't open"), "{said}");
+        assert!(!said.contains("can't tell"), "{said}");
+        let asked = std::fs::read_to_string(listed.path().join("asked")).unwrap();
+        assert_eq!(asked, format!("{MAC_HANDLE}\n"), "on stdin");
+
+        let not_listed = enclave_project(MAC, MAC, Some(OTHER_MAC));
+        let said = not_listed.said_with_plugin(arguments);
+        assert!(said.contains("none of your keys is on its list"), "{said}");
+    }
+}
+
+#[test]
+fn an_unproven_handle_leaves_it_open() {
+    for arguments in [DECRYPT, EDIT] {
+        for noted in [MAC, OTHER_MAC] {
+            let project = enclave_project(MAC, noted, None);
+            project.members(&member("Grace Hopper", MAC, "  username: grace\n"));
+            let said = project.said_with_plugin(arguments);
+            assert!(
+                said.contains(&format!(
+                    "{CANNOT_TELL}\n  It opens for: Grace Hopper (Secure Enclave)\n\n  \
+                     If none of these is yours, ask for access:  sopsy join \"Your Name\"\n  \
+                     To see the full message from sops, add --verbose\n"
+                )),
+                "{said}"
+            );
+        }
+    }
+}
+
+/// The plugin is only asked once `sops` has failed.
+#[test]
+fn edit_starts_sops_before_the_plugin_is_asked() {
+    let project = enclave_project(MAC, OTHER_MAC, Some(MAC));
+    support::write_executable(
+        project.path().join("sops"),
+        "#!/bin/sh\n\
+         case \"$1\" in\n\
+         --version) echo 'sops 3.13.3' ;;\n\
+         filestatus) echo '{\"encrypted\":true}' ;;\n\
+         *) test ! -e \"$(dirname \"$0\")/asked\" || echo ASKED-TOO-EARLY >&2 ;;\n\
+         esac\n",
+    );
+    project
+        .with_plugin(EDIT)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("ASKED-TOO-EARLY").not());
+    assert!(!project.path().join("asked").exists());
+}
+
+#[test]
+fn a_listed_key_of_yours_that_is_not_here_is_no_stranger() {
+    let project = Project::new();
+    let listed = member(
+        "Ada Lovelace",
+        &grace(),
+        "  username: ada\n  store: yubikey\n",
+    );
+    let expected = "✗ You can't open .env.encrypted yet: the key listed for Ada Lovelace is not on \
+                    this machine.\n\n  It opens for: Ada Lovelace (YubiKey)\n\n  \
+                    Ada Lovelace has your user name. If that is you, get that key back on this \
+                    machine first.\n  If it is somebody else, or the key is gone, ask for access:  \
+                    sopsy join \"Your Name\"\n  To see the full message from sops, add --verbose\n";
+    project.members(&listed);
+    assert_eq!(project.refusal(), expected);
+    // Also with another entry whose key is here and not listed.
+    let other = member("Ada on a laptop", &project.my_key, "  username: ada\n");
+    project.members(&format!("{listed}{other}"));
+    assert_eq!(project.refusal(), expected);
+}
+
+/// `$USER` is often `root` or `dev`.
+#[test]
+fn a_request_found_by_user_name_alone_is_named() {
+    let project = Project::new();
+    project.members(&format!(
+        "{}{}",
+        grace_on_a_yubikey(),
+        member(
+            "Ada Lovelace",
+            OTHER_MAC,
+            "  username: ada\n  state: pending\n"
+        )
+    ));
+    let said = project.refusal();
+    assert!(
+        said.starts_with(
+            "✗ You can't open .env.encrypted yet: the request of Ada Lovelace to join is waiting \
+             for approval.\n"
+        ),
+        "{said}"
+    );
+}
+
+/// A key service has keys that are on no list of this machine.
+#[test]
+fn a_key_service_leaves_it_to_sops() {
+    let project = Project::new();
+    let quiet = |mut command: Command| {
+        command
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("You can't open").not())
+            .stderr(predicate::str::contains("can't tell").not());
+    };
+    for arguments in [DECRYPT, EDIT] {
+        let mut command = project.sopsy();
+        command
+            .env("SOPS_KEYSERVICE", "tcp://localhost:5000")
+            .args(arguments);
+        quiet(command);
+    }
+    for flag in [
+        &["--keyservice", "tcp://localhost:5000"][..],
+        &["--keyservice=tcp://localhost:5000"],
+        &["-keyservice", "tcp://localhost:5000"],
+    ] {
+        let mut command = project.sopsy();
+        command.args(EDIT).arg("--").args(flag);
+        quiet(command);
+    }
 }

@@ -34,7 +34,9 @@ pub fn run(ui: &Ui, args: &EditArgs) -> Result<()> {
     crate::keystore::ensure_editor_gets_no_private_key()?;
     // What sops says while editing goes straight to the terminal, so a file that
     // surely cannot be opened is refused before sops starts.
-    if let Some(refusal) = crate::no_access::refusal_before_editing(&args.file) {
+    if !crate::no_access::names_a_key_service(&args.sops_args)
+        && let Some(refusal) = crate::no_access::refusal_before_editing(&args.file)
+    {
         return Err(refusal);
     }
 

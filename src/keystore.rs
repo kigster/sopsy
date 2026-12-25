@@ -67,7 +67,7 @@ pub use backups::{Backup, Saved};
 pub(crate) use bound::{LocalKeys, local_keys};
 pub use contents::Entry;
 pub use health::{Health, health};
-pub(crate) use held::KeysHere;
+pub(crate) use held::{Holding, KeysHere, Prove};
 pub use identity::Flaw;
 pub(crate) use public_key::{canonical_public_key, may_be_a_pair};
 pub use restore::{Malformed, Mode as RestoreMode, Plan as RestorePlan};

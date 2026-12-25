@@ -465,7 +465,9 @@ When the output file already exists, a terminal asks first; a script fails unles
   To see the full message from sops, add --verbose
 ```
 
-With a pending request of yours in `.sopsy.yml`, it says that the request is waiting, and how to approve it.
+With a pending request of yours in `.sopsy.yml`, it says that the request is waiting, and how to approve it. When a member on the list has your user name, it says that the listed key is not on this machine.
+
+When a key on this machine may be for the file and sopsy cannot prove which key it is, it says `sopsy can't tell whether one of your keys is on its list`, names who the file opens for, and says how to ask for access.
 
 In every other case you get the error of `sops`, with each long public key cut to its start, after the member's name:
 
@@ -473,7 +475,7 @@ In every other case you get the error of `sops`, with each long public key cut t
 Grace Hopper (age1tagpq15s7g9l…): FAILED
 ```
 
-That is so when one of your keys is on the list (the YubiKey is not plugged in, a wrong PIN, Touch ID cancelled), when a plugin gave a reason, and when sopsy cannot tell: `SOPS_AGE_KEY` or `SOPS_AGE_KEY_CMD` is set, the file has an SSH or KMS recipient or key groups, or your keys file has a line or a key sopsy cannot match. `--verbose` shows what `sops` said, unchanged.
+That is so when one of your keys is on the list (the YubiKey is not plugged in, a wrong PIN, Touch ID cancelled), when a plugin gave a reason, and when there may be keys sopsy does not see: `SOPS_AGE_KEY`, `SOPS_AGE_KEY_CMD` or `SOPS_KEYSERVICE` is set, `--keyservice` is passed, the file has an SSH or KMS recipient or key groups, or your keys file has a line sopsy cannot read. `--verbose` shows what `sops` said, unchanged.
 
 ## `sopsy types`
 

@@ -15,10 +15,14 @@
 
 use std::ffi::OsString;
 use std::process::Command;
+use std::time::Duration;
 
 use super::{Availability, GeneratedIdentity, Store};
 use crate::error::{Error, Result};
 use crate::platform::Platform;
+
+/// How long the plugin gets to tell the public keys of handles.
+const PUBLIC_KEYS_LIMIT: Duration = Duration::from_secs(10);
 
 /// The default name of the external binary this module drives.
 pub const PLUGIN_BIN: &str = "age-plugin-se";
@@ -36,6 +40,29 @@ pub const RECIPIENT_PREFIX: &str = "age1se1";
 /// Resolve the `age-plugin-se` binary to invoke, honoring [`PLUGIN_BIN_ENV`].
 fn plugin_bin() -> OsString {
     crate::hardware_guard::tool_binary(PLUGIN_BIN_ENV, PLUGIN_BIN)
+}
+
+/// The public key of each of `handles`, from `age-plugin-se recipients`, which
+/// reads them on stdin. It only loads each key and reads its public half, so
+/// nothing is asked of the user:
+/// <https://github.com/remko/age-plugin-se/blob/v0.3.0/Sources/Plugin.swift>.
+/// `None` when it cannot tell all of them.
+pub(crate) fn public_keys_of(handles: &[String]) -> Option<Vec<String>> {
+    let input = handles.join("\n") + "\n";
+    let limit = crate::time_limit::unless_a_test_shortens(PUBLIC_KEYS_LIMIT);
+    let mut command = Command::new(plugin_bin());
+    command.arg("recipients");
+    let output = crate::time_limit::answer(&mut command, Some(&input), limit, None).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let keys: Vec<String> = String::from_utf8(output.stdout)
+        .ok()?
+        .lines()
+        .map(|line| line.trim().to_string())
+        .collect();
+    let are_keys = keys.iter().all(|key| key.starts_with(RECIPIENT_PREFIX));
+    (keys.len() == handles.len() && are_keys).then_some(keys)
 }
 
 /// Run the plugin with `args` on the user's terminal, for `sopsy enclave`.
