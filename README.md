@@ -149,6 +149,7 @@ ______________________________________________________________________
 - [What it is](#what-it-is)
 - [Philosophy](#philosophy)
 - [Features](#features)
+- [Compatible Hardware](#compatible-hardware)
 - [Prerequisites](#prerequisites)
 - [Install](#install)
 - [Quick Start](#quick-start)
@@ -219,6 +220,21 @@ Secrets reach your programs without a plaintext file: `sopsy run` puts them in o
 - **Readable, colorful output** - key moments (init complete, members approved, ceremony hand-offs, check failures) render as full-width colored banners; with `--no-color`, pipes, or `NO_COLOR` they degrade to plain bordered boxes so logs stay clean.
 
 ______________________________________________________________________
+
+## Compatible Hardware
+
+| Your hardware | Can it hold a sopsy key? |
+| --- | --- |
+| Mac with Apple Silicon, macOS 26 or newer | **yes**, in the Secure Enclave, with a post-quantum key |
+| Mac with Apple Silicon on macOS 13 to 15, or Intel Mac with a T2 chip | **yes**, in the Secure Enclave, once `age-plugin-se` is [installed by hand](docs/key-stores.md#installing-the-plugin-by-hand) |
+| YubiKey 5 series, YubiKey 4 series | **yes**, on macOS and Linux |
+| YubiKey 5 FIPS series, YubiKey Bio - Multi-protocol Edition | has what sopsy needs, not tried |
+| YubiKey Bio - FIDO Edition, Security Key series | **no**, they have no PIV |
+| YubiKey NEO | **no**, the plugin does not support it |
+
+A YubiKey holds several separate applications, and sopsy needs the one called **PIV**. One that only signs you in to websites is not enough. See [what a YubiKey needs, and the full chart](docs/key-stores.md#which-yubikeys-work).
+
+Without such hardware, sopsy can keep your key in the [OS keychain](docs/key-stores.md#keychain-keys) or in [1Password](docs/key-stores.md#1password-keys), if your repository allows it.
 
 ## Prerequisites
 
