@@ -264,15 +264,36 @@ To have every member's `auto` prefer a plugged-in YubiKey over the Secure Enclav
 
 ### Which YubiKeys work
 
-An age key lives in the YubiKey's PIV application, so sopsy needs a model that has it.
+One YubiKey is several devices in one: it holds separate applications that know nothing of each other. An age key lives in the **PIV** application, so sopsy needs a model that has it. A YubiKey that signs you in to websites is not enough: that is FIDO2.
 
-| Model | Works |
-| --- | --- |
-| YubiKey 5 series, YubiKey 4 | yes |
-| YubiKey Bio - Multi-protocol Edition | has PIV, not tried. It has [no PUK](https://docs.yubico.com/hardware/yubikey/yk-tech-manual/yk5-bio-specifics.html), so setting up a key may fail |
-| YubiKey Bio - FIDO Edition, YubiKey C Bio - FIDO Edition | no: it has no PIV |
-| Security Key series | no: it has no PIV |
+**YubiKey compatibility chart**
 
+| Model | Works with sopsy | PIV | Passkeys (FIDO2) | TOTP codes (OATH) | OpenPGP |
+| --- | --- | --- | --- | --- | --- |
+| YubiKey 5 series, all shapes | **yes** | yes | yes | yes | yes |
+| YubiKey 5 FIPS series | should, not tried | yes | yes | yes | yes |
+| YubiKey 4 series | **yes** | yes | | | |
+| YubiKey Bio - Multi-protocol Edition | has PIV, not tried. It has [no PUK](https://docs.yubico.com/hardware/yubikey/yk-tech-manual/yk5-bio-specifics.html), so setting up a key may fail | yes | yes | | |
+| YubiKey Bio - FIDO Edition, YubiKey C Bio - FIDO Edition | **no** | no | yes | | |
+| Security Key series | **no** | no | yes | no | no |
+| YubiKey NEO | **no**, the plugin does not support it | | | | |
+
+An empty cell means that we found no clear statement from Yubico. Sources: Yubico's [technical manual](https://docs.yubico.com/hardware/yubikey/yk-tech-manual/yk5-intro.html) and the models that [`age-plugin-yubikey` supports](https://github.com/str4d/age-plugin-yubikey#manual-setup-and-technical-details).
+
+What each application is for:
+
+| Application | What it does | Used by sopsy |
+| --- | --- | --- |
+| PIV | Smart card with keys and certificates, behind a PIN | yes |
+| FIDO2 and U2F | Passkeys, and the second step when you sign in | no |
+| OATH | Six-digit codes, shown by Yubico Authenticator | no |
+| OpenPGP | Keys for GPG: signing commits, encrypting mail | no |
+| Yubico OTP | The long line of letters it types when you touch it by accident | no |
+
+So your sopsy keys can share a YubiKey with your passkeys and codes.
+
+- **Which one do I have?** `ykman info` shows the model, the firmware and every application. It prints the serial number too, so cut that before you share the output.
+- **Firmware cannot be upgraded.** A YubiKey keeps the version it was made with.
 - **Recognizing one.** The USB name is enough for most YubiKeys. A FIDO Edition with firmware 5.8 and a YubiKey 5 with OTP switched off are both called `YubiKey FIDO+CCID`, so sopsy asks `ykman` about those.
 - **No PIV.** `sopsy doctor` and `--store yubikey` say so and name the model, and `auto` goes on to the next store. sopsy does not count such a YubiKey when it asks which one to use.
 - **PIV switched off.** `ykman config usb --enable PIV` switches it on. With more than one YubiKey plugged in, say which: `ykman --device SERIAL config usb --enable PIV`, where `ykman list` shows each serial.
