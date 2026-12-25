@@ -305,6 +305,10 @@ cargo install sopsy
 
 You'll still need `sops`, `age`, and `age-plugin-se` or `age-plugin-yubikey` for a hardware key on your `PATH` (see [Prerequisites](#prerequisites), or run `sopsy deps`).
 
+### Docker (Linux, amd64 and arm64)
+
+To try sopsy, or run it in CI, without installing anything: `docker build -t sopsy - < Dockerfile`, as in [sopsy in Docker](docs/docker.md).
+
 ### From source
 
 ```bash
