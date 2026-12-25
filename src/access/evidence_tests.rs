@@ -1,4 +1,4 @@
-//! The rule behind every ✔, over many made-up machines: it appears only when a
+//! The rule behind every ✓, over many made-up machines: it appears only when a
 //! key that is really outside this machine opens the file.
 
 use std::collections::BTreeMap;
