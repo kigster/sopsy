@@ -117,17 +117,18 @@ RUN apt-get update \
     && useradd --create-home --uid 1000 --shell /bin/bash sopsy \
     && install -d -o sopsy -g sopsy /work
 
-COPY --from=downloads /out/ /usr/local/bin/
+# Root owns the tools: some releases' archives name a UID that `--user` may give.
+COPY --from=downloads --chown=0:0 /out/ /usr/local/bin/
 
 # Runs sopsy, or a shell or one of the wrapped tools when named first.
 COPY --chmod=0755 <<'ENTRYPOINT' /usr/local/bin/sopsy-entrypoint
 #!/bin/sh
 set -eu
 
-# Under `--user` with a UID the image does not know, HOME is not writable.
-if [ ! -w "${HOME:-/}" ]; then
-  HOME="$(mktemp -d)"
-  export HOME
+# Under `--user` with a UID the image does not know, HOME is `/`. Any other HOME
+# is left alone, also a read-only one: it may hold the keys.
+if [ "${HOME:-/}" = / ] && [ ! -w / ] && home=$(mktemp -d 2>/dev/null); then
+  export HOME="$home"
 fi
 
 case "${1-}" in
