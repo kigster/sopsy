@@ -51,7 +51,15 @@ sopsy does not replace SOPS. It sits on top of SOPS and age and handles the team
 
 Watch sopsy in action: the [Asciinema demo](https://asciinema.org/a/IEWV1JX2Qh12mwbs), or the site's [animation simulation](https://sopsy-cli.dev/#demo) and [terminal demo](https://sopsy-cli.dev/start/#demo).
 
-![Inline Demo](docs/images/sopsy-key-flow.gif)
+**In a terminal:** Grace sets up a repository with a YubiKey, Alan joins with the Secure Enclave of his Mac, and Grace approves. Recorded with sopsy 2.4 and simulated hardware.
+
+![Terminal recording: Grace sets up a repository with a YubiKey, Alan joins with a Secure Enclave key, Grace approves, and Alan uses the secret](https://sopsy-cli.dev/demos/terminal.gif?v=2.4)
+
+**Who holds which key, and what goes into Git:**
+
+<p align="center">
+  <img src="https://sopsy-cli.dev/demos/diagram.gif?v=2.4" width="432" alt="Animated diagram: Grace's YubiKey and Alan's Secure Enclave each hold a private key, and only public keys and encrypted secrets go into the Git repository">
+</p>
 
 <details>
 <summary>Screenshot: a <code>sopsy init</code> session on a MacBook Pro</summary>
