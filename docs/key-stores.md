@@ -161,10 +161,10 @@ sopsy doctor                            # check that the YubiKey is seen
 # illustrative output on an Intel Mac
 Key stores
   ℹ enclave (Secure Enclave, hardware): no Secure Enclave on this Mac (no Apple T2 chip)
-  ✔ yubikey (YubiKey, hardware): available
-  ✔ keychain (macOS Keychain, software): available
+  ✓ yubikey (YubiKey, hardware): available
+  ✓ keychain (macOS Keychain, software): available
   ℹ auto order (default): enclave, yubikey, keychain
-  ✔ auto would use: yubikey
+  ✓ auto would use: yubikey
 ```
 
 ```mermaid
@@ -222,7 +222,7 @@ $ sopsy init -A exthardware,software -s yubikey
 
 🔐 Enter PIN for YubiKey with serial 12345678 (default is 123456): [hidden]
 👆 Please touch the YubiKey
-✔ Created .sops.yaml, .sopsy.yml, .env.example and .env.encrypted
+✓ Created .sops.yaml, .sopsy.yml, .env.example and .env.encrypted
 
 $ sopsy recipient list
 NAME   USERNAME  PUBLIC KEY            STORE                BREAK-GLASS  APPROVED BY
