@@ -16,9 +16,9 @@ FROM ${DEBIAN_IMAGE} AS downloads
 
 # To install another release, set the version and both checksums. They are on
 # https://github.com/kigster/sopsy/releases, in the `.tar.gz` assets' digests.
-ARG SOPSY_VERSION=2.4.1
-ARG SOPSY_SHA256_AMD64=d4d530a7cea2f9b0b5ff59731a00d5cbcd78c633a1d70e2b0a5ac6a05d44c3fa
-ARG SOPSY_SHA256_ARM64=c2b7e52052997d928bd789f434c3c9c3acfbc44b065df2285c3bb71374ce2b86
+ARG SOPSY_VERSION=2.4.2
+ARG SOPSY_SHA256_AMD64=13f2f882cf42cedbc2b1f7edd6699cbf1ce959936711904e02aba4b054a952c9
+ARG SOPSY_SHA256_ARM64=1d7d9f1c6aed7f886edace3061bbf5a10bd56efd6e8baeb595e837f81060049c
 
 # sops 3.12.0 and age 1.3.0 or newer read and make post-quantum keys.
 ARG SOPS_VERSION=3.13.3
